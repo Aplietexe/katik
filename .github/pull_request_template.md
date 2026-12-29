@@ -1,6 +1,6 @@
 ## Owner decisions
 
-<!-- List changes to requirements.md, assumptions.md, or AGENTS.md policy, plus any pending owner decision, or write "None". Mark which changes need owner approval before merging and which ones the owner already requested. -->
+<!-- Ask any pending questions here. List changes to requirements.md, assumptions.md, or AGENTS.md policy, marking which ones the owner already requested and which need approval before merging. Write "None" if there is nothing to ask or list. -->
 
 ## Summary
 

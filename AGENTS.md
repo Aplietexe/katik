@@ -8,16 +8,16 @@ The goal is high confidence that all requirements hold wherever the assumptions 
 
 Before adding defensive code or an edge-case test for a failure report, describe what the user did, what they got, and what they should have got. Do not mention internal symbols or modules. If the behavior already satisfies the requirements under the assumptions, skip the defensive change.
 
-Work through these steps in order and stop at the first one that fits.
+Work through these steps in order and stop at the first one that fits. Before adding code or a test, explain why the earlier steps do not fit.
 
 1. Check whether an assumption in [assumptions.md](assumptions.md) already excludes the case, or propose a new or wider assumption that does.
 2. Remove or simplify code so the case cannot arise.
 3. Fix the general rule in the single place responsible for it.
 4. Add a narrow special case only when no simpler general rule can satisfy the requirement, and name the site or pattern it addresses.
 
-Before adding code or a test for a failure or edge case, explain why the earlier steps do not fit. Removing code takes less justification, because it is enough to show that the code does not serve any requirement or optimization direction, or that an assumption rules the case out. The same applies to removing tests, and you can also delete a test when another one already catches the same failure mode. A real page that Katik mishandles joins the saved pages or listed sites instead of creating a one-off test.
+A real page that Katik mishandles joins the saved pages or listed sites instead of creating a one-off test.
 
-Delete code, tests, internal limits, and compatibility layers that do not serve anything in `requirements.md`. Keep that cleanup to the area you are changing unless you are asked to clean up the whole repo.
+Delete code, tests, internal limits, and compatibility layers that do not serve a requirement or optimization direction, or that handle only cases excluded by `assumptions.md`. Either reason is enough to justify deletion. You can also delete a test when another one already catches the same failure mode. Keep cleanup to the area you are changing unless you are asked to clean up the whole repo.
 
 ## Code and simplicity
 
@@ -39,6 +39,13 @@ Delete code, tests, internal limits, and compatibility layers that do not serve 
 
 ## When to ask the owner
 
-- Ask before continuing only if you hit a blocker like missing credentials or an account out of credit, or if the next step is an unrequested action that rejecting the PR would not undo. That includes spending paid search or model API credit on live sweeps, uploading private saved corpora to a remote sandbox, modifying live MCP registrations or user config outside the repo, and charges beyond normal use of dev tools.
-- Make routine engineering choices on your own, including adding a runtime dependency, updating check commands, and reorganizing code.
-- Do not pause mid-task when you need to propose an assumption, change `requirements.md` beyond what was asked, edit policy rules in `AGENTS.md`, or settle a major ambiguity in user-visible behavior. Pick the approach that leaves the simplest codebase, and record any choice affecting user-visible behavior in `requirements.md`. Complete checks and review, put the pending owner decision at the top of the PR description with a direct question, and hold the merge for approval even under `full-send`.
+Make routine engineering choices on your own, including adding a runtime dependency, updating check commands, and reorganizing code.
+
+Pause to ask the owner only in two cases.
+
+- You cannot continue, for example because of missing credentials or an account out of credit.
+- The next step is an unrequested action that rejecting the PR would not undo. That includes spending paid search or model API credit on live sweeps, uploading private saved corpora to a remote sandbox, modifying live MCP registrations or user config outside the repo, and charges beyond normal use of dev tools.
+
+Keep working when you need to propose an assumption, change `requirements.md` beyond what was asked, edit policy rules in `AGENTS.md`, or settle a major ambiguity in user-visible behavior. Pick the approach that leaves the simplest codebase, and record any choice affecting user-visible behavior in `requirements.md`.
+
+Complete checks and review, put a direct question for each pending decision at the top of the PR description, and hold the merge for approval even under `full-send`.

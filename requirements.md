@@ -2,7 +2,7 @@
 
 <!-- One sentence stating what this program does and who uses it. -->
 
-Everything the program must satisfy belongs in this file. Contributors and tests should rely only on behavior stated here.
+Everything the program must satisfy belongs in this file. Contributors and tests should rely only on behavior stated here under the [operating assumptions](assumptions.md).
 
 ## Core requirements
 
