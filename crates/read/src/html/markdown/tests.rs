@@ -162,7 +162,18 @@ fn code_keeps_its_lines() {
         "```rust\nfn a() {\n\n    b  c\n}\n```",
     );
     check("<pre>a\n```\n<a href=/b>b</a></pre>", "````\na\n```\nb\n````\n- [b](https://example.org/b)");
-    check("<code>a<br>  b</code>", "```\na\n  b\n```");
+    for sample in [
+        "<code>a<br>  b</code>",
+        "<pre><code><button>a</button>\n  b</code><button>Copy</button></pre>",
+        "<pre>a\n<span hidden>Copy</span>  b</pre>",
+        "<pre><i class=line-number>1</i>a\n<i class='x lineno'> 2</i>  b</pre>",
+        "<pre><code data-theme=light>a\n  b</code><code data-theme=dark>a\n  b</code></pre>",
+        "<div class=code-block>a\n  b</div>",
+    ] {
+        check(sample, "```\na\n  b\n```");
+    }
+    check("<code class=language-js>a\n  b</code>", "```js\na\n  b\n```");
+    check("The <code>long\n  name</code>", "The `long name`");
 }
 
 #[test]

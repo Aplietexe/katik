@@ -135,7 +135,13 @@ impl<'a> Reader<'a> {
             "q" => return self.between("“", node, "”"),
             "rt" => return self.between("(", node, ")"),
             "pre" | "xmp" | "listing" | "plaintext" => return self.preformatted(node, element),
-            "code" | "kbd" | "samp" | "tt" if has_several_lines(node) => return self.preformatted(node, element),
+            "code" | "kbd" | "samp" | "tt" if has_several_lines(node, element) => {
+                return self.preformatted(node, element);
+            }
+            // JetBrains has the samples in its documentation as plain text.
+            "div" if attribute("class").is_some_and(|class| &*class == "code-block") && is_only_text(node) => {
+                return self.preformatted(node, element);
+            }
             "textarea" if node.text().trim().contains('\n') => return self.preformatted(node, element),
             "textarea" => return self.say_separately(&node.text()),
             "input" => return self.input(node, element),
@@ -593,8 +599,37 @@ fn starts_line(name: &str) -> bool {
     )
 }
 
-fn has_several_lines(code: NodeRef<'_>) -> bool {
-    code.descendants_it().any(|node| node.node_name().is_some_and(|name| &*name == "br" || starts_line(&name)))
+fn is_only_text(node: NodeRef<'_>) -> bool {
+    node.children_it(false).all(|child| child.is_text())
+}
+
+fn has_several_lines(code: NodeRef<'_>, element: &Element) -> bool {
+    // Without a highlighter, a line break in the text comes from the page's editor.
+    !language(code, element).is_empty() && code.text().trim().contains('\n')
+        || code.descendants_it().any(|node| node.node_name().is_some_and(|name| &*name == "br" || starts_line(&name)))
+}
+
+/// Parts of a sample that aren't code.
+fn is_beside_code(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
+    match name {
+        "script" | "style" | "template" | "noscript" | "svg" => true,
+        // Supabase has names in its samples as buttons. Those for copying stand outside the code.
+        "button" => !node.ancestors_it(None).any(|outer| outer.has_name("code")),
+        // Laravel has each sample once per color theme.
+        "code" if element.has_attr("data-theme") => {
+            node.prev_element_sibling().is_some_and(|before| before.text() == node.text())
+        }
+        _ => hides(name, element, node) || is_line_number(element, node),
+    }
+}
+
+fn is_line_number(element: &Element, node: NodeRef<'_>) -> bool {
+    let says_so = |name: &str| {
+        let name = name.to_ascii_lowercase().replace('-', "");
+        matches!(&*name, "ln" | "lnt") || ["lineno", "linenos", "linenumber"].iter().any(|end| name.ends_with(end))
+    };
+    element.class().is_some_and(|class| class.split_whitespace().any(says_so))
+        && node.text().chars().all(|c| c.is_ascii_digit() || c.is_whitespace())
 }
 
 fn text_and_links(node: NodeRef<'_>) -> (String, Vec<(String, String)>) {
@@ -631,9 +666,11 @@ fn text_and_links(node: NodeRef<'_>) -> (String, Vec<(String, String)>) {
         }
         let Some(element) = node.element_ref() else { continue };
         let name: &str = &element.name.local;
+        if is_beside_code(name, &element, node) {
+            continue;
+        }
         match name {
             "br" => text.push('\n'),
-            "script" | "style" | "template" | "noscript" | "button" | "svg" => continue,
             "a" => {
                 if let Some(href) = element.attr("href") {
                     parts.push(Part::EndLink(text.len(), href.to_string()));

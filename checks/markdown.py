@@ -17,6 +17,7 @@ TAGS_THAT_MAY_SPLIT_WORDS = set(
 )
 # React replaces what follows such a template once the rest of the page has arrived.
 NEVER_OR_BRIEFLY_SHOWN = re.compile(r'(?is)<noscript\b.*?</noscript>|<template id="B:[^>]*></template>.*?<!--/\$-->')
+LINE_NUMBER_CLASS = re.compile(r"(?i)(?:^|[\s-])(?:ln|lnt|line-?nos?|line-?numbers?)(?:\s|$)")
 MAY_SPLIT_HERE = "\0"
 INVISIBLE_OR_SYNTAX = dict.fromkeys([*b"*~`", *range(0x80, 0xA0), 0xAD, *range(0x200B, 0x2010), 0x2060, 0xFEFF])
 ADDRESS = r"\((?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))*\)"
@@ -54,7 +55,10 @@ def compare(source: str, markdown: str) -> Comparison:
     glued = {a + b: f"{a} {b}" for a, b in pairwise(page) if len(a) > 2 and len(b) > 2}
     if len(found := glued.keys() & known - set(page)) >= MIN_GLUED_PAIRS:
         problems.append(f"glued: {', '.join(sorted(glued[word] for word in found))}")
-    return Comparison(len(page), missing.total(), [*problems, *_tables_with_moved_values(body, markdown)])
+    problems += _tables_with_moved_values(body, markdown)
+    if lost := _lost_lines_of_code(body, markdown):
+        problems.append(f"lost code: {len(lost)} lines, such as {lost[0]}")
+    return Comparison(len(page), missing.total(), problems)
 
 
 def _words(text: str) -> list[str]:
@@ -80,6 +84,8 @@ def _hidden(node: LexborNode) -> bool:
     attributes = node.attributes
     style = re.sub(r"\s", "", attributes.get("style") or "").lower()
     closed = node.tag == "dialog" and "open" not in attributes
+    if LINE_NUMBER_CLASS.search(attributes.get("class") or "") and re.fullmatch(r"[\d\s]*", node.text()):
+        return True
     return closed or "hidden" in attributes or "display:none" in style or "visibility:hidden" in style
 
 
@@ -100,6 +106,31 @@ def _lost_runs(page: list[str], made: list[str], missing: Counter[str]) -> list[
         else:
             runs[-1].append(word)
     return runs
+
+
+def _lost_lines_of_code(body: LexborNode, markdown: str) -> list[str]:
+    for button in body.css("pre button"):
+        # Supabase has names in its samples as buttons. The others copy the sample.
+        if button.css_matches("code button"):
+            button.unwrap()
+        else:
+            button.decompose()
+    made = _squeezed(markdown)
+    samples = ("".join(_visible_text(sample)) for sample in body.css("pre") if _is_shown(sample))
+    lines = [line for sample in samples for line in sample.split("\n") if "[email\xa0protected]" not in line]
+    return [line for line in lines if _squeezed(line).lstrip("0123456789") not in made]
+
+
+def _is_shown(node: LexborNode | None) -> bool:
+    while node is not None:
+        if _hidden(node):
+            return False
+        node = node.parent
+    return True
+
+
+def _squeezed(text: str) -> str:
+    return re.sub(r"[\s\\\x00-\x1f]+", "", text.translate(INVISIBLE_OR_SYNTAX))
 
 
 type Rows = list[list[str]]
