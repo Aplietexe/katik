@@ -91,7 +91,7 @@ pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
 
     let columns: Vec<usize> = (0..used.len()).filter(|x| used[*x]).collect();
     let captions = rows_and_captions(outline, table)
-        .take_while(|node| matches!(outline.nodes[*node].kind, Kind::Caption))
+        .filter(|node| matches!(outline.nodes[*node].kind, Kind::Caption))
         .map(|caption| inline::one_line(outline, caption, " "));
     let mut lines: Vec<String> = captions.filter(|caption| !caption.is_empty()).collect();
     let mut started = false;
