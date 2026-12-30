@@ -189,7 +189,7 @@ impl Visitor {
                 let look = |page: &Rendered| block_in_place(|| read(requested, &page.document, Some(page)));
                 let enough = |page: &Rendered| {
                     let (finding, _) = latest.insert(look(page));
-                    matches!(finding, Finding::Readable { .. })
+                    !matches!(finding, Finding::Failed(_, hope) if hope.scripts)
                 };
                 let (who, document) = (method.identity, document.clone());
                 self.browser.render(&self.http, who, document, cookies, until, enough).await.map(|page| {

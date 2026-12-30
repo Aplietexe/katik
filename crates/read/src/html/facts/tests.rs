@@ -250,7 +250,7 @@ fn pages_without_the_requested_content() {
     Visit { status: 404, html: shell, ..VISIT }.check("Empty Page, scripts");
     let crossings = "<title>404 crossings of the harbor</title><div id=root></div><script src=/main.js></script>";
     check(crossings, "Empty Page, scripts");
-    Visit { browser: Some(&RENDERED), html: crossings, ..VISIT }.check("Empty Page");
+    Visit { browser: Some(&RENDERED), html: crossings, ..VISIT }.check("Empty Page, scripts");
     let gone = "<title>Ferry Museum</title><p>Page not found</p><script src=/main.js></script>";
     check(gone, "Empty Page, scripts");
     Visit { status: 404, html: gone, ..VISIT }.check("readable");
@@ -270,7 +270,7 @@ fn pages_without_the_requested_content() {
     for around in [consent, menu] {
         let html = &format!("{around}{shell}");
         check(html, "Empty Page, scripts");
-        Visit { browser: Some(&RENDERED), html, ..VISIT }.check("Empty Page");
+        Visit { browser: Some(&RENDERED), html, ..VISIT }.check("Empty Page, scripts");
     }
     check("<title>Tide tables</title><p>Tide tables of the north pier</p><script></script>", "Empty Page, scripts");
     let table = format!("<p>{{{{ log.count | number }}}} crossings</p>{}<script src=/main.js></script>", article(14));
@@ -279,7 +279,7 @@ fn pages_without_the_requested_content() {
     let moved = "<meta http-equiv=refresh content='3; url=/logs/1936'><p>This page has moved to a new address. If your
         browser doesn't take you there within a few seconds, please follow the link on the left.</p>";
     check(moved, "Empty Page, scripts");
-    Visit { browser: Some(&RENDERED), html: moved, ..VISIT }.check("Empty Page");
+    Visit { browser: Some(&RENDERED), html: moved, ..VISIT }.check("Empty Page, scripts");
     check("", "Empty Unclear, other identity");
     check(
         "<title>Winter crossings, 1936</title><p>Tu navegador no es compatible. Descarga la última versión.</p>",
@@ -396,13 +396,13 @@ fn pages_after_their_scripts_ran() {
     let [forbidden, limited] = [403, 429].map(|status| Scripts { refused: vec![(data.clone(), status)] });
     let gone = "<title>Ferry Museum</title><p>This log has been removed or never existed.</p>";
     for (browser, html, expected) in [
-        (&RENDERED, shell, "Empty Page"),
+        (&RENDERED, shell, "Empty Page, scripts"),
         (
             &RENDERED,
             "<title>Winter crossings, 1936</title><p>Explore the museum</p><p>Terms of service</p><p>Privacy</p>",
             "Empty Page",
         ),
-        (&RENDERED, "<p>Explore the museum</p><p>Terms of service</p><p>Privacy</p><script></script>", "Empty Page"),
+        (&RENDERED, "<p>Explore the museum</p><p>Terms of service</p><p>Privacy</p><script></script>", "Empty Page, scripts"),
         (
             &RENDERED,
             "<title>Winter crossings</title><h1>Winter crossings to Marrow Island, January to March</h1>
@@ -418,19 +418,25 @@ fn pages_after_their_scripts_ran() {
         // The title names the site, and the address names the page.
         (&RENDERED, "<title>Ferry Museum</title><p>In the winter of 1936, 212 crossings took place.</p>", "readable"),
         (&RENDERED, &format!("<title>Tide tables</title><p>{}</p>", PARAGRAPHS.concat()), "readable"),
-        (&forbidden, shell, "Refused Unclear, other identity"),
-        (&limited, shell, "RateLimit Client, other identity"),
+        (&forbidden, shell, "Refused Unclear, other identity, scripts"),
+        (&limited, shell, "RateLimit Client, other identity, scripts"),
         (&forbidden, &article(4), "readable"),
         (&RENDERED, gone, "readable"),
         (&forbidden, gone, "Refused Unclear, other identity"),
-        (&RENDERED, ANUBIS, "Check Client, other identity"),
+        (&RENDERED, ANUBIS, "Check Client, other identity, scripts"),
+        (
+            &RENDERED,
+            "<title>Checking your browser - reCAPTCHA</title><p>Checking your browser before accessing ferry.example</p>
+             <script src=https://www.gstatic.com/recaptcha/releases/1/recaptcha__en.js></script>",
+            "Check Client, other identity",
+        ),
         (
             &RENDERED,
             "<title>Wir stellen sicher, dass Sie kein Bot sind!</title><script id=anubis_challenge></script>
              <h1>Wir stellen sicher, dass Sie kein Bot sind!</h1><p>Sie sehen diese Seite, weil der Betreiber seinen
              Server mit Anubis vor Unternehmen schützt, die massenhaft Texte abrufen. Ihr Browser löst dafür eine kleine
              Rechenaufgabe. Wer eine Seite liest, merkt davon fast nichts. Wer Millionen Seiten lädt, zahlt viel.</p>",
-            "Check Client, other identity",
+            "Check Client, other identity, scripts",
         ),
     ] {
         Visit { browser: Some(browser), html, ..VISIT }.check(expected);

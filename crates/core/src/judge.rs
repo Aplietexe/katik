@@ -151,7 +151,7 @@ pub enum Finding {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Hope {
     pub other_identity: bool,
-    /// The page is empty until its scripts run, or its check may clear by itself.
+    /// Scripts may still bring the content, or the check may clear by itself.
     pub scripts: bool,
 }
 
@@ -236,7 +236,7 @@ fn fail(found: Obstacle, arrival: &Arrival<'_>) -> Finding {
             found.reason,
             Reason::Check | Reason::Refused | Reason::RateLimit | Reason::Cut | Reason::Empty
         ) && matches!(found.cause, Cause::Client | Cause::Unclear),
-        scripts: found.scripts && arrival.browser.is_none() && !is_strict,
+        scripts: found.scripts && !is_strict,
     };
     let stage = match found.stage {
         Stage::Document if arrival.browser.is_some() => Stage::Rendered,
@@ -442,7 +442,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
     if says_so
         && !is_absent(status)
         && page.is_doubtful()
-        && let Some(found) = refused_data(arrival)
+        && let Some(found) = refused_data(page, arrival)
     {
         return Some(found);
     }
@@ -550,7 +550,7 @@ fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
     if !is_blank || page.frames > 0 {
         return None;
     }
-    if let Some(found) = refused_data(arrival) {
+    if let Some(found) = refused_data(page, arrival) {
         return Some(found);
     }
     let title = page.title.trim();
@@ -561,15 +561,16 @@ fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
     Some(found.scripts(page.can_still_change()))
 }
 
-/// Did the site turn down what the scripts of a page asked for?
-fn refused_data(arrival: &Arrival<'_>) -> Option<Obstacle> {
+/// Did the site turn down what the scripts of a page asked for? Other requests may still bring the content.
+fn refused_data(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
     let (address, status) = arrival.browser?.refused.first()?;
     let (reason, cause) = match status {
         429 => (Reason::RateLimit, Cause::Client),
         _ => (Reason::Refused, Cause::Unclear),
     };
     let finding = "The page lacks its content because the site refused its requests for data.";
-    Some(Obstacle::new(reason, cause, Stage::Rendered, finding).quote(format!("{status} {address}")))
+    let found = Obstacle::new(reason, cause, Stage::Rendered, finding).quote(format!("{status} {address}"));
+    Some(found.scripts(page.can_still_change()))
 }
 
 /// Do readers pay for this page, or for the rest of it?

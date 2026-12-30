@@ -73,10 +73,13 @@ def test_a_login_that_replaces_the_page(web: Web, katik: Katik, text: str) -> No
     sent = SHELL.replace("></div>", f">{text}</div>")
     web["https://spa.example.org/post/9"] = answer(sent)
     form = "<h1>Log in to continue</h1><form><input name='user'><input type='password'><button>Log in</button></form>"
-    web["https://spa.example.org/app.js"] = answer(
-        f'document.title = "Log in"; document.getElementById("app").innerHTML = "{form}";', kind=kind("text/javascript")
+    script = (
+        f'document.title = "Log in"; document.getElementById("app").innerHTML = "{form}"; setTimeout(() => 0, 15000);'
     )
-    page = katik.open("https://spa.example.org/post/9")
+    web["https://spa.example.org/app.js"] = answer(script, kind=kind("text/javascript"))
+    call = katik.begin("web_open", sources=["https://spa.example.org/post/9"])
+    page = call.entry()
+    assert call.seconds < 10, "The program waited for a timer that couldn't bring the page."
     assert page.failure["reason"] == "login"
     assert page.failure["tier"] == "2"
     assert page.failure["stage"] == "rendered page"
