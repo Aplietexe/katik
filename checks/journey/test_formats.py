@@ -89,7 +89,7 @@ def test_encodings(web: Web, katik: Katik) -> None:
 def test_json_is_the_same_data(web: Web, katik: Katik) -> None:
     source = (
         '{"z":12345678901234567890,"price":1.10,"depth":1234567.123456789012,"name":"caf\\u00e9 \\ud83d\\ude00",'
-        '"none":[],"a":{"b":[true,null,-0.5],"<i>":"line\\nbreak"}}'
+        '"none":[],"a":{"b":[true,null,-0.5],"<i>":"line\\nbreak"},"note":"The `upper` gauge"}'
     )
     web["https://api.example.org/stations"] = answer(source, kind="application/json")
     page = katik.open("https://api.example.org/stations")
@@ -100,6 +100,7 @@ def test_json_is_the_same_data(web: Web, katik: Katik) -> None:
     assert data(page.text) == data(source)
     assert len(page.lines) > 8, "JSON should be indented."
     assert katik.open(page.reference, format="raw").text == source
+    assert katik.find(page.reference, "the upper gauge").counts == {1: 1}
 
 
 TEXTS = {
@@ -256,10 +257,10 @@ def test_files_without_text(web: Web, katik: Katik) -> None:
 def test_github_file(web: Web, katik: Katik) -> None:
     lines = [f"let flow_{n} = {n};" for n in range(1, 301)]
     lines[99] = "\f"
-    raw = "https://raw.githubusercontent.com/acme/river/main/src/gauge.rs"
+    raw = "https://raw.githubusercontent.com/acme/river/main/src/Makefile"
     web[raw] = answer("\n".join(lines), kind="text/plain; charset=utf-8")
-    link = "https://github.com/acme/river/blob/main/src/gauge.rs"
-    web[link] = answer(article("gauge.rs at main", "This is the page around the file."))
+    link = "https://github.com/acme/river/blob/main/src/Makefile"
+    web[link] = answer(article("Makefile at main", "This is the page around the file."))
     page = katik.open(f"{link}#L120", max_lines=2)
     assert page.lines == {120: "let flow_120 = 120;", 121: "let flow_121 = 121;"}
     past = katik.open(f"{link}#L900")

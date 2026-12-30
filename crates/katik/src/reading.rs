@@ -82,7 +82,12 @@ fn read_all(requested: &Url, document: &Document, rendered: Option<&Rendered>) -
             // GitHub sends the file even if it's empty or reads like a notice.
             let is_whole_file = is_on_github && response.end == End::Complete;
             let finding = judge(if is_whole_file { Body::File } else { Body::Text(&sent) });
-            let has_emphasis = matches!(&*kind.extension, "txt" | "md" | "markdown" | "mdx" | "rst" | "adoc");
+            // Files without an extension, such as `Makefile`, are "txt" as well.
+            let has_emphasis = match &*kind.extension {
+                "md" | "markdown" | "mdx" | "rst" | "adoc" | "json" => true,
+                "txt" => !is_on_github,
+                _ => false,
+            };
             let list = if has_emphasis { Listing::site } else { Listing::code };
             let text = has_text(&finding).then(|| {
                 let converted = match kind.kind {
