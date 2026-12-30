@@ -34,7 +34,7 @@ INVISIBLE_IN_CODE = INVISIBLE | dict.fromkeys([*range(9), *range(11, 32)]) | dic
 ADDRESS = r"\((?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))*\)"
 PICTURE = re.compile(rf"!\[(?:[^\]\\]|\\.)*\]{ADDRESS}")
 LINK = re.compile(rf"\]{ADDRESS}")
-INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`)( ?)(.*?)\2(?<!`)\1(?!`)")
+INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)")
 FENCED = re.compile(r"(?ms)^[ >]*(?:(?:[-+*]|\d+\.) +)*(`{3,})[^\n`]*\n(.*?)^([ >]*)\1$")
 
 MIN_LOST_RUN = 8
@@ -170,7 +170,9 @@ def _lines_of_code(markdown: str) -> Iterator[str]:
     for _, code, indent in FENCED.findall(markdown):
         yield from (_line(line.removeprefix(indent)) for line in code.split("\n"))
     # As in the cells of a table.
-    yield from (_line(code.replace("\\|", "|")) for *_, code in INLINE_CODE.findall(markdown))
+    for _, code in INLINE_CODE.findall(markdown):
+        is_padded = code.startswith(" `") or code.endswith("` ")
+        yield _line((code[1:-1] if is_padded else code).replace("\\|", "|"))
 
 
 def _line(text: str) -> str:
