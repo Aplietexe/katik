@@ -18,6 +18,8 @@ url.workspace = true
 rmcp = { version = "=3.17.0", features = ["server", "macros", "transport-io"] }
 schemars = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
-
-[dev-dependencies]
+hmac = "0.13.0"
+sha2 = "0.11"
+getrandom = "0.4"
 tempfile.workspace = true
+rustix = { version = "1", features = ["process"] }
