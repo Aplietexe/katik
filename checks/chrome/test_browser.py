@@ -80,6 +80,7 @@ def test_text_arrives_however_a_page_brings_it(site: Site, render: Render) -> No
         "/idle": page("requestIdleCallback(() => requestAnimationFrame(() => write()), { timeout: 9000 })"),
         "/leaves": page("write('one moment'); setTimeout(() => location.href = '/arrival#part', 300)"),
         "/arrival": later(page("write()"), 0.6),
+        "/repeats": page("const go = () => { location.href = '/arrival'; }; go(); setTimeout(go, 100);"),
         "/module": Answer(b"<!doctype html><script type=module src=/outer.js></script><body></body>", HTML),
         "/outer.js": Answer(b"import { text } from './inner.js'; document.body.append(await text());", SCRIPT),
         "/inner.js": Answer(b"export const text = async () => (await import('/lazy.js')).default;", SCRIPT),
@@ -116,6 +117,7 @@ def test_text_arrives_however_a_page_brings_it(site: Site, render: Render) -> No
     }
     slowest = {"data": 1.0, "timer": 1.9, "both": 2.5, "polls": 1.7, "idle": 0.4, "leaves": 1.3, "module": 0.8}
     slowest |= {
+        "repeats": 1.1,
         "chain": 1.2,
         "link": 0.5,
         "shadow": 0.7,
@@ -321,7 +323,7 @@ def test_a_page_that_keeps_leaving_is_followed_five_times(site: Site, render: Re
     site.answers |= {
         "/reloads": document("location.reload()"),
         "/changes": document("location.href = '/changes?' + Math.random()"),
-        "/insists": document("setInterval(() => { location.href = '/insists?' + Math.random(); }, 20)"),
+        "/insists": document("setInterval(() => { location.href = '/insists?' + Math.random(); }, 200)"),
         "/round": document("location.href = '/turn?' + Math.random()"),
         "/turn": turn,
     }

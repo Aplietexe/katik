@@ -66,7 +66,8 @@ struct Page<'a, F> {
     arrived_at: Instant,
     reading: Reading,
     answers: FuturesUnordered<Answer<'a>>,
-    documents_in_flight: usize,
+    /// The request for the next document. If a page asks again, the browser forgets the request before.
+    leaving_by: Option<String>,
     redirected: bool,
     departures: usize,
     answered: u64,
@@ -101,7 +102,7 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
         arrived_at: now,
         reading: Reading::default(),
         answers: FuturesUnordered::new(),
-        documents_in_flight: 0,
+        leaving_by: None,
         redirected: false,
         departures: 0,
         answered: 1,
@@ -177,16 +178,19 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
         if purpose == Purpose::Document && request.is_some() {
             self.departures += 1;
         }
+        let request = request.filter(|_| !navigates || self.departures <= DEPARTURES);
+        if navigates {
+            self.leaving_by = request.is_some().then(|| paused.request_id.clone());
+        }
         match request {
-            Some(request) if !navigates || self.departures <= DEPARTURES => {
+            Some(request) => {
                 let Visit { http, who, until, .. } = self.visit;
-                self.documents_in_flight += usize::from(navigates);
                 let address = request.url.clone();
                 self.answers.push(Box::pin(async move { (paused, address, http.send(who, request, until).await) }));
             }
             // Without an answer, the browser stays on the page. So does Chrome if it doesn't know the scheme.
-            _ if navigates => {}
-            _ => self.refuse(&paused),
+            None if navigates => {}
+            None => self.refuse(&paused),
         }
     }
 
@@ -197,7 +201,9 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
         response: Result<Response, NoResponse>,
     ) -> Result<(), NoDocument> {
         if paused.resource == Resource::Document {
-            self.documents_in_flight -= 1;
+            if self.leaving_by.take_if(|newest| *newest == paused.request_id).is_none() {
+                return Ok(());
+            }
             let response = response.map_err(|why| NoDocument { final_url: address.clone(), why })?;
             if !stays(&response) {
                 self.commands.send("Fetch.fulfillRequest", answer(paused, &response));
@@ -234,7 +240,7 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
         self.arrived_at = Instant::now();
         self.reading = Reading::default();
         self.answers.clear();
-        self.documents_in_flight = 0;
+        self.leaving_by = None;
         self.asked = None;
     }
 
@@ -273,7 +279,7 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
             }
         };
         let nothing_arrived_since_asking = self.look_at.is_none();
-        let is_settled = nothing_arrived_since_asking && self.documents_in_flight == 0;
+        let is_settled = nothing_arrived_since_asking && self.leaving_by.is_none();
         let Some(look) = look.filter(|_| is_settled) else {
             self.look_at.get_or_insert(Instant::now() + MOMENT);
             return ControlFlow::Continue(());
