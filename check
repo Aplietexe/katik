@@ -1,0 +1,26 @@
+#!/bin/sh
+# ./check           lint, types and program logic
+# ./check journey   the installed program over MCP against controlled sites and providers
+# ./check pages     offline replay of saved public pages
+# ./check chrome    what a site sees compared with real Chrome
+# ./check reach     live visits
+set -eu
+cd "$(dirname "$0")"
+python() { uv run --quiet --project checks "$@"; }
+case "${1-}" in
+"")
+    cargo fmt --check
+    (python ruff format --quiet --check checks && python ruff check --quiet checks && python ty check --quiet checks) &
+    cargo clippy --quiet --workspace --all-targets -- -D warnings
+    cargo test --quiet --workspace
+    wait $!
+    ;;
+journey | pages | chrome | reach)
+    echo "Not built yet: $1" >&2
+    exit 1
+    ;;
+*)
+    sed -n 's/^# //p' "$0" >&2
+    exit 2
+    ;;
+esac
