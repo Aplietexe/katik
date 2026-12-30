@@ -64,30 +64,29 @@ fn is_year(number: &str) -> bool {
 
 /// The marker of an item in a numbered list, where `style` is the list's `type`.
 pub fn marker(style: &str, number: i64) -> String {
-    let text = match style {
-        "a" => letters(number),
-        "A" => letters(number).to_uppercase(),
-        "i" => roman(number),
-        "I" => roman(number).to_uppercase(),
+    let text = match (style, usize::try_from(number).unwrap_or_default()) {
+        ("a", number @ 1..) => letters(number),
+        ("A", number @ 1..) => letters(number).to_uppercase(),
+        ("i", number @ 1..4000) => roman(number),
+        ("I", number @ 1..4000) => roman(number).to_uppercase(),
         _ => number.to_string(),
     };
     format!("{text}. ")
 }
 
-fn letters(number: i64) -> String {
-    let mut letters = Vec::new();
-    let mut rest = u32::try_from(number).unwrap_or(0);
+/// `a` to `z`, then `aa`.
+fn letters(mut rest: usize) -> String {
+    let mut letters = String::new();
     while rest > 0 {
         rest -= 1;
-        // The digits after 9 are the letters.
-        letters.extend(char::from_digit(10 + rest % 26, 36));
+        letters.insert(0, char::from(b"abcdefghijklmnopqrstuvwxyz"[rest % 26]));
         rest /= 26;
     }
-    if letters.is_empty() { number.to_string() } else { letters.iter().rev().collect() }
+    letters
 }
 
-fn roman(number: i64) -> String {
-    const VALUES: [(i64, &str); 13] = [
+fn roman(mut rest: usize) -> String {
+    const VALUES: [(usize, &str); 13] = [
         (1000, "m"),
         (900, "cm"),
         (500, "d"),
@@ -102,16 +101,10 @@ fn roman(number: i64) -> String {
         (4, "iv"),
         (1, "i"),
     ];
-    if !(1..4000).contains(&number) {
-        return number.to_string();
-    }
-    let mut rest = number;
     let mut roman = String::new();
     for (value, letters) in VALUES {
-        while rest >= value {
-            roman.push_str(letters);
-            rest -= value;
-        }
+        roman.push_str(&letters.repeat(rest / value));
+        rest %= value;
     }
     roman
 }

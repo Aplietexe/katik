@@ -2,38 +2,38 @@
 
 use super::inline;
 use super::outline::{Kind, Outline};
+use dom_query::NodeId;
 
 /// A longer cell holds an article rather than a value.
 const LONGEST_VALUE: usize = 1500;
 
 struct Row {
-    node: usize,
-    cells: Vec<usize>,
+    group: Option<NodeId>,
+    header: bool,
+    cells: Vec<Cell>,
 }
 
-/// Tables inside a cell or the caption keep their own rows.
-fn rows(outline: &Outline, table: usize) -> Vec<Row> {
-    let mut rows: Vec<Row> = Vec::new();
-    let mut at = table + 1;
-    while at < outline.nodes[table].end {
-        match outline.nodes[at].kind {
-            Kind::Row { .. } => rows.push(Row { node: at, cells: Vec::new() }),
-            Kind::Cell { .. } => {
-                if let Some(row) = rows.last_mut() {
-                    row.cells.push(at);
-                }
-                at = outline.nodes[at].end;
-                continue;
-            }
-            Kind::Caption => {
-                at = outline.nodes[at].end;
-                continue;
-            }
-            _ => {}
-        }
-        at += 1;
-    }
-    rows
+struct Cell {
+    node: usize,
+    header: bool,
+    columns: usize,
+    rows: usize,
+}
+
+/// Tables inside a cell or the caption keep their own.
+fn rows_and_captions(outline: &Outline, table: usize) -> impl Iterator<Item = usize> {
+    outline.find(table, |kind| matches!(kind, Kind::Row { .. } | Kind::Caption))
+}
+
+fn rows(outline: &Outline, table: usize) -> impl Iterator<Item = Row> {
+    rows_and_captions(outline, table).filter_map(|row| {
+        let Kind::Row { group, header } = outline.nodes[row].kind else { return None };
+        let cells = outline.find(row, |kind| matches!(kind, Kind::Cell { .. })).filter_map(|node| {
+            let Kind::Cell { header, columns, rows } = outline.nodes[node].kind else { return None };
+            Some(Cell { node, header, columns, rows })
+        });
+        Some(Row { group, header, cells: cells.collect() })
+    })
 }
 
 /// Tells data from page layout: values side by side, few of them long or made of blocks.
@@ -45,9 +45,9 @@ pub fn is_data(outline: &Outline, node: usize) -> bool {
     for row in rows(outline, node) {
         let mut width = 0;
         for cell in row.cells {
-            let text = outline.text(cell);
+            let text = outline.text(cell.node);
             width += usize::from(text > 0);
-            unfit += usize::from(text > LONGEST_VALUE || outline.is_heavy(cell));
+            unfit += usize::from(text > LONGEST_VALUE || outline.is_heavy(cell.node));
             long += if text > LONGEST_VALUE { text } else { 0 };
         }
         filled += width;
@@ -56,11 +56,11 @@ pub fn is_data(outline: &Outline, node: usize) -> bool {
     widest >= 2 && unfit * 4 < filled && long * 2 <= outline.text(node)
 }
 
-/// The lines of a table with data. `repeats` is how much text merged cells may still repeat on this page.
-pub fn lines(outline: &Outline, table: usize, repeats: &mut usize) -> Vec<String> {
-    let rows = rows(outline, table);
-    let group_ends = group_ends(outline, &rows);
-    let widest = rows.iter().filter(|row| row.cells.len() > 1).map(|row| width(outline, row)).max().unwrap_or(1);
+/// The caption and the rows of a table with data.
+pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
+    let rows: Vec<Row> = rows(outline, table).collect();
+    let width = |row: &Row| row.cells.iter().map(|cell| cell.columns).sum();
+    let widest = rows.iter().filter(|row| row.cells.len() > 1).map(width).max().unwrap_or(1);
 
     let mut texts: Vec<String> = Vec::new();
     let mut grid: Vec<Vec<Option<usize>>> = vec![Vec::new(); rows.len()];
@@ -72,30 +72,28 @@ pub fn lines(outline: &Outline, table: usize, repeats: &mut usize) -> Vec<String
             while grid[y].get(x).is_some_and(Option::is_some) {
                 x += 1;
             }
-            let Kind::Cell { columns, rows: down, .. } = outline.nodes[*cell].kind else { continue };
-            let text = inline::cell(outline, *cell);
-            let most = group_ends[y] - y;
-            let (mut wide, mut high) = (columns.clamp(1, widest), if down == 0 { most } else { down.min(most) });
-            let cost = (wide * high - 1) * (text.len() + 3) + (high - 1) * x;
-            match repeats.checked_sub(cost) {
-                Some(left) => *repeats = left,
-                None => (wide, high) = (1, 1),
-            }
+            let end = x + cell.columns.min(widest);
+            // Merged cells don't reach into another group.
+            let high = rows[y..].iter().take(cell.rows).take_while(|below| below.group == row.group).count();
             for line in &mut grid[y..y + high] {
-                line.resize(line.len().max(x + wide), None);
-                for slot in &mut line[x..x + wide] {
+                line.resize(line.len().max(end), None);
+                for slot in &mut line[x..end] {
                     slot.get_or_insert(texts.len());
                 }
             }
-            used.resize(used.len().max(x + wide), false);
+            let text = inline::cell(outline, cell.node);
+            used.resize(used.len().max(end), false);
             used[x] |= !text.is_empty();
             texts.push(text);
-            x += wide;
+            x = end;
         }
     }
 
     let columns: Vec<usize> = (0..used.len()).filter(|x| used[*x]).collect();
-    let mut lines = Vec::new();
+    let captions = rows_and_captions(outline, table)
+        .filter(|node| matches!(outline.nodes[*node].kind, Kind::Caption))
+        .map(|caption| inline::one_line(outline, caption, " "));
+    let mut lines: Vec<String> = captions.filter(|caption| !caption.is_empty()).collect();
     let mut started = false;
     for (row, slots) in rows.iter().zip(&grid) {
         let slot = |x: &usize| slots.get(*x).copied().flatten();
@@ -118,36 +116,10 @@ pub fn lines(outline: &Outline, table: usize, repeats: &mut usize) -> Vec<String
             line.extend([if text.is_empty() { "" } else { " " }, text, " |"]);
         }
         lines.push(line);
-        if !started && is_header(outline, row) {
+        if !started && (row.header || row.cells.iter().all(|cell| cell.header)) {
             lines.push(format!("|{}", " --- |".repeat(columns.len())));
         }
         started = true;
     }
     lines
-}
-
-fn width(outline: &Outline, row: &Row) -> usize {
-    let columns = |cell: &usize| match outline.nodes[*cell].kind {
-        Kind::Cell { columns, .. } => columns.max(1),
-        _ => 1,
-    };
-    row.cells.iter().map(columns).sum()
-}
-
-/// For each row, the first row after its group.
-fn group_ends(outline: &Outline, rows: &[Row]) -> Vec<usize> {
-    let group = |row: &Row| match outline.nodes[row.node].kind {
-        Kind::Row { group, .. } => group,
-        _ => None,
-    };
-    let mut ends = vec![rows.len(); rows.len()];
-    for y in (1..rows.len()).rev() {
-        ends[y - 1] = if group(&rows[y - 1]) == group(&rows[y]) { ends[y] } else { y };
-    }
-    ends
-}
-
-fn is_header(outline: &Outline, row: &Row) -> bool {
-    let header_cell = |cell: &usize| matches!(outline.nodes[*cell].kind, Kind::Cell { header: true, .. });
-    matches!(outline.nodes[row.node].kind, Kind::Row { header: true, .. }) || row.cells.iter().all(header_cell)
 }

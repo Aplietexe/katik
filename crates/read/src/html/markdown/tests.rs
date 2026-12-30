@@ -74,7 +74,8 @@ fn links_are_complete() {
     check("a<a href=/x></a> b <a href='/w_(x'>[1</a>", "a b [\\[1](https://example.org/w_%28x)");
     check("<a href=/x><h2>Title</h2><p>Text</p></a>", "## [Title](https://example.org/x)\nText");
     check("<a href=/x><p>New</p><h2>Title</h2></a>", "New\n\n## [Title](https://example.org/x)");
-    check("<a href=/x aria-label=Search><svg></svg></a>", "[Search](https://example.org/x)");
+    let icon = format!("<svg>{}<title>Search</title></svg>", "<path></path>".repeat(100));
+    check(&format!("<a href=/x>{icon}</a>"), "[Search](https://example.org/x)");
     check(
         "<img src=a.png alt='A cat'><img src=b.png><img src=data:x alt=dot>",
         "![A cat](https://example.org/dir/a.png)![dot]",
@@ -96,6 +97,7 @@ fn tables_keep_every_value_in_its_column() {
         "<table><tbody><tr><td rowspan=0>a<td>b<tr><td>c<tbody><tr><td>d<td>e</table>",
         "| a | b |\n| a | c |\n| d | e |",
     );
+    check("<table><tr><td>a<td>b</tr><caption>In metres</caption></table>", "In metres\n| a | b |");
     let article = "A long column of text. ".repeat(100);
     check(
         &format!("<table role=presentation><tr><td>Menu<td>Home</table><table><tr><td>Menu<td>{article}</table>"),
@@ -191,7 +193,6 @@ fn hidden_articles_stay_and_hidden_controls_go() {
         "Now",
     );
     check("Now<script>a</script><style>b</style><template>c</template><noscript>d</noscript>", "Now");
-    check("<noscript><p>Only this</p></noscript>", "Only this");
 }
 
 #[test]

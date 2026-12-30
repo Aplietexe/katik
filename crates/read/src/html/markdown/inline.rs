@@ -93,22 +93,15 @@ impl Inline {
     }
 
     /// Finished Markdown that stays on one line.
-    pub fn solid(&mut self, markdown: &str) {
+    fn solid(&mut self, markdown: &str) {
         self.end_code();
         self.begin("");
         self.push_solid(markdown);
         self.last = None;
     }
 
-    /// A line of code with its spaces.
-    pub fn code_line(&mut self, line: &str) {
-        if !line.trim().is_empty() {
-            self.solid(&code(line.trim_end()));
-        }
-    }
-
     /// Text raised or lowered against the text before it.
-    pub fn script(&mut self, text: &str, raised: bool) {
+    fn script(&mut self, text: &str, raised: bool) {
         let text = flat(text);
         if text.is_empty() {
             return;
@@ -120,15 +113,15 @@ impl Inline {
     }
 
     /// Enters something that looks separate from its neighbours.
-    pub fn enter_label(&mut self) {
+    fn enter_label(&mut self) {
         (self.edge.entered, self.edge.label) = (true, true);
     }
 
-    pub fn leave_label(&mut self) {
+    fn leave_label(&mut self) {
         (self.edge.left, self.edge.label) = (true, true);
     }
 
-    pub fn open_mark(&mut self, mark: &'static str) {
+    fn open_mark(&mut self, mark: &'static str) {
         self.edge.entered = true;
         let is_open = |open: &Open| matches!(open.wrap, Wrap::Mark(kind, _) if kind == mark);
         if self.in_code > 0 {
@@ -140,35 +133,26 @@ impl Inline {
         }
     }
 
-    pub fn close_mark(&mut self, mark: &'static str) {
+    fn close_mark(&mut self, mark: &'static str) {
         self.edge.left = true;
         if self.in_code == 0 && self.repeated.pop_if(|last| *last == mark).is_none() {
             self.close();
         }
     }
 
-    pub fn open_link(&mut self, address: &str) {
+    fn open_link(&mut self, address: &str) {
         self.end_code();
         self.open.push(Open { wrap: Wrap::Link(address.to_owned()), start: None });
     }
 
-    pub fn close_link(&mut self) {
+    fn close_link(&mut self) {
         self.end_code();
         self.close();
     }
 
-    pub fn open_code(&mut self) {
-        self.in_code += 1;
-    }
-
-    pub fn close_code(&mut self) {
-        self.end_code();
-        self.in_code -= 1;
-    }
-
     fn close(&mut self) {
-        if let Some(open) = self.open.pop() {
-            self.finish(&open);
+        if let Some(mut open) = self.open.pop() {
+            self.finish(&mut open);
         }
     }
 
@@ -191,7 +175,6 @@ impl Inline {
         let mut open = std::mem::take(&mut self.open);
         for open in open.iter_mut().rev() {
             self.finish(open);
-            open.start = None;
         }
         let line = std::mem::take(&mut self.line);
         let repeated = std::mem::take(&mut self.repeated);
@@ -249,8 +232,8 @@ impl Inline {
         self.closed = None;
     }
 
-    fn finish(&mut self, open: &Open) {
-        let Some(start) = open.start else { return };
+    fn finish(&mut self, open: &mut Open) {
+        let Some(start) = open.start.take() else { return };
         match &open.wrap {
             Wrap::Mark(_, mark) if self.starts_line() => {
                 self.line.text.pop();
@@ -292,54 +275,43 @@ impl Inline {
 /// `[text](address)`, or `<address>` if the text is the same.
 pub fn link(text: &str, address: &str) -> String {
     if text == address {
-        return format!("<{address}>");
+        format!("<{address}>")
+    } else if is_balanced(text, '[', ']') {
+        format!("[{text}]({address})")
+    } else {
+        format!("[{}]({address})", text.replace('[', "\\[").replace(']', "\\]"))
     }
-    let mut depth = 0_i32;
-    let balanced = text.chars().all(|c| {
-        depth += i32::from(c == '[') - i32::from(c == ']');
-        depth >= 0
-    }) && depth == 0;
-    if balanced {
-        return format!("[{text}]({address})");
-    }
-    format!("[{}]({address})", text.replace('[', "\\[").replace(']', "\\]"))
 }
 
-/// Uses a longer row of backticks than any inside.
-pub fn code(text: &str) -> String {
-    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    let fence = "`".repeat(longest + 1);
+/// Whether every opening bracket closes, so that the text can stand between two of them.
+pub fn is_balanced(text: &str, open: char, close: char) -> bool {
+    let mut depth = 0;
+    let closes_only_open_ones = text.chars().all(|c| {
+        depth += i32::from(c == open) - i32::from(c == close);
+        depth >= 0
+    });
+    closes_only_open_ones && depth == 0
+}
+
+fn code(text: &str) -> String {
+    let fence = crate::fence(text, 1);
     let space = if text.starts_with('`') || text.ends_with('`') { " " } else { "" };
     format!("{fence}{space}{text}{space}{fence}")
 }
 
 /// `10⁶`, `x^n`, `H₂O`, `V_max`, `5th`.
 fn script(before: Option<char>, text: &str, raised: bool) -> String {
-    let small = |c: char| {
-        let (up, down) = match c {
-            '0' => ('⁰', '₀'),
-            '1' => ('¹', '₁'),
-            '2' => ('²', '₂'),
-            '3' => ('³', '₃'),
-            '4' => ('⁴', '₄'),
-            '5' => ('⁵', '₅'),
-            '6' => ('⁶', '₆'),
-            '7' => ('⁷', '₇'),
-            '8' => ('⁸', '₈'),
-            '9' => ('⁹', '₉'),
-            '+' => ('⁺', '₊'),
-            '-' | '−' => ('⁻', '₋'),
-            '=' => ('⁼', '₌'),
-            _ => return None,
-        };
-        Some(if raised { up } else { down })
+    const PLAIN: &str = "0123456789+-−";
+    let (small, sign) = if raised {
+        ("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻", '^')
+    } else {
+        ("₀₁₂₃₄₅₆₇₈₉₊₋₋", '_')
     };
     if !before.is_some_and(|c| c.is_alphanumeric() || matches!(c, ')' | ']' | '}')) {
         return text.to_owned();
     }
-    if text.chars().any(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '−'))
-        && let Some(text) = text.chars().map(small).collect()
-    {
+    let shrink = |c: char| PLAIN.chars().zip(small.chars()).find(|(plain, _)| *plain == c).map(|(_, small)| small);
+    if let Some(text) = text.chars().map(shrink).collect() {
         return text;
     }
     // Endings such as the one of `5th` and notes such as `[1]` or `*`.
@@ -347,7 +319,6 @@ fn script(before: Option<char>, text: &str, raised: bool) -> String {
     if ending && raised || !text.starts_with(char::is_alphanumeric) {
         return text.to_owned();
     }
-    let sign = if raised { '^' } else { '_' };
     if text.chars().all(char::is_alphanumeric) { format!("{sign}{text}") } else { format!("{sign}({text})") }
 }
 
@@ -365,18 +336,18 @@ pub fn write(line: &mut Inline, outline: &Outline, walk: &mut Walk<'_>, step: &S
             }
             Kind::Code => {
                 line.enter_label();
-                line.open_code();
+                line.in_code += 1;
             }
-            kind @ (Kind::Raised | Kind::Lowered) => {
+            Kind::Script { raised } => {
                 if let Some(text) = outline.plain(*node) {
-                    line.script(&text, matches!(kind, Kind::Raised));
+                    line.script(&text, *raised);
                     walk.pass();
                 }
             }
             _ => return false,
         },
         Step::Leave(node) => match &outline.nodes[*node].kind {
-            Kind::Text(_) | Kind::Solid(_) | Kind::Raised | Kind::Lowered => {}
+            Kind::Text(_) | Kind::Solid(_) | Kind::Script { .. } => {}
             Kind::Label => line.leave_label(),
             Kind::Mark(mark) => line.close_mark(mark),
             Kind::Link(_) => {
@@ -384,7 +355,8 @@ pub fn write(line: &mut Inline, outline: &Outline, walk: &mut Walk<'_>, step: &S
                 line.leave_label();
             }
             Kind::Code => {
-                line.close_code();
+                line.end_code();
+                line.in_code -= 1;
                 line.leave_label();
             }
             _ => return false,
@@ -412,9 +384,9 @@ pub fn one_line(outline: &Outline, node: usize, join: &str) -> String {
                     }
                 }
                 Kind::Preformatted { text, .. } => {
-                    for code in text.lines() {
+                    for text in text.lines().map(str::trim_end).filter(|text| !text.is_empty()) {
                         line.line_break();
-                        line.code_line(code);
+                        line.solid(&code(text));
                     }
                 }
                 _ => line.line_break(),

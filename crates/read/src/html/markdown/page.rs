@@ -7,14 +7,13 @@ use std::borrow::Cow;
 
 /// Lists and quotes nested deeper look like the last of these levels.
 const DEEPEST: usize = 16;
-/// Text that merged cells may repeat on a page, in bytes.
-const REPEATS: usize = 1 << 20;
 /// Cells up to this length share a line when their table is only layout.
 const SHORT_CELL: usize = 200;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Gap {
     /// The next line.
+    #[default]
     Line,
     /// The next line, or an empty line if one side is running text.
     Block,
@@ -39,12 +38,11 @@ struct BlockLink {
     on_heading: bool,
 }
 
+#[derive(Default)]
 pub struct Page {
-    text: String,
+    pub text: String,
     line: Inline,
     contexts: Vec<Context>,
-    /// Contexts deeper than `DEEPEST`.
-    buried: usize,
     /// Contexts that have lasted since the last line.
     lasting: usize,
     gap: Gap,
@@ -56,35 +54,9 @@ pub struct Page {
     /// Length of the line that the next block continues, after a term.
     joined: Option<usize>,
     link: Option<BlockLink>,
-    repeats: usize,
 }
 
 impl Page {
-    pub fn new() -> Self {
-        Self {
-            text: String::new(),
-            line: Inline::default(),
-            contexts: Vec::new(),
-            buried: 0,
-            lasting: 0,
-            gap: Gap::Line,
-            last_prose: 0,
-            after_heading: false,
-            term: false,
-            joined: None,
-            link: None,
-            repeats: REPEATS,
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.text.is_empty()
-    }
-
-    pub fn into_text(self) -> String {
-        self.text
-    }
-
     /// Adds nodes, except those in `leave_out`, which is in ascending order.
     pub fn add(&mut self, outline: &Outline, nodes: std::ops::Range<usize>, leave_out: &[usize]) {
         let mut walk = Walk::new(outline, nodes);
@@ -105,10 +77,9 @@ impl Page {
     }
 
     pub fn rule(&mut self) {
-        const RULE: &str = "---";
         self.end_line(Gap::Section);
-        if !self.is_empty() && self.text.lines().next_back() != Some(RULE) {
-            self.put([RULE], 0);
+        if !self.text.is_empty() && !self.text.ends_with("\n---\n") {
+            self.put(["---"], 0);
             self.gap = Gap::Section;
         }
     }
@@ -139,22 +110,25 @@ impl Page {
             }
             Kind::Term => self.end_line(Gap::Line),
             Kind::Definition => {
-                if std::mem::take(&mut self.term) {
+                let joins = std::mem::take(&mut self.term);
+                if joins {
                     self.line.attach(if self.line.so_far().ends_with([':', '：']) { " " } else { ": " });
                     self.joined = Some(self.line.so_far().len());
-                    self.push(Context::Indent { marker: Some(String::new()), width: 2 });
                 } else {
                     self.end_line(Gap::Line);
-                    self.push(Context::Indent { marker: None, width: 2 });
                 }
+                self.push(Context::Indent { marker: joins.then(String::new), width: 2 });
             }
-            Kind::Table { .. } => {
-                self.end_line(if outline.is_data_table(node) { Gap::Section } else { Gap::Paragraph });
-                if outline.is_data_table(node) {
-                    self.table(outline, node);
-                    walk.pass();
+            Kind::Table { .. } if table::is_data(outline, node) => {
+                self.end_line(Gap::Section);
+                let lines = table::lines(outline, node);
+                if !lines.is_empty() {
+                    self.put(lines, 0);
                 }
+                self.gap = Gap::Section;
+                walk.pass();
             }
+            Kind::Table { .. } => self.end_line(Gap::Paragraph),
             Kind::Row { .. } => {
                 self.end_line(Gap::Line);
                 if let Some(line) = short_row(outline, node) {
@@ -165,7 +139,8 @@ impl Page {
             Kind::Paragraph => self.start_block(Gap::Paragraph),
             Kind::LinkedBlocks(address) => {
                 self.start_block(Gap::Block);
-                self.link = Some(BlockLink { address: address.clone(), on_heading: outline.has_heading(node) });
+                self.link =
+                    Some(BlockLink { address: address.clone(), on_heading: outline.headings(node).next().is_some() });
             }
             _ => self.start_block(Gap::Block),
         }
@@ -249,31 +224,10 @@ impl Page {
     }
 
     fn preformatted(&mut self, language: &str, text: &str, links: &[(String, String)]) {
-        let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-        let fence = "`".repeat(longest.max(2) + 1);
+        let fence = crate::fence(text, 3);
         self.put([format!("{fence}{language}").as_str()].into_iter().chain(text.lines()).chain([fence.as_str()]), 0);
         for (text, address) in links {
             self.put([format!("- {}", inline::link(text, address))], 0);
-        }
-        self.gap = Gap::Section;
-    }
-
-    fn table(&mut self, outline: &Outline, table: usize) {
-        for node in table + 1..outline.nodes[table].end {
-            match outline.nodes[node].kind {
-                Kind::Caption => {
-                    let caption = inline::one_line(outline, node, " ");
-                    if !caption.is_empty() {
-                        self.put([caption], 0);
-                    }
-                }
-                Kind::Row { .. } => break,
-                _ => {}
-            }
-        }
-        let lines = table::lines(outline, table, &mut self.repeats);
-        if !lines.is_empty() {
-            self.put(lines, 0);
         }
         self.gap = Gap::Section;
     }
@@ -317,20 +271,13 @@ impl Page {
     }
 
     fn push(&mut self, context: Context) {
-        if self.contexts.len() < DEEPEST {
-            self.contexts.push(context);
-        } else {
-            self.buried += 1;
-        }
+        let too_deep = self.contexts.len() >= DEEPEST;
+        self.contexts.push(if too_deep { Context::Indent { marker: None, width: 0 } } else { context });
     }
 
     fn pop(&mut self) {
-        if self.buried > 0 {
-            self.buried -= 1;
-        } else {
-            self.contexts.pop();
-            self.lasting = self.lasting.min(self.contexts.len());
-        }
+        self.contexts.pop();
+        self.lasting = self.lasting.min(self.contexts.len());
     }
 }
 
@@ -365,22 +312,11 @@ fn changes_meaning(line: &str) -> bool {
 
 /// A row of a layout table stays on one line if its cells are short. It may be a label with its value.
 fn short_row(outline: &Outline, row: usize) -> Option<String> {
-    let mut cells = Vec::new();
-    let mut at = row + 1;
-    while at < outline.nodes[row].end {
-        if matches!(outline.nodes[at].kind, Kind::Cell { .. }) {
-            if outline.is_heavy(at) || outline.text(at) > SHORT_CELL {
-                return None;
-            }
-            if outline.text(at) > 0 {
-                cells.push(at);
-            }
-            at = outline.nodes[at].end;
-        } else {
-            at += 1;
-        }
+    let cells: Vec<usize> = outline.find(row, |kind| matches!(kind, Kind::Cell { .. })).collect();
+    if cells.iter().any(|cell| outline.is_heavy(*cell) || outline.text(*cell) > SHORT_CELL) {
+        return None;
     }
-    let texts: Vec<String> =
-        cells.iter().map(|cell| inline::cell(outline, *cell)).filter(|text| !text.is_empty()).collect();
+    let texts = cells.into_iter().filter(|cell| outline.text(*cell) > 0).map(|cell| inline::cell(outline, cell));
+    let texts: Vec<String> = texts.filter(|text| !text.is_empty()).collect();
     (texts.len() > 1).then(|| texts.join(" | "))
 }
