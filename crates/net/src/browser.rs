@@ -31,8 +31,6 @@ use url::Url;
 
 /// How many pages run at once.
 const PAGES: usize = 4;
-/// Chrome's full version, which it only tells scripts that ask for it.
-const BUILD: &str = "159.0.8154.112";
 
 /// Runs each page in a process of its own, which starts in a few milliseconds.
 #[derive(Debug)]
@@ -101,13 +99,10 @@ impl Browser {
 
 /// What the page's scripts see of the identity that makes the requests.
 fn identity(who: Identity) -> Value {
-    let agent = match who {
-        Identity::Chrome => chrome::USER_AGENT,
-        Identity::Katik => {
-            let version = katik::USER_AGENT.trim_start_matches("Katik/");
-            return json!({ "userAgent": katik::USER_AGENT, "appVersion": version });
-        }
-    };
+    if who == Identity::Katik {
+        let version = katik::USER_AGENT.trim_start_matches("Katik/");
+        return json!({ "userAgent": katik::USER_AGENT, "appVersion": version });
+    }
     let list = |full: fn(&str) -> String| -> Vec<Value> {
         let brands = chrome::BRANDS.split(", ").filter_map(|brand| brand.split_once(";v="));
         brands
@@ -115,12 +110,16 @@ fn identity(who: Identity) -> Value {
             .map(|(brand, version)| json!({ "brand": brand, "version": full(version) }))
             .collect()
     };
+    let full = |version: &str| match chrome::BUILD.starts_with(version) {
+        true => chrome::BUILD.to_owned(),
+        false => format!("{version}.0.0.0"),
+    };
     json!({
-        "userAgent": agent,
-        "appVersion": agent.trim_start_matches("Mozilla/"),
+        "userAgent": chrome::USER_AGENT,
+        "appVersion": chrome::USER_AGENT.trim_start_matches("Mozilla/"),
         "platform": if cfg!(target_os = "macos") { "MacIntel" } else { "Linux x86_64" },
         "vendor": "Google Inc.",
         "brands": list(str::to_owned),
-        "versions": list(|version| if BUILD.starts_with(version) { BUILD.into() } else { format!("{version}.0.0.0") }),
+        "versions": list(full),
     })
 }

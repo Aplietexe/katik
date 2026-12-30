@@ -21,6 +21,8 @@ pub(crate) const USER_AGENT: &str = if cfg!(target_os = "macos") {
 } else {
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
 };
+/// The full version, which Chrome only tells scripts that ask for it.
+pub(crate) const BUILD: &str = "159.0.8154.112";
 const PAGES: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7";
 /// How many connections Chrome opens to a host that doesn't speak HTTP/2.
 const CONNECTIONS_PER_HOST: i64 = 6;
