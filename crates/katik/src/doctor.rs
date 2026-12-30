@@ -9,6 +9,7 @@ use crate::{
 use std::{
     env,
     io::{self, Write},
+    path::PathBuf,
     process::{Command, ExitCode},
 };
 
@@ -18,7 +19,7 @@ type Check = Result<String, String>;
 pub fn run() -> ExitCode {
     let checks = checks();
     let mut out = io::stdout().lock();
-    let program = env::current_exe().unwrap_or_default();
+    let program = running().unwrap_or_default();
     // Nothing is left to do if the terminal is gone.
     let _ = writeln!(out, "Katik {}, {}", env!("CARGO_PKG_VERSION"), program.display());
     for check in &checks {
@@ -37,9 +38,14 @@ fn checks() -> Vec<Check> {
     checks
 }
 
+/// The program itself. macOS may only know the link that started it.
+fn running() -> io::Result<PathBuf> {
+    env::current_exe()?.canonicalize()
+}
+
 fn installed() -> Check {
     let command = paths::command()?;
-    let running = env::current_exe().and_then(|program| program.canonicalize()).map_err(|e| e.to_string())?;
+    let running = running().map_err(|e| format!("Katik can't find its own program: {e}."))?;
     match command.canonicalize() {
         Ok(program) if program == running => Ok(format!("Clients start this version through {}.", command.display())),
         Ok(program) => {

@@ -72,7 +72,7 @@ pub fn run() -> ExitCode {
         }
     }
     // Last, so that a program started just before the switch has had time to mark its version as in use.
-    if let Err(e) = remove_unused_versions(&command) {
+    if let Err(e) = versions().and_then(|versions| remove_unused(&versions, &command).map_err(|e| e.to_string())) {
         problem(format!("Katik couldn't remove its old versions: {e}."));
     }
     eprintln!();
@@ -92,8 +92,7 @@ fn install() -> Result<PathBuf, String> {
     let cannot_write = |e: io::Error| format!("Katik can't write to {}: {e}.", directory.display());
     paths::make_private(&directory).map_err(cannot_write)?;
     // Another setup that runs at the same time must not take it for an old version.
-    let in_use = File::open(&directory).map_err(cannot_write)?;
-    in_use.lock_shared().map_err(cannot_write)?;
+    let _in_use = paths::hold(&directory).map_err(cannot_write)?;
     place(&directory.join("lightpanda"), &browser()?).map_err(cannot_write)?;
     place(&directory.join("katik"), &program).map_err(cannot_write)?;
 
@@ -207,10 +206,10 @@ fn offer_keys_file() -> Result<(), String> {
     }
 }
 
-/// Running programs hold a lock on the directory of their version.
-fn remove_unused_versions(command: &Path) -> io::Result<()> {
+/// Removes every version except those in use and the one that `command` links to.
+fn remove_unused(versions: &Path, command: &Path) -> io::Result<()> {
     let current = command.canonicalize()?;
-    for version in fs::read_dir(versions().map_err(io::Error::other)?)? {
+    for version in fs::read_dir(versions.canonicalize()?)? {
         let version = version?.path();
         let lock = File::open(&version)?;
         if !current.starts_with(&version) && lock.try_lock().is_ok() {
@@ -218,4 +217,33 @@ fn remove_unused_versions(command: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_version_stays_while_a_session_uses_it() -> io::Result<()> {
+        let home = tempfile::tempdir()?;
+        for version in ["unused", "in use", "current"] {
+            fs::create_dir(home.path().join(version))?;
+            fs::write(home.path().join(version).join("katik"), version)?;
+        }
+        let links = tempfile::tempdir()?;
+        let command = links.path().join("katik");
+        symlink(home.path().join("current/katik"), &command)?;
+        let left = || -> io::Result<Vec<_>> {
+            remove_unused(home.path(), &command)?;
+            let mut left = fs::read_dir(home.path())?.map(|v| Ok(v?.file_name())).collect::<io::Result<Vec<_>>>()?;
+            left.sort();
+            Ok(left)
+        };
+
+        let session = paths::hold(&home.path().join("in use"))?;
+        assert_eq!(left()?, ["current", "in use"]);
+        drop(session);
+        assert_eq!(left()?, ["current"]);
+        Ok(())
+    }
 }
