@@ -154,7 +154,7 @@ Report `tier` (1 for HTTP, 2 for a browser), HTTP `status`, `final_url` and `ret
 
 ## Visits
 
-Fetch independent sources in parallel while limiting simultaneous visits to each host. If a site rejects one HTTP identity, try another. Some sites accept Katik under its own name after refusing a request it made as Chrome. Use a browser when the page needs JavaScript, when scripts could add to a page with little text, or when a check can clear automatically.
+Fetch independent sources in parallel while limiting simultaneous visits to each host. If a site rejects one HTTP identity, try another. Some sites accept Katik under its own name after refusing a request it made as Chrome. Use a browser when the page needs JavaScript or sends visitors on to another address, when scripts could add to a page with little text, or when a check can clear automatically.
 
 Try each identity at most once per tier. Stop when the content arrives or there's strong evidence that further attempts won't help.
 

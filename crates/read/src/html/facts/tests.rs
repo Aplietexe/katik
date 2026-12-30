@@ -267,7 +267,10 @@ fn pages_without_the_requested_content() {
     let table = format!("<p>{{{{ log.count | number }}}} crossings</p>{}<script src=/main.js></script>", article(14));
     check(&table, "Empty Page, scripts");
     Visit { browser: Some(&RENDERED), html: &table, ..VISIT }.check("readable");
-    check("<meta http-equiv=refresh content='0; url=/logs/1936'><p>This page has moved.", "Empty Page, scripts");
+    let moved = "<meta http-equiv=refresh content='3; url=/logs/1936'><p>This page has moved to a new address. If your
+        browser doesn't take you there within a few seconds, please follow the link on the left.</p>";
+    check(moved, "Empty Page, scripts");
+    Visit { browser: Some(&RENDERED), html: moved, ..VISIT }.check("Empty Page");
     check("", "Empty Unclear, other identity");
     check(
         "<title>Winter crossings, 1936</title><p>Tu navegador no es compatible. Descarga la última versión.</p>",

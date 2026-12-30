@@ -43,6 +43,17 @@ def test_a_page_that_needs_its_scripts(web: Web, katik: Katik) -> None:
     assert "Scripts changed this page after it loaded. auto shows the result." in raw.notes
 
 
+def test_a_page_that_moves_on_after_a_second(web: Web, katik: Katik) -> None:
+    web["https://old.example.org/gauges"] = answer(
+        '<!doctype html><title>Gauges</title><meta http-equiv="refresh" content="1; url=/new/gauges">'
+        "<p>The gauges have moved to a new address. Your browser will take you there in a moment.</p>"
+    )
+    web["https://old.example.org/new/gauges"] = answer(article("Gauges", "The gauge read 41 metres."))
+    page = katik.open("https://old.example.org/gauges")
+    assert "The gauge read 41 metres." in page.text
+    assert page.url == "https://old.example.org/new/gauges"
+
+
 def test_a_page_that_is_refused_its_data(web: Web, katik: Katik) -> None:
     data = Gate()
     web["https://spa.example.org/"] = answer(SHELL)

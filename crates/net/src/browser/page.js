@@ -123,6 +123,13 @@
     throw new DOMException(why, "NotAllowedError");
   });
 
+  // The browser follows such an element only if it's due at once.
+  const followRefresh = () => {
+    const refresh = document.querySelector("meta[http-equiv=refresh i]");
+    const [, seconds, address] = /^\s*([\d.]+)\s*;\s*(?:url\s*=)?\s*["']?([^"']+)/i.exec(refresh?.content) || [];
+    if (seconds > 0 && seconds < 10) window.setTimeout(() => location.replace(address), seconds * 1000);
+  };
+
   // Lets the browser do something else first. Unlike a timer, this is never held back.
   const { port1, port2 } = new MessageChannel();
   const turns = [];
@@ -147,7 +154,10 @@
       answers = total;
       progress();
     }
-    if (!observed) observe(document);
+    if (!observed) {
+      observe(document);
+      followRefresh();
+    }
     observed = true;
     note(observer.takeRecords());
     const now = performance.now();

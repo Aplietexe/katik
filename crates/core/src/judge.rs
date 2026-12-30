@@ -403,7 +403,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
     {
         return Some(found);
     }
-    if page.moves_on && arrival.browser.is_none() && !is_absent(status) {
+    if page.moves_on && !is_absent(status) {
         let finding = "The page only sends visitors on to another address.";
         return Some(Obstacle::new(Reason::Empty, Cause::Page, Stage::Document, finding).scripts(true));
     }
