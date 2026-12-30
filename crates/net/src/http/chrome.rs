@@ -20,7 +20,6 @@ use tokio::{
     sync::oneshot,
     time::{Instant, timeout_at},
 };
-use url::Url;
 
 /// The network signature. Chrome 154 to 159 share it.
 const PROFILE: &CStr = c"chrome154";
@@ -185,8 +184,8 @@ fn outcome(host: &str, transfer: Transfer, code: c_int) -> Answer {
 
 /// The orders in which Chrome sends its headers. Each request has some of them.
 const NAVIGATION: &str = "Connection Content-Length sec-ch-ua sec-ch-ua-mobile sec-ch-ua-platform Origin Content-Type \
-    Upgrade-Insecure-Requests User-Agent Accept Sec-Fetch-Site Sec-Fetch-Mode Sec-Fetch-User Sec-Fetch-Dest \
-    Sec-Fetch-Storage-Access Referer Accept-Encoding Accept-Language Cookie Priority";
+    Upgrade-Insecure-Requests User-Agent Accept Sec-Fetch-Site Sec-Fetch-Mode Sec-Fetch-User Sec-Fetch-Dest Referer \
+    Accept-Encoding Accept-Language Cookie Priority";
 const REDIRECTED: &str = "Connection Upgrade-Insecure-Requests User-Agent Accept Sec-Fetch-Site Sec-Fetch-Mode \
     Sec-Fetch-User Sec-Fetch-Dest Referer sec-ch-ua sec-ch-ua-mobile sec-ch-ua-platform Accept-Encoding \
     Accept-Language Cookie Priority";
@@ -198,19 +197,12 @@ const WORKER: &str = "Connection Accept Sec-Fetch-Site Sec-Fetch-Mode Sec-Fetch-
 
 /// Chrome's headers in Chrome's order.
 fn headers(request: &Request) -> Vec<(String, String)> {
-    // Chrome says who asks for a script only if it's a module or marked `crossorigin`.
-    let shared_script = request.purpose == Purpose::Script
-        && request.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("origin"));
-    let (order, accept, mode, destination) = match request.purpose {
-        Purpose::Document => (NAVIGATION, PAGES, "navigate", "document"),
-        Purpose::Redirected => (REDIRECTED, PAGES, "navigate", "document"),
-        Purpose::Frame => (NAVIGATION, PAGES, "navigate", "iframe"),
-        Purpose::Script if shared_script => (RESOURCE, "*/*", "cors", "script"),
-        Purpose::Script => (RESOURCE, "*/*", "no-cors", "script"),
-        Purpose::Worker => (WORKER, "*/*", "same-origin", "worker"),
-        Purpose::Style => (RESOURCE, "text/css,*/*;q=0.1", "no-cors", "style"),
-        Purpose::Data => (RESOURCE, "*/*", "cors", "empty"),
-        Purpose::Other => (RESOURCE, "*/*", "no-cors", "empty"),
+    let (order, mode, destination) = match request.purpose {
+        Purpose::Document => (NAVIGATION, "navigate", "document"),
+        Purpose::Redirected => (REDIRECTED, "navigate", "document"),
+        Purpose::Script => (RESOURCE, "no-cors", "script"),
+        Purpose::Worker => (WORKER, "same-origin", "worker"),
+        Purpose::Data => (RESOURCE, "cors", "empty"),
     };
     let navigates = mode == "navigate";
     let secure = request.url.scheme() == "https";
@@ -220,7 +212,7 @@ fn headers(request: &Request) -> Vec<(String, String)> {
     let mut add = |name: &str, value: &str| headers.push((name.into(), value.into()));
     add("Connection", "keep-alive");
     add("User-Agent", USER_AGENT);
-    add("Accept", accept);
+    add("Accept", if navigates { PAGES } else { "*/*" });
     add("Accept-Encoding", if secure { "gzip, deflate, br, zstd" } else { "gzip, deflate" });
     add("Accept-Language", "en-US,en;q=0.9");
     if navigates {
@@ -230,9 +222,6 @@ fn headers(request: &Request) -> Vec<(String, String)> {
         add("Content-Length", &request.body.len().to_string());
     }
     if let Some(page) = &request.page {
-        if let Some(referrer) = referrer(page, &request.url) {
-            add("Referer", &referrer);
-        }
         let reads = matches!(request.method.as_str(), "GET" | "HEAD");
         if !reads || request.purpose == Purpose::Data && site != "same-origin" {
             add("Origin", &page.origin().ascii_serialization());
@@ -247,7 +236,7 @@ fn headers(request: &Request) -> Vec<(String, String)> {
         if navigates && request.page.is_none() {
             add("Sec-Fetch-User", "?1");
         }
-        if site == "cross-site" && mode != "cors" {
+        if site == "cross-site" && mode == "no-cors" {
             add("Sec-Fetch-Storage-Access", "active");
         }
         if request.purpose != Purpose::Worker {
@@ -256,31 +245,30 @@ fn headers(request: &Request) -> Vec<(String, String)> {
             add("sec-ch-ua-platform", PLATFORM);
         }
     }
+    let place = |name: &str| order.split_whitespace().position(|known| known.eq_ignore_ascii_case(name));
     for (name, value) in &request.headers {
         match headers.iter_mut().find(|(known, _)| known.eq_ignore_ascii_case(name)) {
             Some((_, old)) => old.clone_from(value),
-            None => headers.push((name.clone(), value.clone())),
+            None => {
+                let known = place(name).and_then(|place| order.split_whitespace().nth(place));
+                headers.push((known.unwrap_or(name).into(), value.clone()));
+            }
         }
     }
 
-    let place = |name: &str| order.split_whitespace().position(|known| known.eq_ignore_ascii_case(name));
     // Where Chrome puts most headers that the page's own code adds.
     let early = place(if secure { "Content-Length" } else { "User-Agent" });
-    headers.sort_by_key(|(name, _)| match name.as_str() {
-        name if shared_script && name.eq_ignore_ascii_case("origin") => early,
-        name => place(name).or(early),
-    });
+    headers.sort_by_key(|(name, _)| place(name).or(early));
     headers
 }
 
 /// How urgent Chrome finds a response: as a header, and as a weight from the first version of HTTP/2.
 fn priority(purpose: Purpose) -> (&'static str, u16) {
     match purpose {
-        Purpose::Document | Purpose::Redirected | Purpose::Frame => ("u=0, i", 256),
-        Purpose::Style => ("u=0", 256),
+        Purpose::Document | Purpose::Redirected => ("u=0, i", 256),
         Purpose::Script => ("u=1", 220),
         Purpose::Data => ("u=1, i", 220),
-        Purpose::Worker | Purpose::Other => ("u=4, i", 110),
+        Purpose::Worker => ("u=4, i", 110),
     }
 }
 
@@ -292,19 +280,4 @@ fn site(request: &Request) -> &'static str {
         Some(page) if same_site(page, &request.url) => "same-site",
         Some(_) => "cross-site",
     }
-}
-
-/// Chrome's usual policy: the whole address within a site's origin, only the origin elsewhere, and nothing from HTTPS
-/// to HTTP.
-fn referrer(page: &Url, to: &Url) -> Option<String> {
-    if page.scheme() == "https" && to.scheme() == "http" {
-        return None;
-    }
-    let mut page = page.clone();
-    page.set_fragment(None);
-    if page.origin() != to.origin() {
-        page.set_path("/");
-        page.set_query(None);
-    }
-    Some(page.into())
 }

@@ -43,15 +43,11 @@ pub enum Purpose {
     Document,
     /// A document that a redirect led to.
     Redirected,
-    Frame,
-    /// With an `Origin` among the request's headers, a module or a script marked `crossorigin`.
     Script,
+    /// A worker's own file.
     Worker,
-    Style,
     /// `fetch`, `XMLHttpRequest` and `EventSource`.
     Data,
-    /// Anything a page sends without reading the answer, such as `sendBeacon`.
-    Other,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

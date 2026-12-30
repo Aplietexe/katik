@@ -2,7 +2,7 @@
 
 use super::{
     Rendered,
-    channel::{Commands, Paused, Said, parse},
+    channel::{Commands, Paused, Resource, Said, parse},
     cookies::{from_browser, into_browser},
     identity,
     patience::{Look, MOMENT, Next, Reading},
@@ -21,6 +21,7 @@ use katik_core::{
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
+    collections::HashSet,
     hash::{BuildHasher, Hasher, RandomState},
     mem::take,
     pin::Pin,
@@ -63,6 +64,10 @@ struct Page<'a, F> {
     commands: Commands,
     /// What page.js goes by in the page. A page can't guess it.
     name: String,
+    /// What the browser calls the page.
+    frame: String,
+    /// What it calls the page's workers. The first request of each is for its own file.
+    workers: HashSet<String>,
     visit: Visit<'a, F>,
     rendered: Rendered,
     /// When the document arrived.
@@ -96,12 +101,14 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
     // A page can't guess it.
     let name = format!("_{:x}", RandomState::new().build_hasher().finish());
     let opened = open(&mut commands, &mut said, &document, &visit, &name);
-    timeout_at(until, opened).await.ok().flatten().ok_or_else(stopped)?;
+    let frame = timeout_at(until, opened).await.ok().flatten().ok_or_else(stopped)?;
 
     let now = Instant::now();
     let mut page = Page {
         commands,
         name,
+        frame,
+        workers: HashSet::new(),
         visit,
         rendered: Rendered { document, html: String::new(), scripts: Scripts::default() },
         since: now,
@@ -137,14 +144,14 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
     }
 }
 
-/// Opens a page on the document. None if the browser stopped.
+/// Opens a page on the document and returns what the browser calls it. None if the browser stopped.
 async fn open<F>(
     commands: &mut Commands,
     said: &mut (impl Stream<Item = tungstenite::Result<Message>> + Unpin),
     document: &Document,
     visit: &Visit<'_, F>,
     name: &str,
-) -> Option<()> {
+) -> Option<String> {
     let target = commands.send("Target.createTarget", json!({ "url": "about:blank" }));
     let target = reply(said, target, "targetId").await?;
     let session = commands.send("Target.attachToTarget", json!({ "targetId": target, "flatten": true }));
@@ -162,16 +169,17 @@ async fn open<F>(
     loop {
         if let Said::Paused(first) = next(said).await? {
             commands.send("Fetch.fulfillRequest", answer(&first, &document.response));
-            return Some(());
+            return Some(first.frame_id);
         }
     }
 }
 
 impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
     fn wants(&mut self, paused: Paused) {
-        let navigates = paused.navigates();
+        let navigates = paused.resource == Resource::Document;
         let redirected = navigates && take(&mut self.redirected);
-        let request = request(&paused, &self.rendered.document.address);
+        let starts_worker = paused.frame_id != self.frame && self.workers.insert(paused.frame_id.clone());
+        let request = request(&paused, &self.rendered.document.address, starts_worker);
         if navigates && !redirected && request.is_some() {
             self.departures += 1;
         }
@@ -192,7 +200,7 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
 
     fn answers(&mut self, paused: &Paused, response: Result<Response, NoResponse>) -> Result<(), Failure> {
         let address = Url::parse(&format!("{}{}", paused.request.url, paused.request.url_fragment));
-        if paused.navigates() {
+        if paused.resource == Resource::Document {
             self.leaving -= 1;
             let address = address.unwrap_or_else(|_| self.rendered.document.address.clone());
             let response = response.map_err(|problem| (address.clone(), problem))?;
@@ -207,7 +215,7 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
         } else {
             match response {
                 Ok(response) if response.end == End::Complete => {
-                    if paused.is_data() && matches!(response.status, 401 | 403 | 429 | 451) {
+                    if paused.resource == Resource::Data && matches!(response.status, 401 | 403 | 429 | 451) {
                         self.rendered.scripts.refused.extend(address.ok().map(|address| (address, response.status)));
                     }
                     self.commands.send("Fetch.fulfillRequest", answer(paused, &response));
@@ -328,38 +336,47 @@ fn stays(response: &Response) -> bool {
 }
 
 /// The page's own request, or None if its address isn't one of the web.
-fn request(paused: &Paused, page: &Url) -> Option<Request> {
+fn request(paused: &Paused, page: &Url, starts_worker: bool) -> Option<Request> {
     let wanted = &paused.request;
     let url = Url::parse(&wanted.url).ok().filter(|url| matches!(url.scheme(), "http" | "https"))?;
-    let mut from = None;
+    let mut page = page.clone();
+    page.set_fragment(None);
+    let mut referrer = None;
     let mut headers = Vec::new();
     for (name, value) in &wanted.headers {
         let value = value.as_str()?;
         match name.to_ascii_lowercase().as_str() {
-            // A worker's requests come from its own address.
-            "referer" => from = Url::parse(value).ok(),
             // The client writes these itself.
             "user-agent" | "accept-language" | "accept-encoding" => {}
-            "accept" if paused.navigates() => {}
+            "accept" if paused.resource == Resource::Document => {}
             name if name.starts_with("sec-ch-ua") => {}
+            "referer" => referrer = Some(value.to_owned()),
             _ => headers.push((name.clone(), value.to_owned())),
         }
     }
-    let purpose = match paused.resource_type.as_str() {
-        "Document" => Purpose::Document,
-        // The browser gives no referrer for a worker's own file.
-        "Script" if from.is_none() => Purpose::Worker,
-        "Script" => Purpose::Script,
-        "Stylesheet" => Purpose::Style,
-        _ if paused.is_data() => Purpose::Data,
-        _ => Purpose::Other,
+    let purpose = match paused.resource {
+        Resource::Document => Purpose::Document,
+        Resource::Script if starts_worker => Purpose::Worker,
+        Resource::Script => Purpose::Script,
+        Resource::Data => Purpose::Data,
     };
+    // Unlike Chrome, the browser names none for a worker's own file and for an `XMLHttpRequest` to another origin. The
+    // second has an `Origin` that says as much.
+    let referrer = referrer.or_else(|| match purpose {
+        Purpose::Worker => Some(page.to_string()),
+        Purpose::Data if page.origin() != url.origin() => Some(page.origin().ascii_serialization() + "/"),
+        _ => None,
+    });
+    if let Some(referrer) = referrer {
+        // A worker's requests come from its own address.
+        page = Url::parse(&referrer).unwrap_or(page);
+        headers.push(("Referer".into(), referrer));
+    }
     let mut body = Vec::new();
     for part in &wanted.post_data_entries {
         body.extend(STANDARD.decode(&part.bytes).ok()?);
     }
-    let page = Some(from.unwrap_or_else(|| page.clone()));
-    Some(Request { method: wanted.method.clone(), url, purpose, page, headers, body })
+    Some(Request { method: wanted.method.clone(), url, purpose, page: Some(page), headers, body })
 }
 
 fn answer(paused: &Paused, response: &Response) -> Value {

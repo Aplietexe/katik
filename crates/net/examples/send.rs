@@ -59,12 +59,9 @@ async fn run(http: &Http, order: &Value) -> Result<Value, String> {
             url: address.clone(),
             purpose: match text("purpose").as_deref() {
                 Some("redirected") => Purpose::Redirected,
-                Some("frame") => Purpose::Frame,
                 Some("script") => Purpose::Script,
                 Some("worker") => Purpose::Worker,
-                Some("style") => Purpose::Style,
                 Some("data") => Purpose::Data,
-                Some("other") => Purpose::Other,
                 _ => Purpose::Document,
             },
             page: url("page").ok().flatten(),
