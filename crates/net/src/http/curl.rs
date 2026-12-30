@@ -32,25 +32,30 @@ pub const HTTP2_STREAM: c_int = 92;
 const WRITE_DATA: c_int = 10_001;
 const URL: c_int = 10_002;
 const PROXY: c_int = 10_004;
+const COOKIE: c_int = 10_022;
 const HTTP_HEADER: c_int = 10_023;
 const HEADER_DATA: c_int = 10_029;
 const CUSTOM_REQUEST: c_int = 10_036;
 const NO_BODY: c_int = 44;
 const CA_FILE: c_int = 10_065;
+const HTTP_VERSION: c_int = 84;
 const NO_SIGNAL: c_int = 99;
 const TIMEOUT_MS: c_int = 155;
 const OPEN_SOCKET_DATA: c_int = 10_164;
 const COPY_POST_FIELDS: c_int = 10_165;
 const RESOLVE: c_int = 10_203;
 const PATH_AS_IS: c_int = 234;
+const STREAM_WEIGHT: c_int = 239;
 const PROTOCOLS: c_int = 10_318;
-const SPLIT_COOKIES: c_int = 1_023;
+const HEADER_ORDER: c_int = 11_030;
 const WRITE_FUNCTION: c_int = 20_011;
 const HEADER_FUNCTION: c_int = 20_079;
 const OPEN_SOCKET_FUNCTION: c_int = 20_163;
 const POST_FIELD_SIZE: c_int = 30_120;
 const MAX_HOST_CONNECTIONS: c_int = 7;
 
+/// HTTP/2 where the TLS handshake settles on it. curl's plain "2" also offers it on addresses without TLS.
+const HTTP2_OVER_TLS: c_long = 4;
 const REQUEST_SIZE: c_int = 0x20_0000 + 12;
 const OS_ERROR: c_int = 0x20_0000 + 25;
 const GLOBAL_ALL: c_long = 3;
@@ -101,8 +106,10 @@ pub struct Outgoing<'a> {
     pub profile: &'a CStr,
     pub url: &'a str,
     pub method: &'a str,
-    /// In the order they go out.
+    /// In the order they go out. curl leaves out `Priority` without HTTP/2.
     pub headers: &'a [(String, String)],
+    /// How much of the connection the response should get next to others, for HTTP/2.
+    pub weight: u16,
     pub body: &'a [u8],
     /// The addresses of the host if it's a name, so that curl doesn't look it up.
     pub host: Option<(&'a str, u16, &'a [IpAddr])>,
@@ -159,14 +166,23 @@ impl Transfer {
         self.text(CA_FILE, outgoing.certificates)?;
         self.number(NO_SIGNAL, 1)?;
         self.number(PATH_AS_IS, 1)?;
-        self.number(SPLIT_COOKIES, 1)?;
+        self.number(HTTP_VERSION, HTTP2_OVER_TLS)?;
+        self.number(STREAM_WEIGHT, outgoing.weight.into())?;
         // Zero would mean no limit.
         self.number(TIMEOUT_MS, c_long::try_from(outgoing.time.as_millis()).unwrap_or(c_long::MAX).max(1))?;
 
         let mut headers = List::default();
+        let mut order = String::from("Host");
         for (name, value) in outgoing.headers {
-            headers.push(&if value.is_empty() { format!("{name};") } else { format!("{name}: {value}") })?;
+            order.extend([",", name]);
+            if name.eq_ignore_ascii_case("cookie") {
+                // As a header of our own, HTTP/2 would send all cookies in one field, unlike Chrome.
+                self.text(COOKIE, &c_string(value)?)?;
+            } else {
+                headers.push(&if value.is_empty() { format!("{name};") } else { format!("{name}: {value}") })?;
+            }
         }
+        self.text(HEADER_ORDER, &c_string(&order)?)?;
         match outgoing.method {
             "GET" if outgoing.body.is_empty() => {}
             "HEAD" => self.number(NO_BODY, 1)?,

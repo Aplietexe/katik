@@ -58,6 +58,7 @@ async fn run(http: &Http, order: &Value) -> Result<Value, String> {
             method: text("method").unwrap_or("GET".into()),
             url: address.clone(),
             purpose: match text("purpose").as_deref() {
+                Some("redirected") => Purpose::Redirected,
                 Some("frame") => Purpose::Frame,
                 Some("script") => Purpose::Script,
                 Some("worker") => Purpose::Worker,

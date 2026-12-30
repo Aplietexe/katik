@@ -33,7 +33,7 @@ pub async fn fetch(
         let request = Request {
             method: "GET".into(),
             url: address.clone(),
-            purpose: Purpose::Document,
+            purpose: if redirects == 0 { Purpose::Document } else { Purpose::Redirected },
             page: None,
             headers: cookies.header(&address).map(|cookies| ("Cookie".into(), cookies)).into_iter().collect(),
             body: Vec::new(),
