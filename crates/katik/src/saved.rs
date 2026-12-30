@@ -11,6 +11,7 @@ use katik_core::{
 use katik_read::kind::Type;
 use std::{
     fs, io,
+    ops::RangeInclusive,
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
     time::Duration,
@@ -235,6 +236,21 @@ pub fn grouped(number: u64) -> String {
     grouped
 }
 
+/// Such as "Page 3" or "Lines 2 to 3, 5 and 7 to 9".
+pub fn name(noun: &str, ranges: &[RangeInclusive<usize>]) -> String {
+    let is_one = |range: &RangeInclusive<usize>| range.start() == range.end();
+    let word = |range: &RangeInclusive<usize>| {
+        if is_one(range) { range.start().to_string() } else { format!("{} to {}", range.start(), range.end()) }
+    };
+    let words: Vec<String> = ranges.iter().map(word).collect();
+    let numbers = match words.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => words.concat(),
+    };
+    let ending = if ranges.len() == 1 && is_one(&ranges[0]) { "" } else { "s" };
+    format!("{noun}{ending} {numbers}")
+}
+
 /// The files of one copy, named after it. Dropping this deletes them.
 #[derive(Debug)]
 pub struct Files {
@@ -369,6 +385,8 @@ pub mod tests {
 
     #[test]
     fn numbers_and_ages_read_naturally() {
+        assert_eq!(name("Page", &[1..=2, 9..=9]), "Pages 1 to 2 and 9");
+        assert_eq!(name("Line", &[2..=3, 5..=5, 7..=90]), "Lines 2 to 3, 5 and 7 to 90");
         assert_eq!([7, 999, 1000, 48211, 1234567].map(grouped), ["7", "999", "1,000", "48,211", "1,234,567"]);
         let ages = [0, 1, 59, 60, 119, 120, 899].map(|seconds| age(Duration::from_secs(seconds)));
         assert_eq!(ages, ["0 seconds", "1 second", "59 seconds", "1 minute", "1 minute", "2 minutes", "14 minutes"]);

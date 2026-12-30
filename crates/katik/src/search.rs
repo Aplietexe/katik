@@ -85,8 +85,7 @@ fn report(reply: &mut Reply, failures: &[Failure]) {
 fn listing(hits: &[Hit]) -> Listing {
     let mut listing = Listing::default();
     for (number, hit) in (1..).zip(hits) {
-        listing.start_part();
-        listing.push_katik(&introduce(number, hit));
+        listing.start_part(&introduce(number, hit));
         // The line break keeps the line of an empty title.
         listing.push_site(&Remote::new(&format!("{}\n", flat(&hit.title).unmarked())));
         listing.push_site(&address(hit));

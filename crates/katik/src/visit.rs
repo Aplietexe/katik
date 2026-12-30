@@ -4,7 +4,7 @@ use crate::{
     notes::Notes,
     paths::Shown,
     reading::{self, Reading, Request, read},
-    saved::{Failed, Files, Original, Outcome, Saved},
+    saved::{Failed, Files, Original, Outcome, Saved, name},
 };
 use katik_core::{
     judge::{End, Finding, Hope, judge_silence},
@@ -387,10 +387,11 @@ async fn read_pdf(saved: &mut Saved, until: Instant) {
         Ok(Ok(pdf)) => {
             let sparse = pdf.sparse_pages();
             if let Some(first) = sparse.first().and_then(|page| std::num::NonZeroUsize::new(*page)) {
+                let runs: Vec<_> = sparse.chunk_by(|a, b| a + 1 == *b).map(|run| run[0]..=run[run.len() - 1]).collect();
                 let (verb, which) = if sparse.len() == 1 { ("has", "it") } else { ("have", "one") };
                 saved.notes.push(format!(
                     "{} {verb} little text. Open {} with format image to see {which}.",
-                    reading::name_pages(&sparse),
+                    name("Page", &runs),
                     saved.at(Place::PdfPage(first))
                 ));
             }

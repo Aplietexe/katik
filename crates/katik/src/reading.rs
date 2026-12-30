@@ -128,47 +128,8 @@ fn has_text(finding: &Finding) -> bool {
 pub fn pages(pdf: &Pdf) -> Listing {
     let mut listing = Listing::default();
     for (number, page) in (1..).zip(&pdf.pages) {
-        listing.start_part();
-        listing.push_katik(&format!("Page {number}"));
+        listing.start_part(&format!("Page {number}"));
         listing.push_site(page);
     }
     listing
-}
-
-/// Numbers such as "Page 3", "Pages 3 and 9" or "Pages 1 to 40 and 52", without a final verb.
-pub fn name_pages(numbers: &[usize]) -> String {
-    let mut runs: Vec<(usize, usize)> = Vec::new();
-    for number in numbers {
-        match runs.last_mut() {
-            Some((_, last)) if *last + 1 == *number => *last = *number,
-            _ => runs.push((*number, *number)),
-        }
-    }
-    let words: Vec<String> = runs
-        .iter()
-        .map(|(first, last)| if first == last { first.to_string() } else { format!("{first} to {last}") })
-        .collect();
-    let noun = if numbers.len() == 1 { "Page" } else { "Pages" };
-    match words.split_last() {
-        Some((last, [])) => format!("{noun} {last}"),
-        Some((last, rest)) => format!("{noun} {} and {last}", rest.join(", ")),
-        None => String::new(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn page_numbers_read_as_words() {
-        for (numbers, words) in [
-            (&[3][..], "Page 3"),
-            (&[3, 9], "Pages 3 and 9"),
-            (&[1, 2], "Pages 1 to 2"),
-            (&[1, 2, 3, 7, 9, 10], "Pages 1 to 3, 7 and 9 to 10"),
-        ] {
-            assert_eq!(name_pages(numbers), words);
-        }
-    }
 }

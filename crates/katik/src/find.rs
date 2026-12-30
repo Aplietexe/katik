@@ -3,7 +3,7 @@
 use crate::{
     open::{ROOM, share},
     providers::{Providers, explain},
-    saved::{Outcome, Saved},
+    saved::{Outcome, Saved, name},
     session::{Opened, Session, mistake},
 };
 use futures_util::future::join_all;
@@ -108,7 +108,7 @@ impl View {
                     Err(problem) => explain(&mut reply, "The model didn't answer: ", "OpenAI", problem),
                 }
                 if !omitted.is_empty() {
-                    reply.say(format_args!("{} didn't fit in the model's input.", names(omitted)));
+                    reply.say(format_args!("{} didn't fit in the model's input.", name("Line", omitted)));
                 }
                 of_lines(text, lines.as_deref().unwrap_or_default(), heading, left(&reply))
             }
@@ -172,19 +172,6 @@ fn selected(lines: &[RangeInclusive<usize>], total: usize) -> String {
         0 => format!("The model selected none of the {total} lines. The answer may still be there."),
         selected => format!("The model selected {selected} of {total} lines."),
     }
-}
-
-/// Ranges in words, such as "Lines 2 to 3, 5 and 7 to 9".
-fn names(ranges: &[RangeInclusive<usize>]) -> String {
-    let name = |lines: &RangeInclusive<usize>| match (lines.start(), lines.end()) {
-        (start, end) if start == end => start.to_string(),
-        (start, end) => format!("{start} to {end}"),
-    };
-    let one = matches!(ranges, [lines] if lines.start() == lines.end());
-    let mut names: Vec<String> = ranges.iter().map(name).collect();
-    let last = names.pop().unwrap_or_default();
-    let before = names.join(", ");
-    format!("Line{} {before}{}{last}", if one { "" } else { "s" }, if before.is_empty() { "" } else { " and " })
 }
 
 #[cfg(test)]
@@ -297,6 +284,5 @@ mod tests {
             told(Outcome::Complete, text("a\nb"), answer(Err(refused), vec![])),
             "The model didn't answer: OpenAI returned status 503.\n|Overloaded\n|1|a"
         );
-        assert_eq!(names(&[2..=3, 5..=5, 7..=90]), "Lines 2 to 3, 5 and 7 to 90");
     }
 }
