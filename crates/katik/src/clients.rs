@@ -4,7 +4,7 @@
 use crate::paths;
 use std::{
     env, fmt,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
 };
@@ -44,40 +44,66 @@ const KINDS: [Kind; 4] = [
     Kind { name: "Antigravity", program: "agy", remove: None, add: "mcp add katik --", show: "mcp list" },
 ];
 
-#[derive(Clone, Debug)]
+/// An installed client.
+#[derive(Debug)]
 pub struct Client {
     kind: Kind,
-    /// The WSL system to start Katik in, for a client on Windows.
-    from_windows: Option<String>,
+    side: Side,
+}
+
+#[derive(Clone, Debug)]
+enum Side {
+    /// The folder of its program.
+    Here(PathBuf),
+    /// The WSL system to start Katik in.
+    Windows(String),
+}
+
+/// Asks all installed clients at once, because each takes a second or so to answer. Also names those that aren't
+/// installed.
+pub fn ask_all<T: Send>(ask: impl Fn(&Client) -> T + Sync) -> (Vec<T>, Vec<String>) {
+    let windows = paths::wsl_name().filter(|_| Path::new(WINDOWS_SHELL).exists());
+    let ask = &ask;
+    thread::scope(|scope| {
+        let here = KINDS.map(|kind| (kind.name.to_owned(), scope.spawn(move || find_here(kind).as_ref().map(ask))));
+        let there = windows.iter().flat_map(|system| {
+            KINDS.map(|kind| {
+                let name = format!("{} on Windows", kind.name);
+                (name, scope.spawn(move || find_on_windows(kind, system).as_ref().map(ask)))
+            })
+        });
+        let mut answers = Vec::new();
+        let mut missing = Vec::new();
+        for (name, answer) in here.into_iter().chain(there.collect::<Vec<_>>()) {
+            match answer.join().ok().flatten() {
+                Some(answer) => answers.push(answer),
+                None => missing.push(name),
+            }
+        }
+        (answers, missing)
+    })
+}
+
+fn find_here(kind: Kind) -> Option<Client> {
+    let folder = env::split_paths(&paths::programs()).find(|folder| folder.join(kind.program).is_file())?;
+    Some(Client { kind, side: Side::Here(folder) })
+}
+
+fn find_on_windows(kind: Kind, system: &str) -> Option<Client> {
+    run(windows_command(&["where", kind.program])).ok()?;
+    Some(Client { kind, side: Side::Windows(system.to_owned()) })
 }
 
 impl fmt::Display for Client {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.kind.name)?;
-        if self.from_windows.is_some() { f.write_str(" on Windows") } else { Ok(()) }
+        match self.side {
+            Side::Here(_) => write!(f, "{}", self.kind.name),
+            Side::Windows(_) => write!(f, "{} on Windows", self.kind.name),
+        }
     }
-}
-
-/// Asks all clients at once, because each takes a second or so to answer.
-pub fn ask_all<T: Send>(ask: impl Fn(&Client) -> T + Sync) -> Vec<T> {
-    let mut clients = KINDS.map(|kind| Client { kind, from_windows: None }).to_vec();
-    if let Some(system) = paths::wsl_name().filter(|_| Path::new(WINDOWS_SHELL).exists()) {
-        clients.extend(KINDS.map(|kind| Client { kind, from_windows: Some(system.clone()) }));
-    }
-    thread::scope(|scope| {
-        let asked: Vec<_> = clients.iter().map(|client| scope.spawn(|| ask(client))).collect();
-        asked.into_iter().filter_map(|answer| answer.join().ok()).collect()
-    })
 }
 
 impl Client {
-    pub fn is_installed(&self) -> bool {
-        match self.from_windows {
-            None => env::split_paths(&paths::programs()).any(|folder| folder.join(self.kind.program).is_file()),
-            Some(_) => run(Command::new(WINDOWS_SHELL).args(["/c", "where", self.kind.program])).is_ok(),
-        }
-    }
-
     /// Whether it starts `katik`, which is `~/.local/bin/katik`.
     pub fn knows(&self, katik: &Path) -> bool {
         self.ask(self.kind.show, &[]).is_ok_and(|entry| entry.contains(&*katik.to_string_lossy()))
@@ -90,32 +116,39 @@ impl Client {
             let _ = self.ask(remove, &[]);
         }
         let katik = katik.to_string_lossy();
-        let start = match &self.from_windows {
-            None => vec![&*katik],
-            Some(system) => vec!["wsl.exe", "-d", system, "-e", &*katik, "--windows-paths"],
+        let start = match &self.side {
+            Side::Here(_) => vec![&*katik],
+            Side::Windows(system) => vec!["wsl.exe", "-d", system, "-e", &*katik, "--windows-paths"],
         };
         self.ask(self.kind.add, &start).map(drop)
     }
 
     fn ask(&self, request: &str, more: &[&str]) -> Result<String, String> {
-        let mut command = match self.from_windows {
-            None => Command::new(self.kind.program),
-            Some(_) => Command::new(WINDOWS_SHELL),
+        let mut command = match &self.side {
+            Side::Here(folder) => {
+                // A client written for Node needs the one it was installed with.
+                let mut path = folder.clone().into_os_string();
+                path.push(":");
+                path.push(paths::programs());
+                let mut command = Command::new(folder.join(self.kind.program));
+                command.env("PATH", path);
+                command
+            }
+            Side::Windows(_) => windows_command(&[self.kind.program]),
         };
-        if self.from_windows.is_some() {
-            command.args(["/c", self.kind.program]);
-        }
-        run(command.args(request.split(' ')).args(more))
+        command.args(request.split(' ')).args(more);
+        run(command)
     }
 }
 
-fn run(command: &mut Command) -> Result<String, String> {
-    if command.get_program() == WINDOWS_SHELL {
-        // It can't start in a folder of WSL.
-        command.current_dir("/mnt/c");
-    } else {
-        command.env("PATH", paths::programs());
-    }
+fn windows_command(words: &[&str]) -> Command {
+    let mut command = Command::new(WINDOWS_SHELL);
+    // It can't start in a folder of WSL.
+    command.arg("/c").args(words).current_dir("/mnt/c");
+    command
+}
+
+fn run(mut command: Command) -> Result<String, String> {
     let done = command.stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
     let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
     if done.status.success() {
