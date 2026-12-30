@@ -47,7 +47,7 @@ impl Chrome {
     }
 
     pub async fn send(&self, request: &Request, addresses: &[IpAddr], until: Instant) -> Answer {
-        let weight = priority(request.purpose).1;
+        let weight = priority(request.purpose).http2_weight;
         let transfer = Transfer::new(request, &headers(request), weight, addresses, &self.authorities_pem, until)
             .map_err(NoResponse::Katik)?;
         let stopped = || NoResponse::Katik("Katik's HTTP client stopped. Start a new session.".into());
@@ -162,7 +162,7 @@ fn headers(request: &Request) -> Vec<(String, String)> {
     }
     // Chrome says less about itself without TLS.
     if secure {
-        add("Priority", priority(request.purpose).0);
+        add("Priority", priority(request.purpose).header);
         add("Sec-Fetch-Site", sec_fetch_site);
         add("Sec-Fetch-Mode", mode);
         add("Sec-Fetch-Dest", destination);
@@ -199,13 +199,19 @@ pub fn sends_content_length(request: &Request) -> bool {
     !request.body.is_empty() || matches!(request.method, Method::POST | Method::PUT | Method::PATCH)
 }
 
-fn priority(purpose: Purpose) -> (&'static str, u16) {
-    match purpose {
+struct Priority {
+    header: &'static str,
+    http2_weight: u16,
+}
+
+fn priority(purpose: Purpose) -> Priority {
+    let (header, http2_weight) = match purpose {
         Purpose::Document | Purpose::Redirected => ("u=0, i", 256),
         Purpose::Script => ("u=1", 220),
         Purpose::Data => ("u=1, i", 220),
         Purpose::WorkerScript => ("u=4, i", 110),
-    }
+    };
+    Priority { header, http2_weight }
 }
 
 fn sec_fetch_site(request: &Request) -> &'static str {
