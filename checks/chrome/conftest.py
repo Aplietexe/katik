@@ -23,7 +23,7 @@ def site() -> Site:
     return Site(Path(os.environ["WORLD"]))
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def send(site: Site) -> Send:
     """Send requests with one new client of Katik's, all at once. The results come in the same order."""
     assert site

@@ -140,6 +140,7 @@ fn transfer(request: &Request, addresses: &[IpAddr], certificates: &CStr, until:
         url: request.url.as_str(),
         method: &request.method,
         headers: &headers(request),
+        weight: priority(request.purpose).1,
         body: &request.body,
         host: request.url.domain().map(|name| (name, port, addresses)),
         certificates,
@@ -178,60 +179,105 @@ fn outcome(host: &str, transfer: Transfer, code: c_int) -> Answer {
     }))
 }
 
-/// Chrome's headers in Chrome's order. curl adds `Host` in front and turns the names into lower case for HTTP/2.
+/// The orders in which Chrome sends its headers. Each request has some of them.
+const NAVIGATION: &str = "Connection Content-Length sec-ch-ua sec-ch-ua-mobile sec-ch-ua-platform Origin Content-Type \
+    Upgrade-Insecure-Requests User-Agent Accept Sec-Fetch-Site Sec-Fetch-Mode Sec-Fetch-User Sec-Fetch-Dest \
+    Sec-Fetch-Storage-Access Referer Accept-Encoding Accept-Language Cookie Priority";
+const REDIRECTED: &str = "Connection Upgrade-Insecure-Requests User-Agent Accept Sec-Fetch-Site Sec-Fetch-Mode \
+    Sec-Fetch-User Sec-Fetch-Dest Referer sec-ch-ua sec-ch-ua-mobile sec-ch-ua-platform Accept-Encoding \
+    Accept-Language Cookie Priority";
+const RESOURCE: &str = "Connection Content-Length sec-ch-ua-platform User-Agent sec-ch-ua Content-Type sec-ch-ua-mobile \
+    Accept Origin Sec-Fetch-Site Sec-Fetch-Mode Sec-Fetch-Dest Sec-Fetch-Storage-Access Referer Accept-Encoding \
+    Accept-Language Cookie Priority";
+const WORKER: &str = "Connection Accept Sec-Fetch-Site Sec-Fetch-Mode Sec-Fetch-Dest Referer User-Agent Accept-Encoding \
+    Accept-Language Cookie Priority";
+
+/// Chrome's headers in Chrome's order.
 fn headers(request: &Request) -> Vec<(String, String)> {
-    let (accept, mode, destination, priority) = match request.purpose {
-        Purpose::Document => (PAGES, "navigate", "document", "u=0, i"),
-        Purpose::Frame => (PAGES, "navigate", "iframe", "u=0, i"),
-        Purpose::Script => ("*/*", "no-cors", "script", "u=1"),
-        Purpose::Worker => ("*/*", "same-origin", "worker", "u=4, i"),
-        Purpose::Style => ("text/css,*/*;q=0.1", "no-cors", "style", "u=0"),
-        Purpose::Data => ("*/*", "cors", "empty", "u=1, i"),
-        Purpose::Other => ("*/*", "no-cors", "empty", "u=4, i"),
+    // Chrome says who asks for a script only if it's a module or marked `crossorigin`.
+    let shared_script = request.purpose == Purpose::Script
+        && request.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("origin"));
+    let (order, accept, mode, destination) = match request.purpose {
+        Purpose::Document => (NAVIGATION, PAGES, "navigate", "document"),
+        Purpose::Redirected => (REDIRECTED, PAGES, "navigate", "document"),
+        Purpose::Frame => (NAVIGATION, PAGES, "navigate", "iframe"),
+        Purpose::Script if shared_script => (RESOURCE, "*/*", "cors", "script"),
+        Purpose::Script => (RESOURCE, "*/*", "no-cors", "script"),
+        Purpose::Worker => (WORKER, "*/*", "same-origin", "worker"),
+        Purpose::Style => (RESOURCE, "text/css,*/*;q=0.1", "no-cors", "style"),
+        Purpose::Data => (RESOURCE, "*/*", "cors", "empty"),
+        Purpose::Other => (RESOURCE, "*/*", "no-cors", "empty"),
     };
+    let navigates = mode == "navigate";
     let secure = request.url.scheme() == "https";
-    let navigation = mode == "navigate";
-    let mut all: Vec<(&str, String)> = vec![("Connection", "keep-alive".into())];
-    let brands = [("sec-ch-ua", BRANDS), ("sec-ch-ua-mobile", "?0"), ("sec-ch-ua-platform", PLATFORM)];
-    if secure && navigation {
-        all.extend(brands.map(|(name, value)| (name, value.into())));
+    let site = site(request);
+
+    let mut headers: Vec<(String, String)> = Vec::new();
+    let mut add = |name: &str, value: &str| headers.push((name.into(), value.into()));
+    add("Connection", "keep-alive");
+    add("User-Agent", USER_AGENT);
+    add("Accept", accept);
+    add("Accept-Encoding", if secure { "gzip, deflate, br, zstd" } else { "gzip, deflate" });
+    add("Accept-Language", "en-US,en;q=0.9");
+    if navigates {
+        add("Upgrade-Insecure-Requests", "1");
     }
-    if navigation {
-        all.push(("Upgrade-Insecure-Requests", "1".into()));
+    if !request.body.is_empty() || matches!(request.method.as_str(), "POST" | "PUT" | "PATCH") {
+        add("Content-Length", &request.body.len().to_string());
     }
-    if secure && !navigation {
-        all.push(("sec-ch-ua-platform", PLATFORM.into()));
-    }
-    all.push(("User-Agent", USER_AGENT.into()));
-    if secure && !navigation {
-        all.extend([("sec-ch-ua", BRANDS.into()), ("sec-ch-ua-mobile", "?0".into())]);
-    }
-    all.push(("Accept", accept.into()));
-    if secure {
-        all.push(("Sec-Fetch-Site", site(request).into()));
-        all.push(("Sec-Fetch-Mode", mode.into()));
-        if request.purpose == Purpose::Document && request.page.is_none() {
-            all.push(("Sec-Fetch-User", "?1".into()));
+    if let Some(page) = &request.page {
+        if let Some(referrer) = referrer(page, &request.url) {
+            add("Referer", &referrer);
         }
-        all.push(("Sec-Fetch-Dest", destination.into()));
+        let reads = matches!(request.method.as_str(), "GET" | "HEAD");
+        if !reads || request.purpose == Purpose::Data && site != "same-origin" {
+            add("Origin", &page.origin().ascii_serialization());
+        }
     }
-    if let Some(referrer) = request.page.as_ref().and_then(|page| referrer(page, &request.url)) {
-        all.push(("Referer", referrer));
-    }
-    all.push(("Accept-Encoding", if secure { "gzip, deflate, br, zstd" } else { "gzip, deflate" }.into()));
-    all.push(("Accept-Language", "en-US,en;q=0.9".into()));
+    // Chrome says less about itself without TLS.
     if secure {
-        all.push(("Priority", priority.into()));
+        add("Priority", priority(request.purpose).0);
+        add("Sec-Fetch-Site", site);
+        add("Sec-Fetch-Mode", mode);
+        add("Sec-Fetch-Dest", destination);
+        if navigates && request.page.is_none() {
+            add("Sec-Fetch-User", "?1");
+        }
+        if site == "cross-site" && mode != "cors" {
+            add("Sec-Fetch-Storage-Access", "active");
+        }
+        if request.purpose != Purpose::Worker {
+            add("sec-ch-ua", BRANDS);
+            add("sec-ch-ua-mobile", "?0");
+            add("sec-ch-ua-platform", PLATFORM);
+        }
+    }
+    for (name, value) in &request.headers {
+        match headers.iter_mut().find(|(known, _)| known.eq_ignore_ascii_case(name)) {
+            Some((_, old)) => old.clone_from(value),
+            None => headers.push((name.clone(), value.clone())),
+        }
     }
 
-    let mut all: Vec<_> = all.into_iter().map(|(name, value)| (name.to_owned(), value)).collect();
-    for (name, value) in &request.headers {
-        match all.iter_mut().find(|(known, _)| known.eq_ignore_ascii_case(name)) {
-            Some((_, old)) => old.clone_from(value),
-            None => all.push((name.clone(), value.clone())),
-        }
+    let place = |name: &str| order.split_whitespace().position(|known| known.eq_ignore_ascii_case(name));
+    // Where Chrome puts most headers that the page's own code adds.
+    let early = place(if secure { "Content-Length" } else { "User-Agent" });
+    headers.sort_by_key(|(name, _)| match name.as_str() {
+        name if shared_script && name.eq_ignore_ascii_case("origin") => early,
+        name => place(name).or(early),
+    });
+    headers
+}
+
+/// How urgent Chrome finds a response: as a header, and as a weight from the first version of HTTP/2.
+fn priority(purpose: Purpose) -> (&'static str, u16) {
+    match purpose {
+        Purpose::Document | Purpose::Redirected | Purpose::Frame => ("u=0, i", 256),
+        Purpose::Style => ("u=0", 256),
+        Purpose::Script => ("u=1", 220),
+        Purpose::Data => ("u=1, i", 220),
+        Purpose::Worker | Purpose::Other => ("u=4, i", 110),
     }
-    all
 }
 
 /// Where the request comes from, seen from where it goes.

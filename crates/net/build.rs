@@ -17,7 +17,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let target = env::var("TARGET")?;
     let (build, sha256, libraries, frameworks): (_, _, &[&str], &[&str]) = match target.as_str() {
         "x86_64-unknown-linux-gnu" => {
-            ("x86_64-linux-gnu", "8bc741efc6f69b3b695f0ae96301ce49e21ff80762de431db0fa75adb93c92be", &["stdc++"], &[])
+            ("x86_64-linux-gnu", "8bc741efc6f69b3b695f0ae96301ce49e21ff80762de431db0fa75adb93c92be", &[], &[])
         }
         "aarch64-apple-darwin" => (
             "arm64-macos",
@@ -36,7 +36,17 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={}", folder.join(LIBRARY).display());
-    println!("cargo:rustc-link-search=native={}", folder.display());
+    let linked = if target.contains("linux") {
+        // This build contains a whole C++ runtime. The linker would take parts of it for Rust's own, such as those
+        // that unwind the stack after a panic. The build for macOS uses the system's runtime.
+        let private = PathBuf::from(env::var("OUT_DIR")?);
+        let (from, to) = (folder.join(LIBRARY), private.join(LIBRARY));
+        run(Command::new("objcopy").args(["--wildcard", "--keep-global-symbol=curl_*"]).args([from, to]))?;
+        private
+    } else {
+        folder
+    };
+    println!("cargo:rustc-link-search=native={}", linked.display());
     println!("cargo:rustc-link-lib=static:-bundle=curl-impersonate");
     for library in libraries {
         println!("cargo:rustc-link-lib={library}");
