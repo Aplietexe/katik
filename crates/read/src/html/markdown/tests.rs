@@ -39,6 +39,7 @@ fn emphasis_changes_no_text() {
     check("a<b> b </b>c <i><b>d</b></i>", "a **b** c ***d***");
     check("<b>a<b>b</b></b> <b>c</b><b>d</b> <del>e</del> <b> </b>", "**ab** **cd** ~~e~~");
     check("<b>a<div>b</div></b>c", "**a**\n**b**\nc");
+    check("<b>a (</b><a href=/b><b>b</b></a>", "**a (**[**b**](https://example.org/b)");
     check("f(<em>a</em>, <em>*</em>, <em>**rest</em>, <code><b>**</b></code>)", "f(*a*, *\\**, *\\*\\*rest*, `**`)");
     check("snake_case 2*3*4 [x] <code>a`b</code> <code><b>c</b></code>", "snake_case 2*3*4 [x] ``a`b`` `c`");
     check("<p># not a heading</p><p>#tag</p><p>```</p>", "\\# not a heading\n\n#tag\n\n\\```");
@@ -317,10 +318,29 @@ fn words(text: &str) -> Vec<String> {
 
 proptest! {
     #[test]
+/// Letters between tags in any order. The parser closes what stays open.
+fn formatted() -> impl Strategy<Value = String> {
+    let tags = ["<b>", "</b>", "<i>", "</i>", "<a href=https://e.org/>", "</a>", "<code>", "</code>"];
+    let parts = [&tags[..], &["a", "b(", "* "]].concat();
+    prop::collection::vec(prop::sample::select(parts), 0..200).prop_map(|parts| parts.concat())
+}
+
     fn text_in_equals_text_out(html in page()) {
-        let page = html.split('<').map(|part| part.split_once('>').map_or(part, |(_, text)| text));
-        let made = convert(&html);
-        let shown = made.text.unmarked().replace("](https://e.org/)", "]").replace("<https://e.org/>", "").replace("<br>", " ");
-        prop_assert_eq!(words(&shown), words(&page.collect::<Vec<_>>().join(" ")), "\n{}\n{}", html, made.text.unmarked());
+        let [page, made] = words_before_and_after(&html);
+        prop_assert_eq!(made, page, "\n{}\n{}", html, convert(&html).text.unmarked());
+    }
+
+    #[test]
+    fn formatting_loses_no_letter(html in formatted()) {
+        let [page, made] = words_before_and_after(&html).map(|words| words.concat());
+        prop_assert_eq!(made, page, "\n{}\n{}", html, convert(&html).text.unmarked());
     }
 }
+/// The words of a page and of its Markdown.
+fn words_before_and_after(html: &str) -> [Vec<String>; 2] {
+    let page = html.split('<').map(|part| part.split_once('>').map_or(part, |(_, text)| text));
+    let made = convert(html).text.unmarked().replace("](https://e.org/)", "]");
+    let made = made.replace("<https://e.org/>", "").replace("<br>", " ");
+    [words(&page.collect::<Vec<_>>().join(" ")), words(&made)]
+}
+

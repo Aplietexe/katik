@@ -201,9 +201,9 @@ impl Inline {
             return;
         }
         for open in self.open.iter_mut().filter(|open| open.text_start.is_none()) {
+            let just_closed = self.just_closed.take();
             match &mut open.wrap {
                 Wrap::Mark { mark, written } => {
-                    let just_closed = self.just_closed.take();
                     if let Some(same_emphasis) = just_closed.filter(|closed| closed.written == *written) {
                         self.line.text.truncate(self.line.text.len() - written.len());
                         open.text_start = Some(same_emphasis.text_start);
