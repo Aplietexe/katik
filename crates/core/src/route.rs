@@ -34,18 +34,17 @@ pub fn next(known: Method, tried: &[(Method, &Finding)]) -> Option<Method> {
         Identity::Katik => Identity::Chrome,
     };
     let scripts = |identity| Method { identity, browser: true };
-    [known, Method { identity: other, browser: false }, scripts(Identity::Chrome), scripts(Identity::Katik)]
-        .into_iter()
-        .find(could_help)
+    let cheaper_fetch = Method { identity: other, browser: false };
+    [known, cheaper_fetch, scripts(Identity::Chrome), scripts(Identity::Katik)].into_iter().find(could_help)
 }
 
 /// The attempt to report, counting from zero. If all of them failed, it's the one that tells the caller most, and the
 /// later one of two that say the same.
 pub fn most_telling(tried: &[(Method, &Finding)]) -> usize {
-    (0..tried.len()).max_by_key(|at| weight(tried[*at].1)).unwrap_or_default()
+    (0..tried.len()).max_by_key(|at| how_telling(tried[*at].1)).unwrap_or_default()
 }
 
-fn weight(finding: &Finding) -> u8 {
+fn how_telling(finding: &Finding) -> u8 {
     match finding {
         Finding::Readable { .. } => 8,
         Finding::Failed(Failure::Site { reason, .. }, _) => match reason {
@@ -102,21 +101,42 @@ mod tests {
         let login = failed(Reason::Login, false, false);
         let error = failed(Reason::SiteError, false, false);
 
-        assert_eq!(follow(USUAL, &[&readable]), (vec![CHROME], CHROME));
-        assert_eq!(follow(USUAL, &[&shell, &readable]), (vec![CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS));
-        assert_eq!(follow(USUAL, &[&refused, &readable]), (vec![CHROME, KATIK], KATIK));
-        assert_eq!(follow(USUAL, &[&login]), (vec![CHROME], CHROME));
-        assert_eq!(follow(USUAL, &[&refused, &login]), (vec![CHROME, KATIK], KATIK));
-        assert_eq!(
-            follow(USUAL, &[&anubis, &refused, &readable]),
-            (vec![CHROME, KATIK, CHROME_SCRIPTS], CHROME_SCRIPTS)
-        );
-        assert_eq!(follow(USUAL, &[&anubis, &error, &readable]), (vec![CHROME, KATIK, CHROME_SCRIPTS], CHROME_SCRIPTS));
-        assert_eq!(follow(USUAL, &[&failed(Reason::Check, true, false), &refused]), (vec![CHROME, KATIK], CHROME));
-        assert_eq!(
-            follow(USUAL, &[&shell, &refused, &shell, &readable]),
-            (vec![CHROME, CHROME_SCRIPTS, KATIK, KATIK_SCRIPTS], KATIK_SCRIPTS)
-        );
+        let check_that_never_clears = failed(Reason::Check, true, false);
+
+        let cases: [(&str, &[&Finding], &[Method], Method); 9] = [
+            ("the page arrives at once", &[&readable], &[CHROME], CHROME),
+            ("the page needs scripts", &[&shell, &readable], &[CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS),
+            ("the site refuses Chrome alone", &[&refused, &readable], &[CHROME, KATIK], KATIK),
+            ("the site wants an account", &[&login], &[CHROME], CHROME),
+            ("Katik learns more than Chrome", &[&refused, &login], &[CHROME, KATIK], KATIK),
+            (
+                "a check may clear, but the other identity is cheaper to try",
+                &[&anubis, &refused, &readable],
+                &[CHROME, KATIK, CHROME_SCRIPTS],
+                CHROME_SCRIPTS,
+            ),
+            (
+                "an error under Katik's name says nothing about Chrome's check",
+                &[&anubis, &error, &readable],
+                &[CHROME, KATIK, CHROME_SCRIPTS],
+                CHROME_SCRIPTS,
+            ),
+            (
+                "the check says more than the refusal after it",
+                &[&check_that_never_clears, &refused],
+                &[CHROME, KATIK],
+                CHROME,
+            ),
+            (
+                "the page's own requests for data are refused as Chrome",
+                &[&shell, &refused, &shell, &readable],
+                &[CHROME, CHROME_SCRIPTS, KATIK, KATIK_SCRIPTS],
+                KATIK_SCRIPTS,
+            ),
+        ];
+        for (case, findings, attempts, reported) in cases {
+            assert_eq!(follow(USUAL, findings), (attempts.to_vec(), reported), "{case}");
+        }
     }
 
     #[test]
