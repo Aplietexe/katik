@@ -1,6 +1,8 @@
 //! Three MCP tools to search the web, open sources and find passages.
 
+mod clients;
 mod directory;
+mod doctor;
 mod find;
 mod keys;
 mod mcp;
@@ -12,6 +14,7 @@ mod reading;
 mod saved;
 mod search;
 mod session;
+mod setup;
 mod visit;
 
 use katik_net::{browser::Browser, http::Http};
@@ -33,6 +36,8 @@ fn main() -> ExitCode {
     let served = match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => serve(false),
         ["--windows-paths"] => serve(true),
+        ["setup"] => return setup::run(),
+        ["doctor"] => return doctor::run(),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

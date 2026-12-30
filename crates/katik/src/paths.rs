@@ -2,6 +2,7 @@
 
 use std::{
     env,
+    ffi::OsString,
     fs::{self, DirBuilder, File},
     io,
     os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
@@ -26,6 +27,19 @@ pub fn command() -> Result<PathBuf, String> {
 
 fn home() -> Result<PathBuf, String> {
     env::home_dir().filter(|home| home.is_absolute()).ok_or_else(|| "Katik can't find your home folder.".into())
+}
+
+/// `PATH` and the usual places that aren't on it outside a terminal, for finding clients and Homebrew.
+pub fn programs() -> OsString {
+    let mut folders: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
+    folders.extend(["/usr/bin", "/opt/homebrew/bin"].map(PathBuf::from));
+    if let Ok(home) = home() {
+        folders.extend([".local/bin", ".opencode/bin"].map(|folder| home.join(folder)));
+        // Programs from npm. Many shells load nvm only when it's first used.
+        let versions = fs::read_dir(home.join(".nvm/versions/node")).into_iter().flatten().flatten();
+        folders.extend(versions.map(|version| version.path().join("bin")));
+    }
+    env::join_paths(folders).unwrap_or_default()
 }
 
 /// `/tmp/katik-UID`, which holds one directory per session. Created if missing, and private to this user.
@@ -75,6 +89,17 @@ impl Installed {
     }
 }
 
+/// Such as `\\\\wsl.localhost\\Ubuntu`. None outside WSL.
+fn windows_root() -> Option<String> {
+    let answer = Command::new("wslpath").args(["-w", "/"]).output().ok().filter(|answer| answer.status.success())?;
+    Some(String::from_utf8(answer.stdout).ok()?.trim().trim_end_matches('\\').to_owned())
+}
+
+/// The name of this WSL system. None outside WSL.
+pub fn wsl_name() -> Option<String> {
+    windows_root()?.rsplit('\\').next().map(str::to_owned)
+}
+
 /// How a caller opens a file. Windows callers of a Katik that runs in WSL get a `\\wsl.localhost\` path.
 #[derive(Clone, Debug)]
 pub struct Shown {
@@ -88,10 +113,9 @@ impl Shown {
     }
 
     pub fn windows() -> Result<Self, String> {
-        let asked = Command::new("wslpath").args(["-w", "/"]).output();
-        let root = asked.ok().filter(|answer| answer.status.success()).and_then(|a| String::from_utf8(a.stdout).ok());
-        let root = root.ok_or("Katik can't tell what Windows calls its files. Use --windows-paths only in WSL.")?;
-        Ok(Self { windows_root: Some(root.trim().trim_end_matches('\\').to_owned()) })
+        let root =
+            windows_root().ok_or("Katik can't tell what Windows calls its files. Use --windows-paths in WSL.")?;
+        Ok(Self { windows_root: Some(root) })
     }
 
     /// `file` is absolute.
