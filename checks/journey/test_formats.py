@@ -267,6 +267,7 @@ def test_github_file(web: Web, katik: Katik) -> None:
     assert past.notes == ["There is no line 900. The text has 300."]
     assert page.url == raw
     assert not web.seen(link)
+    assert katik.open(f"{raw}#L120", max_lines=2).lines == page.lines
 
     missing = "https://github.com/acme/river/blob/main/gone.rs"
     web[missing] = answer(article("gone.rs at main", "This is the page around the missing file."))
@@ -275,7 +276,9 @@ def test_github_file(web: Web, katik: Katik) -> None:
     assert page.url.startswith(missing)
 
     for name, text in (("__init__.py", ""), ("refusal.json", '{"error": "An API key is required."}')):
-        web[f"https://raw.githubusercontent.com/acme/river/main/{name}"] = answer(text, kind="text/plain")
+        raw = f"https://raw.githubusercontent.com/acme/river/main/{name}"
+        web[raw] = answer(text, kind="text/plain")
+        assert not katik.open(raw).failure
         page = katik.open(f"https://github.com/acme/river/blob/main/{name}")
         assert not page.failure
         assert page.text == text

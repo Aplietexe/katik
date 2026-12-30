@@ -116,9 +116,9 @@ async fn view(session: &Session, opened: Opened, format: Format) -> Result<View,
     let Opened { saved, mut place, file_line, reused } = opened;
     let (mut words, shown_file) = (Vec::new(), saved.auto_file.clone());
     if let Some(line) = file_line {
-        let is_notebook = saved.original.as_ref().is_some_and(|original| original.kind.kind == Kind::Notebook);
+        let is_rewritten = |original: &Original| matches!(original.kind.kind, Kind::Json | Kind::Notebook);
         let in_file = Place::Line(line);
-        if is_notebook && format == Format::Auto {
+        if format == Format::Auto && saved.original.as_ref().is_some_and(is_rewritten) {
             let location = saved.at(in_file);
             words.push(format!("The link names line {line} of the file. Open {location} with format raw to see it."));
         } else {

@@ -3,7 +3,7 @@ use crate::{
     lock,
     notes::Notes,
     paths::CallerPaths,
-    reading::{self, Reading, Request, read},
+    reading::{self, GITHUB_FILES, Reading, Request, read},
     saved::{Files, Original, Saved, Tier, explain, name_ranges},
 };
 use katik_core::{
@@ -335,16 +335,13 @@ fn github_raw_url(url: &Url) -> Option<Url> {
     let mut parts = url.path().strip_prefix('/')?.splitn(4, '/');
     let (owner, repository, blob, revision_and_path) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
     let named = blob == "blob" && revision_and_path.split_once('/').is_some_and(|(_, path)| !path.is_empty());
-    named.then(|| {
-        Url::parse(&format!("https://raw.githubusercontent.com/{owner}/{repository}/{revision_and_path}")).ok()
-    })?
+    named.then(|| Url::parse(&format!("https://{GITHUB_FILES}/{owner}/{repository}/{revision_and_path}")).ok())?
 }
 
 pub fn github_line(url: &Url, saved: &Saved) -> Option<NonZeroUsize> {
-    let raw_url = github_raw_url(url)?;
     let final_url = &saved.original.as_ref()?.final_url;
     let digits = url.fragment()?.strip_prefix('L')?.split(|c: char| !c.is_ascii_digit()).next()?;
-    (final_url.host_str() == raw_url.host_str()).then(|| digits.parse().ok())?
+    (final_url.host_str() == Some(GITHUB_FILES)).then(|| digits.parse().ok())?
 }
 
 #[cfg(test)]

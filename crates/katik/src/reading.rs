@@ -15,6 +15,9 @@ use katik_read::{
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use url::Url;
 
+/// Where GitHub keeps the files of its repositories.
+pub const GITHUB_FILES: &str = "raw.githubusercontent.com";
+
 pub struct Reading {
     pub kind: Type,
     pub title: Option<Remote>,
@@ -45,7 +48,7 @@ fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Render
     let response = &document.response;
     let content_type = response.headers.get("content-type");
     let mut kind = identify(&document.final_url, content_type, &response.body);
-    if request.source_file && matches!(kind.kind, Kind::Html | Kind::Json) {
+    if request.source_file && kind.kind == Kind::Json {
         kind.kind = Kind::Text;
     }
     let judge = |body| {
@@ -80,7 +83,8 @@ fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Render
         }
         Kind::Json | Kind::Notebook | Kind::Text => {
             let sent = decode(&response.body, content_type, false);
-            let is_whole_file = request.source_file && response.end == End::Complete;
+            // GitHub sends the file even if it's empty or reads like a notice.
+            let is_whole_file = document.final_url.host_str() == Some(GITHUB_FILES) && response.end == End::Complete;
             let finding = judge(if is_whole_file { Body::File } else { Body::Text(&sent) });
             let text = has_text(&finding).then(|| {
                 let converted = match kind.kind {
