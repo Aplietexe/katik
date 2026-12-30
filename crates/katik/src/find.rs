@@ -2,6 +2,7 @@ use crate::{
     open::write_all,
     providers::{Providers, explain},
     saved::{Saved, name_ranges},
+    search::RESULT_HEADING_LINES,
     session::{Opened, Session, mistake},
 };
 use futures_util::future::join_all;
@@ -79,7 +80,7 @@ impl View {
         if text.total() == 0 {
             return reply;
         }
-        let heading = if self.saved.copy.kind == Kind::Search { 3 } else { 1 };
+        let heading = if self.saved.copy.kind == Kind::Search { RESULT_HEADING_LINES } else { 1 };
         let left = |reply: &Reply| room.saturating_sub(reply.len() + SHOWING_LINE_BYTES);
         let passages = match found {
             Found::Matches(matches) => {

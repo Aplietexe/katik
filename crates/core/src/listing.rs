@@ -63,6 +63,10 @@ impl Listing {
         }
     }
 
+    pub fn push_site_on_one_line(&mut self, text: &Remote) {
+        self.push(&text.0.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+
     pub fn push_katik(&mut self, line: &str) {
         self.push(line);
         self.own.push(self.total());

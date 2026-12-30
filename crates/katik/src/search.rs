@@ -7,7 +7,7 @@ use crate::{
 use futures_util::future::join_all;
 use jiff::{Timestamp, ToSpan, tz::Offset};
 use katik_core::{
-    args::Search,
+    args::{MAX_QUERIES, Search},
     listing::{Listing, Remote},
     ranking::{Hit, merge},
     reference::Place,
@@ -19,14 +19,16 @@ use tokio::{join, time::Instant};
 
 /// How many results a reply shows. Callers have opened 99% of theirs from the first ten.
 const RESULTS: usize = 10;
-const ROOM_PER_QUERY: usize = REPLY_BYTES / 4;
-const HEADING_BYTES: usize = 250;
+const ROOM_PER_QUERY: usize = REPLY_BYTES / MAX_QUERIES;
+const REPLY_HEADING_BYTES: usize = 250;
 const TITLE_BYTES: usize = 300;
 const MIN_EXCERPT_BYTES: usize = 400;
+const MAX_DAYS_TO_A_VALID_DATE: u32 = 700_000;
 
 pub async fn search(args: &Search, session: &Session, providers: &Providers, until: Instant) -> Vec<Reply> {
     let today = Offset::UTC.to_datetime(Timestamp::now()).date();
-    let oldest = args.max_age_days.map(|days| today.saturating_sub(i64::from(days.min(700_000)).days()));
+    let oldest =
+        args.max_age_days.map(|days| today.saturating_sub(i64::from(days.min(MAX_DAYS_TO_A_VALID_DATE)).days()));
     join_all(args.queries.iter().map(async |query| match query {
         Ok(text) => {
             let query = Query { text, sites: &args.sites, today, oldest };
@@ -71,11 +73,13 @@ fn report(reply: &mut Reply, failures: &[Failure]) {
     }
 }
 
+pub const RESULT_HEADING_LINES: usize = 3;
+
 fn listing(hits: &[Hit]) -> Listing {
     let mut listing = Listing::default();
     for (number, hit) in (1..).zip(hits) {
         listing.start_part(&introduce(number, hit));
-        listing.push_site(&Remote::new(&format!("{}\n", flat(&hit.title).unmarked())));
+        listing.push_site_on_one_line(&hit.title);
         listing.push_site(&address(hit));
         hit.excerpts.iter().for_each(|excerpt| listing.push_site(excerpt));
     }
@@ -85,7 +89,7 @@ fn listing(hits: &[Hit]) -> Listing {
 fn write(hits: &[Hit], failures: &[Failure], saved: &Saved) -> Reply {
     let mut end = Reply::default();
     report(&mut end, failures);
-    let mut left = ROOM_PER_QUERY.saturating_sub(end.len() + HEADING_BYTES);
+    let mut left = ROOM_PER_QUERY.saturating_sub(end.len() + REPLY_HEADING_BYTES);
     let texts: Vec<String> = hits.iter().map(excerpts).collect();
     let mut shares: Vec<usize> = Vec::new();
     for (hit, text) in hits.iter().zip(&texts).take(RESULTS) {

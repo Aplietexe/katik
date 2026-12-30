@@ -85,6 +85,8 @@ pub enum Sites {
     Except(Vec<String>),
 }
 
+pub const MAX_QUERIES: usize = 4;
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Search {
     pub queries: Vec<Result<String, String>>,
@@ -99,7 +101,7 @@ impl Search {
         exclude_domains: Option<Vec<String>>,
         max_age_days: Option<i64>,
     ) -> Result<Self, String> {
-        count(queries, 4, "queries")?;
+        count(queries, MAX_QUERIES, "queries")?;
         Ok(Self {
             queries: queries.iter().map(|q| parse_query(q)).collect(),
             sites: match (domains.filter(|d| !d.is_empty()), exclude_domains.filter(|d| !d.is_empty())) {
