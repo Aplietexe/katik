@@ -62,8 +62,29 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
 /// Does the page mention nothing of what its own address is about?
 pub(super) fn is_unrelated(requested: &Url, page: &Page) -> bool {
     let words = words(&decode(requested.path()), requested);
+    let searched = searched(requested);
     let all = Mentions::new([&page.title, &page.headings, &page.summary, &page.text, &page.rest]);
-    words.len() >= 3 && all.are_latin() && !words.into_iter().chain(codes(requested.path())).any(|word| all.of(&word))
+    let mentions_none = |words: &[String]| !words.iter().any(|word| all.of(word));
+    let named = || [words.clone(), codes(requested.path()).collect()].concat();
+    all.are_latin()
+        && (!searched.is_empty() && mentions_none(&searched)
+            || page.own < 1000 && words.len() >= 3 && mentions_none(&named()))
+}
+
+/// What a person typed into the search form of the site.
+fn searched(url: &Url) -> Vec<String> {
+    const FIELDS: [&str; 7] = ["q", "s", "query", "search", "keyword", "keywords", "term"];
+    let host: String = runs(url.host_str().unwrap_or_default()).collect();
+    let typed = url.query_pairs().filter(|(name, value)| {
+        value.trim().contains(' ') && !name.starts_with("utm_") || FIELDS.contains(&&*name.to_ascii_lowercase())
+    });
+    let words: Vec<String> = typed
+        .flat_map(|(_, value)| runs(&value).collect::<Vec<_>>())
+        .filter(|run| {
+            run.len() >= 2 && run.contains(|c: char| c.is_ascii_digit()) || is_word(run) && !host.contains(&**run)
+        })
+        .collect();
+    if words.iter().any(|word| is_word(word)) { words } else { Vec::new() }
 }
 
 /// Does the page give its own address as another item of the same site, with another number and another name?

@@ -234,16 +234,15 @@ impl<'a> Reader<'a> {
                 page.frames += usize::from(source.is_some_and(|source| source.host() == self.address.host()));
             }
             "form" => add(&mut page.code, attribute("action").unwrap_or_default()),
-            "input" if is("type", "password") && visible => page.password = true,
+            "input" if visible && ["text", "search"].contains(&attribute("type").unwrap_or("text")) => {
+                add(&mut page.rest, attribute("value").unwrap_or_default());
+            }
             "script" => {
                 add(&mut page.code, attribute("src").unwrap_or_default());
                 page.scripts += usize::from(!is("type", "application/ld+json"));
             }
             "meta" => {
                 let content = attribute("content").unwrap_or_default();
-                if is("name", "robots") && content.to_ascii_lowercase().contains("noindex") {
-                    page.noindex = true;
-                }
                 if is("http-equiv", "refresh") {
                     page.refresh = true;
                     add(&mut page.code, content);

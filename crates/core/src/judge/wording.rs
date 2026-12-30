@@ -2,7 +2,8 @@
 
 use crate::verdict::{Cause, Reason};
 
-/// Lists of words stand for a phrase. `|` separates alternatives and `..` skips up to six words.
+/// Lists of words stand for a phrase. `|` separates alternatives, `..` skips up to six words and `^` is the start of a
+/// line.
 pub(super) struct Wording {
     pub reason: Reason,
     pub cause: Cause,
@@ -10,7 +11,10 @@ pub(super) struct Wording {
     phrases: &'static [&'static str],
 }
 
-pub(super) const NOTICES: [Wording; 10] = [
+/// Only a person can answer such a check.
+pub(super) const CAPTCHA: &str = "The page asks for a CAPTCHA or a click.";
+
+pub(super) const NOTICES: [Wording; 11] = [
     Wording {
         reason: Reason::Country,
         cause: Cause::Place,
@@ -26,23 +30,33 @@ pub(super) const NOTICES: [Wording; 10] = [
     Wording {
         reason: Reason::Check,
         cause: Cause::Client,
-        finding: "The page asks the visitor to pass a check.",
+        finding: CAPTCHA,
         phrases: &[
-            "verify|verifying|verification|confirm|confirming|prove|sure|show .. human|humanity|robot|robots|bot|bots|spambot|program",
+            "complete|solve|enter|following .. captcha|challenge",
+            "captcha .. required|below",
+            "prove .. humanity",
+            "press hold",
+            "click|button .. continue shopping",
+            "botão .. continuar comprando",
+            "unusual traffic",
+        ],
+    },
+    Wording {
+        reason: Reason::Check,
+        cause: Cause::Client,
+        finding: "The page checks the visitor.",
+        phrases: &[
+            "verify|verifying|verification|confirm|confirming|prove|sure|show .. human|robot|robots|bot|bots|spambot|program",
             "verify|verifying|checking|validating|reviewing|ensuring|confirming .. browser|connection|request",
             "browser|connection|request .. being verified",
             "are you .. human|robot|bot",
-            "complete|solve|enter .. captcha|challenge",
-            "security|bot|robot|browser|human|client|site|captcha check|checkpoint|verification|challenge",
-            "verification|captcha required",
-            "unusual traffic",
+            "^ security|bot|robot|browser|human|client|site|captcha check|checkpoint|verification|challenge",
+            "quick browser check",
+            "verification required",
             "aggressive bot activity",
             "just a moment",
             "one moment please",
-            "press hold",
             "pardon our interruption",
-            "button .. continue shopping",
-            "botão .. continuar comprando",
             "enable js|javascript .. ad blocker",
             "cookies .. must|not .. enabled",
             "ensure|enable .. cookies .. enabled|continue",
@@ -59,7 +73,7 @@ pub(super) const NOTICES: [Wording; 10] = [
             "must|need|required|please .. log|login|logged|sign|signed .. view|see|read|access|continue",
             "view|see|read|access|continue .. must|need|please .. log|login|logged|sign|signed",
             "private site|page|profile|blog",
-            "only members|subscribers|users can",
+            "only members|subscribers|users .. can",
             "members only",
             "login|authentication|registration required",
             "not authenticated",
@@ -177,18 +191,20 @@ pub(super) fn served(line: &str) -> Option<String> {
         |at: usize| tokens.get(at).map(|token| token.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase());
     let is = |at: usize, words: &str| plain(at).is_some_and(|token| words.split('|').any(|word| word == token));
     let is_name = |at: usize| tokens.get(at).is_some_and(|token| token.starts_with(char::is_uppercase));
+    // "Canada." ends a sentence, but "U.S." doesn't.
+    let is_end = |at: usize| tokens[at].strip_suffix('.').is_some_and(|token| !token.ends_with(char::is_uppercase));
     (0..tokens.len()).filter(|at| is(*at, "in|to|for|outside|within")).find_map(|at| {
         let start = (at + 1..at + 3).find(|start| !is(*start, "of|the"))?;
         let mut end = start;
-        while is_name(end) || is(end, "and|or|the|of") && end > start && (is_name(end + 1) || is_name(end + 2)) {
+        while (end == start || !is_end(end - 1))
+            && (is_name(end) || is(end, "and|or|the|of") && end > start && (is_name(end + 1) || is_name(end + 2)))
+        {
             end += 1;
         }
         let only = is(at, "outside") || (at.saturating_sub(5)..at).chain(end..end + 3).any(|near| is(near, "only"));
         let names = tokens.get(start..end).filter(|names| !names.is_empty() && only)?.join(" ");
         let names = names.trim_end_matches([',', ';', ':', '!', '?', ')']);
-        // "Canada." ends a sentence, but "U.S." doesn't.
-        let whole = names.strip_suffix('.').filter(|names| !names.ends_with(|c: char| c.is_uppercase()));
-        Some(whole.unwrap_or(names).to_owned())
+        Some(if is_end(end - 1) { names.trim_end_matches('.') } else { names }.to_owned())
     })
 }
 
@@ -242,5 +258,8 @@ fn says(words: &[String], phrase: &str) -> bool {
         }
     }
     let steps: Vec<&str> = phrase.split(' ').collect();
-    (0..words.len()).any(|start| follows(&words[start..], &steps))
+    match &*steps {
+        ["^", steps @ ..] => follows(words, steps),
+        steps => (0..words.len()).any(|start| follows(&words[start..], steps)),
+    }
 }

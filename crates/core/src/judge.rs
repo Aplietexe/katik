@@ -39,8 +39,6 @@ pub struct Page {
     pub media: usize,
     pub frames: usize,
     pub scripts: usize,
-    pub password: bool,
-    pub noindex: bool,
     pub refresh: bool,
     /// The site says that readers pay for this page, or for a part of it.
     pub paid: bool,
@@ -142,7 +140,8 @@ impl Obstacle {
         let found = Self::new(wording.reason, wording.cause, Stage::Document, wording.finding).quote(line);
         let served = || lines.iter().find_map(|line| wording::served(line));
         let open_from = if wording.reason == Reason::Country { served() } else { None };
-        Self { open_from, scripts: wording.reason == Reason::Check, ..found }
+        let scripts = wording.reason == Reason::Check && wording.finding != wording::CAPTCHA;
+        Self { open_from, scripts, ..found }
     }
 
     fn quote(mut self, quote: impl AsRef<str>) -> Self {
@@ -174,10 +173,13 @@ pub fn judge(arrival: &Arrival<'_>) -> Finding {
 }
 
 fn fail(found: Obstacle, arrival: &Arrival<'_>) -> Finding {
+    let turned_away = matches!(found.reason, Reason::Check | Reason::Refused | Reason::RateLimit | Reason::Country);
+    let provider = if turned_away { provider::find(arrival) } else { None };
+    let is_strict = found.reason == Reason::Check && provider.as_ref().is_some_and(|provider| provider.is_strict);
     let hope = Hope {
         other_identity: matches!(found.reason, Reason::Check | Reason::Refused | Reason::RateLimit | Reason::Cut)
             && matches!(found.cause, Cause::Client | Cause::Unclear),
-        scripts: found.scripts && arrival.browser.is_none(),
+        scripts: found.scripts && arrival.browser.is_none() && !is_strict,
     };
     let stage = match found.stage {
         Stage::Document if arrival.browser.is_some() => Stage::Rendered,
@@ -185,13 +187,11 @@ fn fail(found: Obstacle, arrival: &Arrival<'_>) -> Finding {
     };
     let evidence =
         Evidence { stage, finding: found.finding.to_owned(), quote: found.quote.as_deref().map(Remote::new) };
-    let turned_away = matches!(found.reason, Reason::Check | Reason::Refused | Reason::RateLimit | Reason::Country);
-    let provider = || provider::find(arrival).filter(|_| turned_away).map(|(name, _)| name);
     let failure = Failure::Site {
         reason: found.reason,
         cause: found.cause,
         evidence,
-        by: found.by.or_else(provider),
+        by: found.by.or(provider.map(|provider| provider.name)),
         retry_after: arrival.headers.get("retry-after").map(Remote::new),
         open_from: found.open_from.as_deref().map(Remote::new),
     };
@@ -270,7 +270,7 @@ fn explained<'a>(
         return Obstacle::noticed(found, &lines);
     }
     let turned_away = matches!(refusal.reason, Reason::Login | Reason::Refused | Reason::RateLimit);
-    if turned_away && provider::find(arrival).is_some_and(|(_, check)| check) {
+    if turned_away && provider::find(arrival).is_some_and(|provider| provider.checks) {
         let finding = "The page holds the code of a check.";
         return Obstacle::new(Reason::Check, Cause::Client, Stage::Document, finding).quote(told).scripts(true);
     }
@@ -302,7 +302,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
     if let Some(refusal) = by_status(status) {
         let is_article = page.prose >= 1500 && address::is_named(requested, page);
         let told = if title.is_empty() { page.text.lines().next().unwrap_or_default() } else { title };
-        return (!is_article).then(|| explained(refusal, arrival, opening(page), told));
+        return (!is_article).then(|| explained(refusal, arrival, opening(page, 1500), told));
     }
 
     let missing = says_missing(page);
@@ -312,8 +312,10 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
             Reason::Empty => !missing && page.own < 200 && page.links < 10,
             _ => !missing && page.own < 450,
         };
-        if let Some(found) = wording::notice(opening(page), fits) {
-            let found = Obstacle::noticed(found, &opening(page).collect::<Vec<_>>());
+        // A notice opens the page.
+        let lines: Vec<&str> = opening(page, 200).collect();
+        if let Some(found) = wording::notice(lines.iter().copied(), fits) {
+            let found = Obstacle::noticed(found, &lines);
             let scripts = found.scripts || found.reason == Reason::SiteError && scripted;
             return Some(found.scripts(scripts));
         }
@@ -349,7 +351,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         let finding = "The address names a PDF, but the site sent a web page.";
         return Some(Obstacle::new(Reason::Empty, Cause::Page, Stage::Document, finding).quote(title));
     }
-    if page.own < 1000 && address::is_unrelated(requested, page) {
+    if address::is_unrelated(requested, page) {
         let finding = "The page mentions none of the words in its address.";
         let found = Obstacle::new(Reason::Empty, Cause::Page, Stage::Document, finding);
         return Some(found.quote(title).scripts(scripted));
@@ -357,13 +359,13 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
     None
 }
 
-/// The title and the first lines of a page. A notice stands there, even above a long explanation.
-fn opening(page: &Page) -> impl Iterator<Item = &str> {
+/// The title and the lines that start within the first letters of a page.
+fn opening(page: &Page, letters: usize) -> impl Iterator<Item = &str> {
     let mut said = 0;
     std::iter::once(page.title.trim()).chain(page.text.lines().take_while(move |line| {
         let before = said;
         said += weight(line);
-        before < 1500
+        before < letters
     }))
 }
 
