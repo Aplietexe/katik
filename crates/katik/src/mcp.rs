@@ -139,7 +139,7 @@ async fn search_for(
     begun: Instant,
 ) -> Content {
     let args = Search::parse(
-        &arguments.required::<Vec<String>>("queries", STRINGS)?,
+        &arguments.items("queries")?,
         arguments.take("domains", STRINGS)?,
         arguments.take("exclude_domains", STRINGS)?,
         arguments.take("max_age_days", INTEGER)?,
@@ -156,7 +156,7 @@ async fn open_all(mut arguments: Arguments, session: Arc<Session>, begun: Instan
         Some(_) => return Err(format!("format must be {FORMAT}.")),
     };
     let args = Open::parse(
-        &arguments.required::<Vec<String>>("sources", STRINGS)?,
+        &arguments.items("sources")?,
         arguments.take("max_lines", INTEGER)?,
         format,
         arguments.take("refresh", "true or false")?.unwrap_or_default(),
@@ -173,8 +173,8 @@ async fn find_in(
     begun: Instant,
 ) -> Content {
     let args = Find::parse(
-        &arguments.required::<Vec<String>>("sources", STRINGS)?,
-        arguments.take("patterns", STRINGS)?,
+        &arguments.items("sources")?,
+        arguments.take("patterns", STRINGS)?.map(texts_of),
         arguments.take("question", "a string")?,
     )?;
     arguments.finish()?;
@@ -217,8 +217,9 @@ impl Arguments {
         }
     }
 
-    fn required<T: DeserializeOwned>(&mut self, name: &str, what: &str) -> Result<T, String> {
-        self.take(name, what)?.ok_or_else(|| format!("{} needs {name}: {what}.", self.tool))
+    fn items(&mut self, name: &str) -> Result<Vec<String>, String> {
+        let items = self.take(name, STRINGS)?.map(texts_of);
+        items.ok_or_else(|| format!("{} needs {name}: {STRINGS}.", self.tool))
     }
 
     fn finish(self) -> Result<(), String> {
@@ -227,6 +228,12 @@ impl Arguments {
             Some(name) => Err(format!("{} has no argument named {name}.", self.tool)),
         }
     }
+}
+
+/// Something other than a string is a mistake in that item alone, so whoever parses the item judges its text.
+fn texts_of(items: Vec<Value>) -> Vec<String> {
+    let text = |item| if let Value::String(text) = item { text } else { item.to_string() };
+    items.into_iter().map(text).collect()
 }
 
 const INSTRUCTIONS: &str = "Search the public web, open sources and find passages in them. Results carry references \
