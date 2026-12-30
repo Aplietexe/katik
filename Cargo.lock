@@ -1201,6 +1201,7 @@ dependencies = [
  "image",
  "katik-core",
  "proptest",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
