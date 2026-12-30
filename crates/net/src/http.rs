@@ -18,7 +18,7 @@ use std::{net::IpAddr, sync::Arc};
 use tokio::time::{Instant, timeout_at};
 use url::{Host, Url};
 
-const MAX_BODY: usize = 256 << 20;
+pub(crate) const MAX_BODY: usize = 256 << 20;
 
 #[derive(Debug)]
 pub struct Http {

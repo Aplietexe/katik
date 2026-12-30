@@ -1,5 +1,6 @@
 //! One browser process per page. A crash, a hang or a leak ends with its page.
 
+use crate::http::MAX_BODY;
 use std::{io, path::Path, process::Stdio};
 use tokio::{
     io::{AsyncBufReadExt, BufReader, copy, sink},
@@ -18,7 +19,7 @@ read -r _
 kill -9 $!"#;
 
 /// Every address is blocked, so a request that Katik doesn't answer goes nowhere.
-const ARGUMENTS: [&str; 12] = [
+const ARGUMENTS: [&str; 9] = [
     "serve",
     "--block-private-networks",
     "--block-cidrs",
@@ -28,11 +29,12 @@ const ARGUMENTS: [&str; 12] = [
     // Some checks calculate in workers.
     "--load-resources",
     "worker",
-    "--cdp-max-message-size",
-    "400000000",
     "--disable-metrics",
-    "--unix-socket",
 ];
+
+const MAX_BODY_IN_BASE64: usize = MAX_BODY.div_ceil(3) * 4;
+const ROOM_FOR_HEADERS: usize = 16 << 20;
+const MAX_MESSAGE: usize = MAX_BODY_IN_BASE64 + ROOM_FOR_HEADERS;
 
 /// Starts a browser that runs until the first part of the result is dropped. `socket` is an absolute path without a
 /// colon where no file exists yet.
@@ -41,6 +43,7 @@ pub async fn start(program: &Path, socket: &Path) -> io::Result<(ChildStdin, Web
         .args(["-c", KEEPER])
         .arg(program)
         .args(ARGUMENTS)
+        .args(["--cdp-max-message-size", &MAX_MESSAGE.to_string(), "--unix-socket"])
         .arg(socket)
         .env_clear()
         .env("LIGHTPANDA_DISABLE_TELEMETRY", "true")
