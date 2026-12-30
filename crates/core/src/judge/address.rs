@@ -39,9 +39,10 @@ pub(super) fn leads_to_login(requested: &Url, address: &Url) -> bool {
 /// were asked for never do.
 fn is_detour(address: &Url, requested: &Url) -> bool {
     let path = |url: &Url| url.path().trim_end_matches('/').to_owned();
+    let hosts = [host(address), host(requested)];
     address.query() != requested.query()
-        && address.query_pairs().any(|(_, value)| {
-            value.contains('/') && address.join(&value).is_ok_and(|later| path(&later) == path(requested))
+        && address.query_pairs().filter(|(_, value)| value.contains('/')).any(|(_, value)| {
+            address.join(&value).is_ok_and(|later| path(&later) == path(requested) && hosts.contains(&host(&later)))
         })
 }
 
@@ -117,7 +118,7 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
     let inner = address.fragment().filter(|fragment| names_page(fragment)).unwrap_or_default();
     let place = [host(address), &to.join(" "), inner].join(" ");
     // The title of a front page speaks of the whole site.
-    let is_front = to.is_empty() && address.query().is_none();
+    let is_front = is_home(address) && address.query().is_none();
     let near = Text::new([&place, if is_front { "" } else { &page.title }]);
     if is_shallower && !asked.iter().any(|word| near.mentions(word)) {
         return true;
@@ -265,7 +266,7 @@ fn named(path: &str, url: &Url) -> HashSet<String> {
     words(&format!("{path} {name}"), url)
 }
 
-/// Text to look words up in, in lower case, with a space before each word.
+/// Text to look words up in, in lower case, with a space before and after each word.
 struct Text(String);
 
 impl Text {
@@ -275,11 +276,15 @@ impl Text {
             words.push(' ');
             words.extend(run.chars().flat_map(char::to_lowercase));
         }
+        words.push(' ');
         Self(words)
     }
 
-    /// Finds the plural of a singular and the other way round.
+    /// Finds the plural of a singular and the other way round, but only the same number.
     fn mentions(&self, word: &str) -> bool {
+        if word.contains(|c: char| c.is_ascii_digit()) {
+            return self.0.contains(&format!(" {word} "));
+        }
         let length = word.chars().count().saturating_sub(2).max(4);
         let stem: String = word.chars().take(length).collect();
         self.0.contains(&format!(" {stem}"))

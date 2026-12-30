@@ -282,7 +282,9 @@ fn pages_without_the_requested_content() {
         Visit { requested, address, html, ..VISIT }.check("Empty Page");
     }
     other(LOG, HOME, museum);
-    other(LOG, HOME, "<title>Crossings to Marrow Island</title><p>Book your summer crossing here.</p>");
+    for front in [HOME, "https://ferry.example/en/"] {
+        other(LOG, front, "<title>Crossings to Marrow Island</title><p>Book your summer crossing here.</p>");
+    }
     other(LOG, HOME, &format!("<title>Ferry Museum</title><p>That page was not found.</p>{}", PARAGRAPHS.concat()));
     let letters = "https://ferry.example/crew/strand/letters-1936";
     let author = "<title>Ida Strand</title><p>Ida Strand wrote most of the log.</p>";
@@ -291,6 +293,8 @@ fn pages_without_the_requested_content() {
     other(job, "https://ferry.example/about-us/overview/", museum);
     let story = "https://ferry.example/log/bell-breakwater-frozen-harbor/story-81936";
     other(story, "https://ferry.example/en/news", &format!("<h1>Every story</h1>{museum}"));
+    let [entry, latest] = ["193604", "latest"].map(|name| format!("https://ferry.example/entries/{name}"));
+    other(&entry, &latest, &format!("{museum}<footer>Ferry Museum, since 1936</footer>"));
     let kept = "https://ferry.example/archived?url=%2Flog%2Fwinter-crossings-1936";
     let archived =
         "<title>Winter crossings, 1936</title><p>This log of the winter crossings is archived. Nobody changes
@@ -459,6 +463,8 @@ fn pages_that_only_look_like_failures() {
         let [old, new] = [old, new].map(|rest| format!("https://ferry.example/{rest}"));
         Visit { requested: &old, address: &new, html: &found, ..VISIT }.check("readable");
     }
+    let from_harbor = "https://www.ferry.example/?from=https://harbor.example/";
+    Visit { requested: HOME, address: from_harbor, html: &article(4), ..VISIT }.check("readable");
     let search = "https://ferry.example/?s=frozen+harbor";
     let nothing =
         "<title>Results for frozen harbor</title><p>No posts found. Try a different search?</p><script></script>";
