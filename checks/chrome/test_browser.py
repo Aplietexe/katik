@@ -192,7 +192,7 @@ def test_a_stuck_or_crashed_page_fails_alone(site: Site, render: Render) -> None
     }
     paths = ["loop", "loop-later", "crash", "fine", "fine", "fine"]
     loop, later, crashed, *fine = render(*({"url": f"http://site.example/{path}", "within": 4000} for path in paths))
-    assert loop["silence"] == "Timeout"
+    assert "scripts" in loop["unrendered"]
     assert "before" in later["html"]
     assert "browser stopped" in crashed["katik"]
     for result in fine:

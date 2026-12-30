@@ -46,17 +46,18 @@ pub fn most_telling(tried: &[(Method, &Finding)]) -> usize {
 
 fn how_telling(finding: &Finding) -> u8 {
     match finding {
-        Finding::Readable { .. } => 8,
+        Finding::Readable { .. } => 9,
         Finding::Failed(Failure::Site { reason, .. }, _) => match reason {
-            Reason::Unreachable | Reason::Timeout | Reason::Cut => 0,
+            Reason::Unreachable | Reason::Cut => 0,
             Reason::Empty => 1,
-            Reason::SiteError => 3,
-            Reason::Refused => 4,
-            Reason::RateLimit => 5,
-            Reason::Check => 6,
-            Reason::Login | Reason::Payment | Reason::Country => 7,
+            Reason::Timeout => 2,
+            Reason::SiteError => 4,
+            Reason::Refused => 5,
+            Reason::RateLimit => 6,
+            Reason::Check => 7,
+            Reason::Login | Reason::Payment | Reason::Country => 8,
         },
-        Finding::Failed(Failure::Katik(_), _) => 2,
+        Finding::Failed(Failure::Katik(_), _) => 3,
     }
 }
 

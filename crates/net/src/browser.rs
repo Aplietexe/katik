@@ -27,6 +27,7 @@ use tokio::{
 };
 
 const PAGES_AT_ONCE: usize = 4;
+const NOT_READY: &str = "Time ran out before the browser could run the page's scripts.";
 
 #[derive(Debug)]
 pub struct Browser {
@@ -63,15 +64,15 @@ impl Browser {
         enough: impl FnMut(&Rendered) -> bool + Send,
     ) -> Result<Rendered, NoDocument> {
         let final_url = document.final_url.clone();
-        let failed = |why: &str| Err(NoDocument { final_url, why: NoResponse::Katik(why.into()) });
+        let failed = |why| Err(NoDocument { final_url, why });
         let Ok(_turn) = timeout_at(until, self.turns.acquire()).await else {
-            return failed("Other pages kept the browser busy until time ran out.");
+            return failed(NoResponse::Unrendered("Other pages kept the browser busy until time ran out."));
         };
         let socket = self.directory.join(format!("b{}.sock", self.started.fetch_add(1, Ordering::Relaxed)));
         let (_keeper, stream) = match timeout_at(until, process::start(&self.program, &socket)).await {
             Ok(Ok(started)) => started,
-            Ok(Err(_)) => return failed("The browser didn't start. Run `katik doctor`."),
-            Err(_) => return failed("Time ran out before the browser could run the page's scripts."),
+            Ok(Err(_)) => return failed(NoResponse::Katik("The browser didn't start. Run `katik doctor`.".into())),
+            Err(_) => return failed(NoResponse::Unrendered(NOT_READY)),
         };
         let (mut sink, said) = stream.split();
         let (queue, mut commands) = mpsc::unbounded_channel();

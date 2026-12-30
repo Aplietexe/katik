@@ -135,7 +135,12 @@ impl Visitor {
         }
         let method = tried[reported].method;
         let checked = found(Method { browser: false, ..method }) == Some(Reason::Check);
-        let attempt = tried.swap_remove(reported);
+        let mut attempt = tried.swap_remove(reported);
+        if attempt.arrived.is_none() {
+            let is_its_document =
+                |other: &&mut Attempt| other.method.identity == method.identity && other.final_url == attempt.final_url;
+            attempt.arrived = tried.iter_mut().find(is_its_document).and_then(|fetched| fetched.arrived.take());
+        }
         if matches!(attempt.finding, Finding::Readable { .. })
             && attempt.arrived.as_ref().is_some_and(|arrived| arrived.document.response.end == End::Complete)
         {
@@ -191,6 +196,9 @@ impl Visitor {
                 return Err(reply);
             }
             Err(NoDocument { final_url, why: NoResponse::Site(silence) }) => (final_url, judge_silence(&silence), None),
+            Err(NoDocument { final_url, why: NoResponse::Unrendered(why) }) => {
+                (final_url, Finding::Failed(timeout(Stage::Rendered, why), Hope::default()), None)
+            }
             Err(NoDocument { final_url, why: NoResponse::Katik(problem) }) => {
                 (final_url, Finding::Failed(Failure::Katik(problem), Hope::default()), None)
             }
@@ -200,14 +208,14 @@ impl Visitor {
 
     async fn save(&self, copy: CopyId, attempt: Attempt, until: Instant) -> Result<Arc<Saved>, Reply> {
         let Attempt { method, final_url, finding, arrived } = attempt;
-        let tier = Some(Tier::of(method.browser));
+        let tier = if method.browser { Tier::Browser } else { Tier::Http };
         let failure = match finding {
             Finding::Readable { .. } => None,
             Finding::Failed(failure, _) => Some(failure),
         };
         let Some(Arrived { document: Document { response, .. }, reading, rendered }) = arrived else {
             let failure = failure.unwrap_or(Failure::Katik("Nothing arrived.".into()));
-            return Err(explain(&failure, tier, None, Some(&final_url)));
+            return Err(explain(&failure, Some(tier), None, Some(&final_url)));
         };
         let Reading { kind, title, text, notes } = reading;
         let files = self.files(copy);
@@ -224,7 +232,7 @@ impl Visitor {
         };
         let (original, auto_file, page) = block_in_place(write).map_err(|e| {
             let problem = format!("Katik couldn't save the response: {}.", e.kind());
-            explain(&Failure::Katik(problem), tier, Some(response.status), Some(&final_url))
+            explain(&Failure::Katik(problem), Some(tier), Some(response.status), Some(&final_url))
         })?;
         let is_pdf = kind.kind == Kind::Pdf && failure.is_none();
         let mut saved = Saved {
@@ -239,6 +247,7 @@ impl Visitor {
                 kind,
                 content_type: response.headers.get("content-type").map(str::to_owned),
                 ended_early: response.end != End::Complete,
+                tier,
                 ran_scripts,
             }),
             failure,

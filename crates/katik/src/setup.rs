@@ -137,7 +137,7 @@ fn download(url: &str) -> Result<Vec<u8>, String> {
         let document = answer.map_err(|NoDocument { why, .. }| match why {
             NoResponse::Katik(why) | NoResponse::Site(Silence::Unreachable(why)) => why,
             NoResponse::Blocked(_) => "its address isn't public".into(),
-            NoResponse::Site(Silence::Cut | Silence::Timeout) => "it didn't answer".into(),
+            NoResponse::Site(Silence::Cut | Silence::Timeout) | NoResponse::Unrendered(_) => "it didn't answer".into(),
         })?;
         match document.response {
             Response { status: 200, end: End::Complete, body, .. } => Ok(body),

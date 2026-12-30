@@ -146,6 +146,35 @@ def test_deadlines(web: Web, providers: Providers, start: Callable[..., Katik], 
     assert answered.saved
 
 
+def test_a_page_that_gets_no_turn_in_the_browser(web: Web, start: Callable[..., Katik], tmp_path: Path) -> None:
+    clock = Clock(tmp_path)
+    katik = start(**clock.environment)
+    document, data = Gate(), {f"https://busy{n}.example.org": Gate() for n in range(4)}
+    web["https://late.example.org/"] = answer(SHELL, before_status=document)
+    web["https://tick.example.org/"] = answer("tick", kind="text/plain")
+    for site, gate in data.items():
+        web[f"{site}/"] = answer(SHELL)
+        web[f"{site}/app.js"] = answer("fetch('/api')", kind="text/javascript")
+        web[f"{site}/api"] = answer("{}", kind="application/json", before_status=gate)
+    late = katik.begin("web_open", sources=["https://late.example.org/"])
+    document.reached()
+    clock.pass_seconds(5)
+    katik.begin("web_open", sources=[f"{site}/" for site in data])
+    for gate in data.values():
+        gate.reached()
+    document.release()
+    while late.still_waits_after(0.1) and clock.seconds < 25:
+        clock.pass_seconds(1)
+        katik.open("https://tick.example.org/", refresh=True)
+    page = late.entry()
+    assert page.failure["reason"] == "timeout"
+    assert "browser" in page.failure["evidence"]
+    assert page.failure["tier"] == "2"
+    raw = katik.open(page.reference, format="raw")
+    assert raw.text == SHELL
+    assert not raw.notes, "No script has changed this page."
+
+
 def test_a_killed_session(web: Web, start: Callable[[], Katik]) -> None:
     held = Gate()
     web[GAUGE] = answer(article("Gauge", "Reading number 1."))

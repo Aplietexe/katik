@@ -66,6 +66,7 @@ async fn run(http: &Http, browser: &Browser, url: &Url, order: &Value) -> Result
 fn failed(NoDocument { final_url, why }: &NoDocument) -> Value {
     let (kind, why) = match why {
         NoResponse::Site(silence) => ("silence", format!("{silence:?}")),
+        NoResponse::Unrendered(why) => ("unrendered", (*why).to_owned()),
         NoResponse::Blocked(what) => ("blocked", what.unmarked().to_owned()),
         NoResponse::Katik(why) => ("katik", why.clone()),
     };
