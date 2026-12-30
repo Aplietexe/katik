@@ -88,7 +88,8 @@ fn stop(text: &str, at: usize, c: char, solid: &[Range<usize>]) -> Option<Stop> 
         }
         '，' | '、' | '；' | '：' => Some(Stop::Pause),
         c if c.is_whitespace() => {
-            let next = after.trim_start_matches(|c: char| c.is_whitespace() || "\"'“‘«([*_~`¿¡".contains(c));
+            // French has a space after an opening quote.
+            let next = after.trim_start_matches(|c: char| "\"'“‘«([*_~`¿¡".contains(c)).trim_start();
             let sentence = !next.starts_with(char::is_lowercase) && ends_sentence(&text[..at], solid, next);
             Some(if sentence { Stop::Sentence } else { Stop::Pause })
         }
