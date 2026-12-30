@@ -50,7 +50,8 @@ async fn run(http: &Http, browser: &Browser, url: &Url, order: &Value) -> Result
         })
         .await?;
     let Document { final_url, response } = page.document;
-    let refused: Vec<_> = page.scripts.refused.iter().map(|(url, status)| json!([url.as_str(), status])).collect();
+    let refused = page.scripts.refused.iter().map(|refusal| json!([refusal.address.as_str(), refusal.status]));
+    let refused: Vec<_> = refused.collect();
     Ok(json!({
         "address": final_url.as_str(),
         "status": response.status,

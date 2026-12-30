@@ -12,7 +12,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{Stream, StreamExt, stream::FuturesUnordered};
 use katik_core::{
-    judge::{End, Scripts},
+    judge::{End, Refusal, Scripts},
     route::Identity,
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -217,7 +217,9 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
             match response {
                 Ok(response) if response.end == End::Complete => {
                     if paused.resource == Resource::Data && matches!(response.status, 401 | 403 | 429 | 451) {
-                        self.rendered.scripts.refused.push((address, response.status));
+                        let Response { status, headers, .. } = &response;
+                        let refusal = Refusal { address, status: *status, headers: headers.clone() };
+                        self.rendered.scripts.refused.push(refusal);
                     }
                     self.commands.send("Fetch.fulfillRequest", answer(paused, &response));
                     self.answered += 1;

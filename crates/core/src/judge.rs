@@ -125,8 +125,15 @@ pub enum End {
 /// What happened while a page's scripts ran.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Scripts {
-    /// Requests for data that a site refused, with the status.
-    pub refused: Vec<(Url, u16)>,
+    pub refused: Vec<Refusal>,
+}
+
+/// How a site turned down a page's request for data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub address: Url,
+    pub status: u16,
+    pub headers: Headers,
 }
 
 /// Why no document arrived at all.
@@ -196,7 +203,7 @@ impl Obstacle {
 }
 
 pub fn judge(arrival: &Arrival<'_>) -> Finding {
-    let obstacle = announced_by_a_header(arrival).or_else(|| match &arrival.body {
+    let obstacle = announced_by_a_header(arrival.headers).or_else(|| match &arrival.body {
         Body::Html(page) => obstacle(arrival, page),
         Body::Text(text) => text_obstacle(arrival, text),
         Body::File => by_status(arrival.status),
@@ -257,7 +264,7 @@ fn fail(found: Obstacle, arrival: &Arrival<'_>) -> Finding {
     Finding::Failed(failure, hope)
 }
 
-fn announced_by_a_header(arrival: &Arrival<'_>) -> Option<Obstacle> {
+fn announced_by_a_header(headers: &Headers) -> Option<Obstacle> {
     const CHECK: (Reason, Cause, &str) = (Reason::Check, Cause::Client, "A response header announces a check.");
     const REFUSAL: (Reason, Cause, &str) =
         (Reason::Refused, Cause::Client, "A response header says that the site blocked this visitor.");
@@ -271,7 +278,7 @@ fn announced_by_a_header(arrival: &Arrival<'_>) -> Option<Obstacle> {
         ("cdn-challenge", "true", "Bunny", CHECK),
         ("x-sucuri-block", "GEO", "Sucuri", BORDER),
     ] {
-        if let Some(value) = arrival.headers.get(name).filter(|value| value.starts_with(start)) {
+        if let Some(value) = headers.get(name).filter(|value| value.starts_with(start)) {
             let found = Obstacle::new(reason, cause, Stage::Headers, finding);
             return Some(Obstacle { by: Some(by), ..found.quote(format!("{name}: {value}")) });
         }
@@ -440,13 +447,13 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
     // Scripts can still replace a short text, unless they have run and it says that something is missing.
     let says_so = arrival.browser.is_some() && page.text.lines().any(wording::says_missing);
     let is_shell = page.unlinked_letters <= 15 && page.can_still_change() && !says_so;
-    // Without its data, a page of Thingiverse says that the thing never existed.
+    // If a check answers instead of the site, a page of Thingiverse says that the thing never existed.
     if says_so
         && !is_absent(status)
         && page.is_doubtful()
-        && let Some(found) = refused_data(page, arrival)
+        && let Some(found) = checked_data(arrival)
     {
-        return Some(found);
+        return Some(found.scripts(page.can_still_change()));
     }
     if (is_missing || is_absent(status)) && !is_shell {
         return None;
@@ -567,9 +574,15 @@ fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
     Some(found.scripts(page.can_still_change()))
 }
 
+/// Did a check answer what the scripts of a page asked for? They can't tell its answer from one of the site's.
+fn checked_data(arrival: &Arrival<'_>) -> Option<Obstacle> {
+    let found = arrival.browser?.refused.iter().find_map(|refusal| announced_by_a_header(&refusal.headers))?;
+    Some(Obstacle { stage: Stage::Rendered, ..found })
+}
+
 /// Did the site turn down what the scripts of a page asked for? Other requests may still bring the content.
 fn refused_data(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
-    let (address, status) = arrival.browser?.refused.first()?;
+    let Refusal { address, status, .. } = arrival.browser?.refused.first()?;
     let (reason, cause) = match status {
         429 => (Reason::RateLimit, Cause::Client),
         _ => (Reason::Refused, Cause::Unclear),

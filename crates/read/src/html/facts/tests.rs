@@ -2,7 +2,7 @@
 
 use super::*;
 use katik_core::{
-    judge::{Arrival, Body, End, Finding, Headers, Scripts, judge},
+    judge::{Arrival, Body, End, Finding, Headers, Refusal, Scripts, judge},
     verdict::Failure,
 };
 use proptest::{
@@ -408,7 +408,9 @@ fn transfers_that_ended_early() {
 fn pages_after_their_scripts_ran() {
     let shell = "<title>Ferry Museum</title><p>Menu</p><script src=/static/js/main.js></script>";
     let data = Url::parse("https://ferry.example/api/log/1936").unwrap();
-    let [forbidden, limited] = [403, 429].map(|status| Scripts { refused: vec![(data.clone(), status)] });
+    let refused = |status, headers| Scripts { refused: vec![Refusal { address: data.clone(), status, headers }] };
+    let [forbidden, limited] = [403, 429].map(|status| refused(status, Headers::default()));
+    let checked = refused(403, Headers(vec![("cf-mitigated".into(), "challenge".into())]));
     let gone = "<title>Ferry Museum</title><p>This log has been removed or never existed.</p>";
     for (browser, html, expected) in [
         (&RENDERED, shell, "Empty Page, scripts"),
@@ -437,7 +439,9 @@ fn pages_after_their_scripts_ran() {
         (&limited, shell, "RateLimit Client, other identity, scripts"),
         (&forbidden, &article(4), "readable"),
         (&RENDERED, gone, "readable"),
-        (&forbidden, gone, "Refused Unclear, other identity"),
+        // Many sites refuse to say who the visitor is before a sign-in.
+        (&forbidden, gone, "readable"),
+        (&checked, gone, "Check Client, other identity"),
         (&RENDERED, ANUBIS, "Check Client, other identity, scripts"),
         (
             &RENDERED,
