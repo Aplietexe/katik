@@ -3,7 +3,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
-from itertools import chain, pairwise
+from itertools import chain, pairwise, zip_longest
 
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
@@ -161,8 +161,8 @@ def _pipe_tables(markdown: str) -> Iterator[Rows]:
 def _values_with_titles_and_labels(rows: Rows, shared: set[str]) -> Counter[tuple[str, str, str]]:
     rows = [[value if value in shared else "" for value in row] for row in rows]
     rows = [row for row in rows if len(set(filter(None, row))) > 1]
-    width = max(map(len, rows), default=0)
-    while rows and len(set(filter(None, rows[0]))) <= width / 2:
+    different_columns = {column for column in zip_longest(*rows, fillvalue="") if any(column)}
+    while rows and len(set(filter(None, rows[0]))) <= len(different_columns) / 2:
         del rows[0]
     return Counter(
         cell
