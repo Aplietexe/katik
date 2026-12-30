@@ -1,0 +1,291 @@
+use super::*;
+use proptest::prelude::*;
+
+fn convert(html: &str) -> Markdown {
+    Html::parse(html).markdown(&Url::parse("https://example.org/dir/page?q=1").unwrap())
+}
+
+#[track_caller]
+fn check(html: &str, expected: &str) {
+    assert_eq!(convert(html).text.unmarked().trim_end(), expected.trim_end(), "\nfrom {html}");
+}
+
+#[test]
+fn blocks_get_lines_of_their_own() {
+    check("<h2>Install</h2><p>Run it.</p><p>Then\n  wait.</p>", "## Install\nRun it.\n\nThen wait.");
+    check("<div>One</div><div>Two</div>", "One\nTwo");
+    check("<p>a<br>b<br><br>c</p>", "a\nb\n\nc");
+    check("<ul><li>a<ul><li>b</ul><li><p>c<p>d</ul>", "- a\n  - b\n- c\n\n  d");
+    check("<ol start=9><li>a<li>b<pre>x\n y</pre></ol>", "9. a\n10. b\n\n    ```\n    x\n     y\n    ```");
+    check("<ol reversed type=a><li>x<li>y</ol>", "b. x\na. y");
+    check("<blockquote><p>a<p>b</blockquote>c", "> a\n>\n> b\n\nc");
+    check("<dl><dt>Size</dt><dd>4 cm</dd><dt>Use:</dt><dd><p>indoors</p></dd></dl>", "Size: 4 cm\nUse: indoors");
+    check("<div>(a)</div><div>the first case</div>", "(a) the first case");
+    check("<ul><li><span>•</span><div>x</div></ul>", "- x");
+    check("a<hr><hr>b", "a\n\n---\n\nb");
+}
+
+#[test]
+fn labels_side_by_side_stay_apart() {
+    check("<span>Views</span><span>1,204</span>", "Views 1,204");
+    check("<a href=/a>News</a><a href=/b>Sport</a>", "[News](https://example.org/a) [Sport](https://example.org/b)");
+    check("<span>Ada, London</span>I agree", "Ada, London I agree");
+    check("<b>un</b>likely L<span>a</span>T<span>e</span>X", "**un**likely LaTeX");
+    check("<span>长</span><span>城</span>", "长城");
+}
+
+#[test]
+fn emphasis_changes_no_text() {
+    check("a<b> b </b>c <i><b>d</b></i>", "a **b** c ***d***");
+    check("<b>a<b>b</b></b> <b>c</b><b>d</b> <del>e</del> <b> </b>", "**ab** **cd** ~~e~~");
+    check("<b>a<div>b</div></b>c", "**a**\n**b**\nc");
+    check("snake_case 2*3*4 [x] <code>a`b</code> <code><b>c</b></code>", "snake_case 2*3*4 [x] ``a`b`` `c`");
+    check("<p># not a heading</p><p>#tag</p><p>```</p>", "\\# not a heading\n\n#tag\n\n\\```");
+}
+
+#[test]
+fn lines_break_between_sentences() {
+    let sentence = |length: usize| format!("Word {}end.", "word ".repeat(length / 5 - 2));
+    let (short, long) = (sentence(100), sentence(300));
+    check(&format!("<p>{short} {short} {short}"), &format!("{short} {short}\n{short}"));
+    check(&format!("<p>{short} {long} {short}"), &format!("{short}\n{long}\n{short}"));
+    // Neither initials, abbreviations, dates nor the note after a sentence start another one.
+    let start = format!("Word {}", "word ".repeat(39));
+    for middle in ["J. Smith", "Dr. Smith", "Dec. 24", "e.g. This"] {
+        check(&format!("<p>Yes. {start}{middle} {short}"), &format!("Yes.\n{start}{middle} {short}"));
+    }
+    check(&format!("<p>{start}end. <a href=#n>[1]</a> {short}"), &format!("{start}end. [1]\n{short}"));
+    check(
+        &format!("<p>{start}end.<a href=/n>[1]</a> {short}"),
+        &format!("{start}end.[[1]](https://example.org/n)\n{short}"),
+    );
+    let link = format!("<a href=/x>{}</a>", "One. Two. ".repeat(40).trim_end());
+    let one_line = format!("[{}](https://example.org/x)", "One. Two. ".repeat(40).trim_end());
+    check(&format!("<p>{link}"), &one_line);
+    let chinese = "长".repeat(150);
+    check(&format!("<p>{chinese}。{chinese}。」{chinese}"), &format!("{chinese}。\n{chinese}。」\n{chinese}"));
+}
+
+#[test]
+fn links_are_complete() {
+    check("<a href=../x?a=1#b>up</a>", "[up](https://example.org/x?a=1#b)");
+    check("<base href=/docs/><a href=x>x</a>", "[x](https://example.org/docs/x)");
+    check("<a href='javascript:go()'>go</a> <a>plain</a> <a href=#top>top</a><a href=#h>¶</a>", "go plain top");
+    check("a<a href=/x></a> b <a href='/w_(x'>[1</a>", "a b [\\[1](https://example.org/w_%28x)");
+    check("<a href=/x><h2>Title</h2><p>Text</p></a>", "## [Title](https://example.org/x)\nText");
+    check("<a href=/x><p>New</p><h2>Title</h2></a>", "New\n\n## [Title](https://example.org/x)");
+    check("<a href=/x aria-label=Search><svg></svg></a>", "[Search](https://example.org/x)");
+    check(
+        "<img src=a.png alt='A cat'><img src=b.png><img src=data:x alt=dot>",
+        "![A cat](https://example.org/dir/a.png)![dot]",
+    );
+    check("<iframe src=//v.example/1 title=Talk></iframe>", "[Talk](https://v.example/1)");
+    check("<video><source src=/v.mp4></video>", "<https://example.org/v.mp4>");
+}
+
+#[test]
+fn tables_keep_every_value_in_its_column() {
+    check(
+        "<table><tr><th rowspan=2>City<th colspan=2>People<tr><th>2010<th>2020<tr><td>Rome<td>2.6<td>2.8</table>",
+        "| City | People | People |\n| --- | --- | --- |\n| City | 2010 | 2020 |\n| Rome | 2.6 | 2.8 |",
+    );
+    check("<table><tr><td>a|b<td><td>c<tr><td>d<td>e<td></table>", "| a\\|b | | c |\n| d | e | |");
+    check("<table><tr><td>a<td><p>b<p>c<ul><li>d</ul></table>", "| a | b<br>c<br>d |");
+    check("<table><tr><td>a<td><table><tr><td>b<td>c<tr><td>d<td>e</table></table>", "a\n\n| b | c |\n| d | e |");
+    check(
+        "<table><tbody><tr><td rowspan=0>a<td>b<tr><td>c<tbody><tr><td>d<td>e</table>",
+        "| a | b |\n| a | c |\n| d | e |",
+    );
+    let article = "A long column of text. ".repeat(100);
+    check(
+        &format!("<table role=presentation><tr><td>Menu<td>Home</table><table><tr><td>Menu<td>{article}</table>"),
+        &format!("Menu | Home\n\nMenu\n\n{}", convert(&article).text.unmarked()),
+    );
+}
+
+#[test]
+fn small_signs_keep_their_meaning() {
+    check("10<sup>6</sup> x<sup>n+1</sup> H<sub>2</sub>O V<sub>max</sub>", "10⁶ x^(n+1) H₂O V_max");
+    check("the 5<sup>th</sup> end<sup>[2]</sup>", "the 5th end[2]");
+    check("<time datetime=2024-05-01>3 days ago</time>", "3 days ago (2024-05-01)");
+    check("<time datetime=2024-05-01>1 May 2024</time>", "1 May 2024");
+    check(
+        "<span title='12,345'>12.3k</span> <span title='The whole name'>The who…</span>",
+        "12.3k (12,345) The who… (The whole name)",
+    );
+    check(
+        "<abbr title='World Wide Web'>WWW</abbr> <abbr title='World Wide Web'>WWW</abbr>",
+        "WWW (World Wide Web) WWW",
+    );
+    check("<a href=/m data-cfemail=422300612c>[email protected]</a>", "aB#n");
+}
+
+#[test]
+fn formulas_appear_once() {
+    let drawn = "<mrow><mi>x</mi></mrow>";
+    check(
+        &format!("<math><semantics>{drawn}<annotation encoding=application/x-tex>x^2</annotation></semantics></math>"),
+        "$x^2$",
+    );
+    check(&format!("<math display=block alttext='x^3'>{drawn}</math>"), "$$x^3$$");
+    check(&format!("<math data-mw='{{\"body\":{{\"extsrc\":\"x^4\"}}}}'>{drawn}</math>"), "$x^4$");
+    check("<span class=MathJax>x5</span><script type=math/tex>x^5</script>", "$x^5$");
+    check("<img src=x.gif alt='$x^6$'><script type=math/tex>x^6</script>", "$x^6$");
+    check(
+        "<math><mfrac><mrow><mi>a</mi><mo>+</mo><mn>1</mn></mrow><msup><mi>b</mi><mrow><mn>2</mn></mrow></msup></mfrac></math>",
+        "(a+1)/(b^2)",
+    );
+}
+
+#[test]
+fn controls_show_their_values() {
+    check("<label>Name <input value=Ada></label> <input type=hidden value=no>", "Name Ada");
+    check("<select><option>S<option selected>M</select>", "M");
+    check("<ul><li><input type=checkbox checked>done<li><input type=checkbox>open</ul>", "- [x] done\n- [ ] open");
+    check("<details><summary>More</summary>Inside</details>", "More\nInside");
+}
+
+#[test]
+fn code_keeps_its_lines() {
+    check(
+        "<pre><code class=language-rust>fn a() {\n\n    b  c\n}\n</code></pre>",
+        "```rust\nfn a() {\n\n    b  c\n}\n```",
+    );
+    check("<pre>a\n```\n<a href=/b>b</a></pre>", "````\na\n```\nb\n````\n- [b](https://example.org/b)");
+    check("<code>a<br>  b</code>", "```\na\n  b\n```");
+}
+
+#[test]
+fn menus_go_to_the_end() {
+    let article = "<h1>Title</h1><p>Text";
+    let moves = |html: &str, expected: &str| {
+        check(html, expected);
+        assert_eq!(convert(html).menus_moved, expected.contains("---\n"), "from {html}");
+    };
+    moves(&format!("<nav><a href=/a>A</a></nav>{article}"), "# Title\nText\n\n---\n\n[A](https://example.org/a)");
+    moves(&format!("<header>Site</header>{article}<footer>Legal</footer>"), "# Title\nText\n\n---\n\nSite\n\nLegal");
+    // These belong to the article.
+    moves(&format!("<article><header>By Ada</header>{article}</article>"), "By Ada\n\n# Title\nText");
+    moves("<article>Text<footer>By Ada</footer></article>", "Text\n\nBy Ada");
+    moves(&format!("<header>{article}</header>Rest"), "# Title\nText\n\nRest");
+    moves("<nav><pre>a</pre></nav>Text", "```\na\n```\n\nText");
+    let remark = "A remark that is long enough to be running text. ".repeat(3);
+    moves(&format!("<aside>{remark}</aside>Text"), &format!("{remark}\n\nText").replace(" \n", "\n"));
+    // Nothing else would be left.
+    moves("<nav>A</nav>", "A");
+    let languages: String = (0..10).map(|_| "<li><a href=/fr>fr</a>").collect();
+    let list = "- [fr](https://example.org/fr)\n".repeat(10);
+    moves(
+        &format!("<main><header>{article}<ul>{languages}</ul></header></main>"),
+        &format!("# Title\nText\n\n---\n{list}"),
+    );
+}
+
+#[test]
+fn hidden_articles_stay_and_hidden_controls_go() {
+    let article = "The first paragraph of an article that a script shows as soon as the page has loaded.";
+    check(&format!("Now<div hidden>{article}</div>"), &format!("Now\n\n{article}"));
+    check("Now<div style='display: none'>Copied!</div>", "Now");
+    check(
+        &format!("Now<div hidden class=cookie-notice>{article}</div><dialog id=login-dialog>{article}</dialog>"),
+        "Now",
+    );
+    check("Now<script>a</script><style>b</style><template>c</template><noscript>d</noscript>", "Now");
+    check("<noscript><p>Only this</p></noscript>", "Only this");
+}
+
+#[test]
+fn articles_in_data_fill_gaps() {
+    let article = "This sentence is only in the data that the page has for search engines.";
+    let data = format!("<script type=application/ld+json>[{{\"articleBody\":\"{article}\"}}]</script>");
+    check(&format!("<p>Subscribe</p>{data}"), &format!("Subscribe\n\n{article}"));
+    check(&format!("<p>{article}</p>{data}"), article);
+}
+
+#[test]
+fn titles_come_from_the_page() {
+    let title = |html: &str| Html::parse(html).title().map(|title| title.unmarked().to_owned());
+    assert_eq!(title("<svg><title>Icon</title></svg><title> A\n b </title>").as_deref(), Some("A b"));
+    assert_eq!(title("<meta property=og:title content=Shared><h1>Head</h1>").as_deref(), Some("Shared"));
+    assert_eq!(title("<title></title><h1>Head</h1>").as_deref(), Some("Head"));
+    assert_eq!(title("<p>Text"), None);
+}
+
+#[test]
+fn deep_pages_dont_overflow_the_stack() {
+    let depth = 100_000;
+    check(&format!("{}x", "<span>".repeat(depth)), "x");
+    let lists = format!("{}a{}", "<ul><li>".repeat(20), "</ul>".repeat(20));
+    assert!(convert(&format!("<blockquote>{lists}<p>b</blockquote>")).text.unmarked().ends_with("\n> b\n"));
+    for nested in ["<table><tr><td>a<td>", "<ul><li>a", "<blockquote>a"] {
+        assert_eq!(convert(&nested.repeat(1000)).text.unmarked().matches('a').count(), 1000, "in {nested}");
+    }
+}
+
+/// Pages of any shape, with the words in them.
+fn page() -> impl Strategy<Value = String> {
+    let word = prop_oneof![
+        8 => "[a-zA-Z]{1,9}[.,:;]?",
+        1 => prop::sample::select(vec!["[1]", "x*y", "a|b", "snake_case_", "`tick`", "#", "```", "1.", "•", "中文。", "e.g.", "(a)", "عربي", "\\", "**"]).prop_map(str::to_owned),
+    ];
+    let text = prop::collection::vec(word, 0..50).prop_map(|words| format!(" {} ", words.join(" ")));
+    let tags = prop::sample::select(vec![
+        "p",
+        "div",
+        "span",
+        "b",
+        "i",
+        "a href=https://e.org/",
+        "code",
+        "pre",
+        "h2",
+        "blockquote",
+        "section",
+        "article",
+        "details",
+        "button",
+        "u",
+        "s",
+        "center",
+    ]);
+    text.prop_recursive(8, 60, 6, move |inner| {
+        let inside = |tag: &'static str| {
+            let name = tag.split(' ').next().unwrap_or(tag);
+            move |parts: Vec<String>| format!("<{tag}>{}</{name}>", parts.concat())
+        };
+        let parts = |inner| prop::collection::vec(inner, 0..4);
+        let item = parts(inner.clone()).prop_map(inside("li"));
+        let cell = parts(inner.clone()).prop_map(inside("td"));
+        let row = parts(cell.boxed()).prop_map(inside("tr"));
+        let entry = (parts(inner.clone()).prop_map(inside("dt")), parts(inner.clone()).prop_map(inside("dd")));
+        prop_oneof![
+            6 => (tags.clone(), parts(inner.clone())).prop_map(move |(tag, parts)| match tag {
+                // Links in code are listed again after it, and its buttons only copy it.
+                "code" | "pre" => ["a href=https://e.org/", "a", "button"].iter().fold(inside(tag)(parts), |html, name| {
+                    html.replace(&format!("<{name}>"), "<u>").replace(&format!("</{name}>"), "</u>")
+                }),
+                _ => inside(tag)(parts),
+            }),
+            2 => parts(item.boxed()).prop_map(inside("ul")),
+            2 => parts(row.boxed()).prop_map(inside("table")),
+            1 => parts(entry.prop_map(|(term, meaning)| term + &meaning).boxed()).prop_map(inside("dl")),
+            1 => parts(inner).prop_map(|parts| parts.join("<br>")),
+        ]
+    })
+}
+
+/// Letters and digits only, since the signs around them can be Markdown.
+fn words(text: &str) -> Vec<String> {
+    let word = |word: &str| word.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    text.split_whitespace().map(word).filter(|word| !word.is_empty()).collect()
+}
+
+proptest! {
+    #[test]
+    fn text_in_equals_text_out(html in page()) {
+        let page = html.split('<').map(|part| part.split_once('>').map_or(part, |(_, text)| text));
+        let made = convert(&html);
+        let shown = made.text.unmarked().replace("](https://e.org/)", "]").replace("<https://e.org/>", "").replace("<br>", " ");
+        prop_assert_eq!(words(&shown), words(&page.collect::<Vec<_>>().join(" ")), "\n{}\n{}", html, made.text.unmarked());
+    }
+}

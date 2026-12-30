@@ -1170,6 +1170,7 @@ dependencies = [
  "dom_query",
  "encoding_rs",
  "fast_image_resize",
+ "html5ever",
  "image",
  "katik-core",
  "proptest",
