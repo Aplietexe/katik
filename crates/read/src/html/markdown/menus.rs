@@ -1,4 +1,5 @@
 use super::outline::{Kind, Outline, Region};
+use super::table;
 
 const MIN_MENU_LINKS: usize = 10;
 
@@ -43,6 +44,9 @@ pub fn find(outline: &Outline) -> Vec<usize> {
         {
             menus.push(at);
             moved_characters += characters;
+            at = node.subtree_end;
+        } else if table::is_data(outline, at) {
+            // It's written with everything in its cells.
             at = node.subtree_end;
         } else {
             at += 1;

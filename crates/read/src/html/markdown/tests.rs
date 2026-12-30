@@ -192,6 +192,8 @@ fn menus_go_to_the_end() {
     let remark = "A remark that is long enough to be running text. ".repeat(3);
     moves(&format!("<aside>{remark}</aside>Text"), &format!("{remark}\n\nText").replace(" \n", "\n"));
     moves("<nav>A</nav>", "A");
+    let table = "<table><tr><td>a<td><nav><a href=/b>b</a></nav><tr><td>c<td>d</table>";
+    moves(&format!("{table}{article}"), "| a | [b](https://example.org/b) |\n| c | d |\n\n# Title\nText");
     let languages: String = (0..10).map(|_| "<li><a href=/fr>fr</a>").collect();
     let list = "- [fr](https://example.org/fr)\n".repeat(10);
     moves(
@@ -316,6 +318,13 @@ fn page() -> impl Strategy<Value = String> {
     })
 }
 
+/// Letters between tags in any order. The parser closes what stays open.
+fn formatted() -> impl Strategy<Value = String> {
+    let tags = ["<b>", "</b>", "<i>", "</i>", "<a href=https://e.org/>", "</a>", "<code>", "</code>"];
+    let parts = [&tags[..], &["a", "b(", "* "]].concat();
+    prop::collection::vec(prop::sample::select(parts), 0..200).prop_map(|parts| parts.concat())
+}
+
 fn without_links_and_buttons(html: String) -> String {
     ["a href=https://e.org/", "a", "button"]
         .iter()
@@ -327,15 +336,16 @@ fn words(text: &str) -> Vec<String> {
     text.split_whitespace().map(word).filter(|word| !word.is_empty()).collect()
 }
 
-proptest! {
-    #[test]
-/// Letters between tags in any order. The parser closes what stays open.
-fn formatted() -> impl Strategy<Value = String> {
-    let tags = ["<b>", "</b>", "<i>", "</i>", "<a href=https://e.org/>", "</a>", "<code>", "</code>"];
-    let parts = [&tags[..], &["a", "b(", "* "]].concat();
-    prop::collection::vec(prop::sample::select(parts), 0..200).prop_map(|parts| parts.concat())
+/// The words of a page and of its Markdown.
+fn words_before_and_after(html: &str) -> [Vec<String>; 2] {
+    let page = html.split('<').map(|part| part.split_once('>').map_or(part, |(_, text)| text));
+    let made = convert(html).text.unmarked().replace("](https://e.org/)", "]");
+    let made = made.replace("<https://e.org/>", "").replace("<br>", " ");
+    [words(&page.collect::<Vec<_>>().join(" ")), words(&made)]
 }
 
+proptest! {
+    #[test]
     fn text_in_equals_text_out(html in page()) {
         let [page, made] = words_before_and_after(&html);
         prop_assert_eq!(made, page, "\n{}\n{}", html, convert(&html).text.unmarked());
@@ -347,11 +357,3 @@ fn formatted() -> impl Strategy<Value = String> {
         prop_assert_eq!(made, page, "\n{}\n{}", html, convert(&html).text.unmarked());
     }
 }
-/// The words of a page and of its Markdown.
-fn words_before_and_after(html: &str) -> [Vec<String>; 2] {
-    let page = html.split('<').map(|part| part.split_once('>').map_or(part, |(_, text)| text));
-    let made = convert(html).text.unmarked().replace("](https://e.org/)", "]");
-    let made = made.replace("<https://e.org/>", "").replace("<br>", " ");
-    [words(&page.collect::<Vec<_>>().join(" ")), words(&made)]
-}
-
