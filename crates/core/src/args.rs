@@ -3,7 +3,6 @@
 //! `Err` from a `parse` rejects the whole call. An error inside `sources` or `queries` concerns that item alone.
 
 use crate::reference::Reference;
-use std::num::NonZeroUsize;
 use url::Url;
 
 /// An HTTP or HTTPS address with a host and without a user name or password.
@@ -52,9 +51,8 @@ impl Source {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
-    #[default]
     Auto,
     Raw,
     Image,
@@ -69,32 +67,22 @@ pub struct Open {
 }
 
 impl Open {
-    pub fn parse(
-        sources: &[String],
-        max_lines: Option<i64>,
-        format: Option<Format>,
-        refresh: Option<bool>,
-    ) -> Result<Self, String> {
+    pub fn parse(sources: &[String], max_lines: Option<i64>, format: Format, refresh: bool) -> Result<Self, String> {
         Ok(Self {
             sources: parse_sources(sources)?,
             max_lines: match max_lines {
                 None => 200,
-                Some(n) => usize::try_from(n)
-                    .ok()
-                    .and_then(NonZeroUsize::new)
-                    .ok_or("max_lines must be a positive integer.")?
-                    .get(),
+                Some(n) => usize::try_from(n).ok().filter(|n| *n > 0).ok_or("max_lines must be a positive integer.")?,
             },
-            format: format.unwrap_or_default(),
-            refresh: refresh.unwrap_or(false),
+            format,
+            refresh,
         })
     }
 }
 
 /// Lower-case host names. A name covers its subdomains.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sites {
-    #[default]
     All,
     Only(Vec<String>),
     Except(Vec<String>),
