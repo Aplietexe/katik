@@ -59,7 +59,7 @@ async fn look(saved: Arc<Saved>, what: &What, providers: &Providers, until: Inst
     let about = question.clone();
     let input = aside(move || Some(Input::new(saved.text.as_ref().ok()?, &about, INPUT))).await?;
     let lines = if input.text.is_empty() {
-        Ok(Vec::new())
+        Err(Problem::Unexpected("no line is short enough for its input.".into()))
     } else {
         providers.choose_lines(question, &input.text, until).await.map(|ranges| input.selected(&ranges))
     };
