@@ -151,9 +151,7 @@ def test_time_runs_out(site: Site, send: Send, who: str) -> None:
     pages = [f"{base}/start", f"{base}/headers", f"{base}/body", f"{base}/packed", "http://silent.example/"]
     results = send(*({"who": who, "url": page, "within": 700} for page in pages))
     release.set()
-    assert [result.get("silence") for result in results] == [
-        "Timeout { connected: true }", "Timeout { connected: true }", None, None, "Timeout { connected: false }",
-    ]  # fmt: skip
+    assert [result.get("silence") for result in results] == ["Timeout", "Timeout", None, None, "Timeout"]
     for result in results[2:4]:
         assert (result["start"], result["end"]) == (TEXT, "Late"), result["address"]
     assert all(700 <= result["ms"] < 1100 for result in results), [result["ms"] for result in results]
@@ -283,12 +281,15 @@ def redirect(to: str, status: int = 302, *cookies: str) -> Answer:
 
 @BOTH
 def test_redirects_lead_to_the_document(site: Site, send: Send, who: str) -> None:
+    # The bytes of a word in UTF-8, as the server's library shows them.
+    secret = "pass=s\u00ed".encode().decode("latin-1")
+
     def gate(exchange: Exchange) -> None:
         """Send visitors in a circle until they bring the cookie back."""
-        if "pass=1" in (exchange.request.get("cookie") or ""):
+        if secret in (exchange.request.get("cookie") or ""):
             exchange.reply(b"inside")
         else:
-            exchange.reply(headers=[("Location", "/gate"), ("Set-Cookie", "pass=1; Path=/gate")], status=302)
+            exchange.reply(headers=[("Location", "/gate"), ("Set-Cookie", f"{secret}; Path=/gate")], status=302)
 
     site.answers |= {
         "/start": redirect("next?a=b#part", 301, "seen=1; Path=/", "elsewhere=1; Domain=other.example"),

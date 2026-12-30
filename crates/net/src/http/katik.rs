@@ -10,20 +10,11 @@ use reqwest::{
     redirect, retry,
 };
 use rustls::pki_types::CertificateDer;
-use std::{cell::Cell, error::Error, io, iter, net::SocketAddr, sync::Arc};
-use tokio::{
-    task_local,
-    time::{Instant, timeout_at},
-};
-use tower::util::MapFutureLayer;
+use std::{error::Error, io, iter, net::SocketAddr, sync::Arc};
+use tokio::time::{Instant, timeout_at};
 
 // What a page's scripts read has to agree with this.
 pub(crate) const USER_AGENT: &str = "Katik/0.1";
-
-task_local! {
-    /// The request of this task is waiting for a new connection.
-    static CONNECTING: Cell<bool>;
-}
 
 #[derive(Debug)]
 pub struct Katik(Client);
@@ -31,13 +22,6 @@ pub struct Katik(Client);
 impl Katik {
     pub fn new(names: Arc<Names>, authorities: &[CertificateDer<'_>]) -> Result<Self, String> {
         let authorities = authorities.iter().filter_map(|authority| Certificate::from_der(authority).ok());
-        let layer = MapFutureLayer::new(|connection| async move {
-            // Fails if the request took another connection and this one is only being kept for later.
-            let _ = CONNECTING.try_with(|connecting| connecting.set(true));
-            let connection = connection.await;
-            let _ = CONNECTING.try_with(|connecting| connecting.set(false));
-            connection
-        });
         Client::builder()
             .user_agent(USER_AGENT)
             .http1_only()
@@ -48,7 +32,6 @@ impl Katik {
             .referer(false)
             .tls_certs_only(authorities)
             .dns_resolver(Public(names))
-            .connector_layer(layer)
             .build()
             .map(Self)
             .map_err(|_| "Katik's HTTP client didn't start.".into())
@@ -60,13 +43,8 @@ impl Katik {
         for (name, value) in request.headers {
             order = order.header(name, value.into_bytes());
         }
-        let answer = CONNECTING
-            .scope(Cell::new(false), async {
-                let late = |_| Silence::Timeout { connected: !CONNECTING.with(Cell::get) };
-                timeout_at(until, order.send()).await.map_err(late)
-            })
-            .await;
-        let mut answer = answer.map_err(NoResponse::Site)?.map_err(|error| no_response(&error))?;
+        let answer = timeout_at(until, order.send()).await.map_err(|_| NoResponse::Site(Silence::Timeout))?;
+        let mut answer = answer.map_err(|error| no_response(&error))?;
 
         let status = answer.status().as_u16();
         let headers =

@@ -135,7 +135,7 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
             Some((paused, address, response)) = page.answers.next() => page.answers(&paused, address, response)?,
             () = sleep_until(look_at.unwrap_or(until)), if look_at.is_some() => page.look(),
             () = sleep_until(until) => {
-                let silent = NoResponse::Site(Silence::Timeout { connected: true });
+                let silent = NoResponse::Site(Silence::Timeout);
                 let read = !page.reading.is_empty();
                 return if read { Ok(page.rendered) } else { Err((page.rendered.document.address, silent)) };
             }

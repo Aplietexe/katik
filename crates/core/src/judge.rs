@@ -97,9 +97,7 @@ pub enum Silence {
     Unreachable(String),
     /// The site closed the connection, perhaps during the TLS handshake.
     Cut,
-    Timeout {
-        connected: bool,
-    },
+    Timeout,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -490,12 +488,7 @@ pub fn judge_silence(silence: &Silence) -> Finding {
     let (reason, finding, other_identity) = match silence {
         Silence::Unreachable(why) => (Reason::Unreachable, why.as_str(), false),
         Silence::Cut => (Reason::Cut, "The site closed the connection without an answer.", true),
-        Silence::Timeout { connected: true } => {
-            (Reason::Timeout, "The site accepted the connection but didn't answer in time.", false)
-        }
-        Silence::Timeout { connected: false } => {
-            (Reason::Timeout, "Time ran out before the site accepted a connection.", false)
-        }
+        Silence::Timeout => (Reason::Timeout, "Time ran out before the site answered.", false),
     };
     let failure = Failure::Site {
         reason,
@@ -573,8 +566,7 @@ mod tests {
         for (silence, expected) in [
             (Silence::Unreachable("No such host.".into()), "Unreachable Unclear: "),
             (Silence::Cut, "Cut Unclear, other identity: "),
-            (Silence::Timeout { connected: true }, "Timeout Unclear: "),
-            (Silence::Timeout { connected: false }, "Timeout Unclear: "),
+            (Silence::Timeout, "Timeout Unclear: "),
         ] {
             assert_eq!(told(judge_silence(&silence)), expected);
         }

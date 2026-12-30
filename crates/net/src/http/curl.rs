@@ -59,7 +59,6 @@ const MAX_HOST_CONNECTIONS: c_int = 7;
 
 /// HTTP/2 where the TLS handshake settles on it. curl's plain "2" also offers it on addresses without TLS.
 const HTTP2_OVER_TLS: c_long = 4;
-const REQUEST_SIZE: c_int = 0x20_0000 + 12;
 const OS_ERROR: c_int = 0x20_0000 + 25;
 const COPY: c_uint = 1;
 const GLOBAL_ALL: c_long = 3;
@@ -254,22 +253,13 @@ impl Transfer {
         check(result, "a list")
     }
 
-    /// The request went out, so there was a connection.
-    pub fn sent(&self) -> bool {
-        self.info(REQUEST_SIZE) > 0
-    }
-
     /// The other side broke the connection off, instead of closing it.
     pub fn reset(&self) -> bool {
-        let error = i32::try_from(self.info(OS_ERROR)).map(io::Error::from_raw_os_error);
+        let mut error: c_long = 0;
+        // SAFETY: the handle is live, and curl writes this value as a long. It stays zero on failure.
+        unsafe { curl_easy_getinfo(self.easy, OS_ERROR, &raw mut error) };
+        let error = i32::try_from(error).map(io::Error::from_raw_os_error);
         error.is_ok_and(|error| error.kind() == io::ErrorKind::ConnectionReset)
-    }
-
-    fn info(&self, info: c_int) -> c_long {
-        let mut value: c_long = 0;
-        // SAFETY: the handle is live, and curl writes every value asked for here as a long. It stays zero on failure.
-        unsafe { curl_easy_getinfo(self.easy, info, &raw mut value) };
-        value
     }
 
     /// What arrived. The transfer has ended.

@@ -34,7 +34,6 @@ socket2 = "0.6"
 reqwest = { version = "0.13.5", default-features = false, features = ["http2", "rustls", "json", "gzip"] }
 rustls = { version = "0.23", default-features = false }
 rustls-native-certs = "0.8"
-tower = { version = "0.5", default-features = false, features = ["util"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 [build-dependencies]

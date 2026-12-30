@@ -108,9 +108,8 @@ impl Http {
     /// Sends one request and doesn't follow a redirect. At `until`, returns what arrived. Dropping the future stops the
     /// transfer.
     pub async fn send(&self, who: Identity, request: Request, until: Instant) -> Result<Response, NoResponse> {
-        let addresses = timeout_at(until, self.addresses(&request.url))
-            .await
-            .map_err(|_| NoResponse::Site(Silence::Timeout { connected: false }))??;
+        let addresses =
+            timeout_at(until, self.addresses(&request.url)).await.map_err(|_| NoResponse::Site(Silence::Timeout))??;
         let response = match who {
             Identity::Chrome => self.chrome.send(&request, &addresses, until).await?,
             Identity::Katik => self.katik.send(request, until).await?,

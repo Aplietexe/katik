@@ -95,7 +95,7 @@ fn run(mut multi: Multi<oneshot::Sender<Answer>>, inbox: &mpsc::Receiver<Order>)
 }
 
 fn outcome(transfer: Transfer, code: c_int) -> Answer {
-    let (connected, reset) = (transfer.sent(), transfer.reset());
+    let reset = transfer.reset();
     let Incoming { status, headers, begun, http1, body, too_long } = transfer.take();
     if too_long {
         return Err(NoResponse::too_long());
@@ -112,7 +112,7 @@ fn outcome(transfer: Transfer, code: c_int) -> Answer {
     }
     Err(NoResponse::Site(match code {
         curl::COULDNT_CONNECT if !reset => Silence::Unreachable("The site didn't accept a connection.".into()),
-        curl::TIMED_OUT => Silence::Timeout { connected },
+        curl::TIMED_OUT => Silence::Timeout,
         curl::CERTIFICATE => return Err(NoResponse::bad_certificate()),
         curl::COULDNT_CONNECT
         | curl::TLS_CONNECT

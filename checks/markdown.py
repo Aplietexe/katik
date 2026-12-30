@@ -27,7 +27,7 @@ LINK = re.compile(rf"\]{ADDRESS}")
 
 
 # Below these, the findings are coincidences and oddities of single pages, such as icons whose names are text.
-LOST, GLUED, MOVED = 8, 3, 0.05
+LOST, MISSING, GLUED, MOVED = 8, 0.08, 3, 0.05
 
 
 @dataclass(frozen=True)
@@ -53,6 +53,9 @@ def compare(source: str, markdown: str) -> Comparison:
         page += [whole] if whole in known else filter(None, chunk.split(EDGE))
     missing = Counter(page) - Counter(made)
     problems = [f"lost: {' '.join(run)}" for run in _lost(page, made, missing) if len(run) >= LOST]
+    if missing.total() > max(4 * LOST, MISSING * len(page)):
+        some = ", ".join(word for word, _ in missing.most_common(LOST))
+        problems.append(f"lost: {missing.total()} of {len(page)} words, such as {some}")
     glued = {a + b: f"{a} {b}" for a, b in pairwise(page) if len(a) > 2 and len(b) > 2}
     if len(found := glued.keys() & known - set(page)) >= GLUED:
         problems.append(f"glued: {', '.join(sorted(glued[word] for word in found))}")
@@ -117,13 +120,14 @@ def _moved(body: LexborNode, markdown: str) -> Iterator[str]:
             continue
         rows = _grid(table)
         values = {value for row in rows for value in row if value}
-        # Katik writes tables with long texts in another way.
-        same = max(made, key=lambda other: len(values & set(chain(*other))), default=[])
+        # A page can repeat a table with more in it.
+        same = max(made, key=lambda other: (len(values & set(chain(*other))), -len(set(chain(*other)))), default=[])
         shared = values & set(chain(*same))
+        # Katik writes tables with long texts in another way.
         if len(shared) < 0.8 * len(values):
             continue
-        want = Counter(cell for cell in _cells(rows) if shared.issuperset(cell))
-        if (wrong := want - _cells(same)).total() > max(2, MOVED * want.total()):
+        want, got = _cells(rows, shared), _cells(same, shared)
+        if (wrong := want - got).total() > max(2, MOVED * want.total()):
             title, label, value = next(iter(wrong))
             yield f"moved: {wrong.total()} of {want.total()} values, such as {value} ({label}, {title})"
 
@@ -164,8 +168,9 @@ def _pipe_tables(markdown: str) -> Iterator[Rows]:
             table = []
 
 
-def _cells(rows: Rows) -> Counter[tuple[str, str, str]]:
+def _cells(rows: Rows, shared: set[str]) -> Counter[tuple[str, str, str]]:
     """Each value with its column title and row label. The first row with text in most columns has the titles."""
+    rows = [[value if value in shared else "" for value in row] for row in rows]
     # A cell across the whole table is a title above it.
     rows = [row for row in rows if len(set(filter(None, row))) > 1]
     width = max(map(len, rows), default=0)
