@@ -60,6 +60,7 @@ async fn run(http: &Http, order: &Value) -> Result<Value, String> {
             page: url("page").ok().flatten(),
             headers: Vec::new(),
             body: text("body").unwrap_or_default().into_bytes(),
+            goes_on: Arc::default(),
         };
         described(&address, http.send(who, request, until).await)
     };

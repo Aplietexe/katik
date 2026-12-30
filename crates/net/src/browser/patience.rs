@@ -4,7 +4,8 @@ use std::time::Duration;
 pub const MOMENT: Duration = Duration::from_millis(100);
 const READ_AGAIN: Duration = Duration::from_secs(1);
 const LAST_READ_BEFORE_END: Duration = Duration::from_millis(500);
-/// How long an accepted page may stay busy without growing. Real pages that did so were complete.
+/// How long an accepted page may stay busy while it doesn't grow and no data arrives. Real pages that did so were
+/// complete.
 const STILL: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Deserialize)]
@@ -25,6 +26,8 @@ pub enum Next {
 #[derive(Debug, Default)]
 pub struct Reading {
     last: Option<Read>,
+    /// When more of an answer last arrived.
+    data_at: Duration,
 }
 
 #[derive(Debug)]
@@ -55,6 +58,10 @@ impl Reading {
         self.last = Some(Read { changes: look.changes, good, at: now, growth });
     }
 
+    pub fn receives(&mut self, now: Duration) {
+        self.data_at = now;
+    }
+
     pub fn is_unchanged(&self, look: &Look) -> bool {
         self.last.as_ref().is_some_and(|last| last.changes == look.changes)
     }
@@ -75,7 +82,7 @@ impl Reading {
             let last = end.saturating_sub(LAST_READ_BEFORE_END);
             let due = if read < last { last.min(read + READ_AGAIN) } else { read + READ_AGAIN };
             return match self.is_unchanged(look) {
-                true if good && now - grown >= STILL => Next::End,
+                true if good && now - grown.max(self.data_at) >= STILL => Next::End,
                 false if now >= due => Next::Read,
                 _ => Next::Wait(if loading { MOMENT } else { MOMENT / 4 }),
             };
@@ -143,21 +150,26 @@ mod tests {
     }
 
     #[test]
-    fn a_page_that_never_rests_ends_once_it_stops_growing() {
-        let mut reading = Reading::default();
-        let mut ticks = 0;
-        let end = (0..200).map(seconds).find(|now| {
-            ticks += 1;
-            let look = Look { changes: ticks, waits: vec![10] };
-            let length = 10_000 * now.as_secs().min(3) as usize + 5_000 + ticks as usize % 10;
-            for _ in 0..2 {
-                match reading.next(&look, true, *now, seconds(200)) {
-                    Next::Read => reading.read(&look, length, length > 20_000, *now),
-                    next => return next == Next::End,
+    fn a_page_that_never_rests_ends_once_nothing_grows_or_arrives() {
+        for (last_data, expected) in [(0, 50), (90, 110)] {
+            let mut reading = Reading::default();
+            let mut ticks = 0;
+            let end = (0..200).map(seconds).find(|now| {
+                ticks += 1;
+                if *now <= seconds(last_data) {
+                    reading.receives(*now);
                 }
-            }
-            false
-        });
-        assert_eq!(end, Some(seconds(50)));
+                let look = Look { changes: ticks, waits: vec![10] };
+                let length = 10_000 * now.as_secs().min(3) as usize + 5_000 + ticks as usize % 10;
+                for _ in 0..2 {
+                    match reading.next(&look, true, *now, seconds(200)) {
+                        Next::Read => reading.read(&look, length, length > 20_000, *now),
+                        next => return next == Next::End,
+                    }
+                }
+                false
+            });
+            assert_eq!(end, Some(seconds(expected)));
+        }
     }
 }

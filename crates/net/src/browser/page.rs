@@ -23,6 +23,10 @@ use std::{
     mem::take,
     ops::ControlFlow,
     pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tokio::time::{Instant, sleep_until, timeout_at};
 use tokio_tungstenite::tungstenite::{self, Message};
@@ -66,6 +70,8 @@ struct Page<'a, F> {
     arrived_at: Instant,
     reading: Reading,
     answers: FuturesUnordered<Answer<'a>>,
+    /// Has more of an answer arrived since the last look?
+    data_goes_on: Arc<AtomicBool>,
     /// The request for the next document. If a page asks again, the browser forgets the request before.
     leaving_by: Option<String>,
     redirected: bool,
@@ -102,6 +108,7 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
         arrived_at: now,
         reading: Reading::default(),
         answers: FuturesUnordered::new(),
+        data_goes_on: Arc::default(),
         leaving_by: None,
         redirected: false,
         departures: 0,
@@ -174,7 +181,7 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
             Resource::Data => Purpose::Data,
         };
         let navigates = paused.resource == Resource::Document;
-        let request = request(&paused, &self.rendered.document.final_url, purpose);
+        let request = request(&paused, &self.rendered.document.final_url, purpose, self.data_goes_on.clone());
         if purpose == Purpose::Document && request.is_some() {
             self.departures += 1;
         }
@@ -286,8 +293,11 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
             self.look_at.get_or_insert(Instant::now() + MOMENT);
             return ControlFlow::Continue(());
         };
-        let loading = !self.answers.is_empty();
-        match self.reading.next(&look, loading, self.arrived_at.elapsed(), self.visit.until - self.arrived_at) {
+        let (loading, now) = (!self.answers.is_empty(), self.arrived_at.elapsed());
+        if self.data_goes_on.swap(false, Ordering::Relaxed) {
+            self.reading.receives(now);
+        }
+        match self.reading.next(&look, loading, now, self.visit.until - self.arrived_at) {
             Next::Read => self.evaluate("read()", Question::Read(look)),
             Next::End => {
                 self.asked = Some((self.commands.send("Network.getAllCookies", json!({})), Question::Cookies));
@@ -330,7 +340,7 @@ fn stays(response: &Response) -> bool {
     matches!(response.status, 204 | 205) || disposition.trim_start().to_ascii_lowercase().starts_with("attachment")
 }
 
-fn request(paused: &Paused, page: &Url, purpose: Purpose) -> Option<Request> {
+fn request(paused: &Paused, page: &Url, purpose: Purpose, goes_on: Arc<AtomicBool>) -> Option<Request> {
     let wanted = &paused.request;
     let url = Url::parse(&format!("{}{}", wanted.url, wanted.url_fragment)).ok();
     let url = url.filter(|url| matches!(url.scheme(), "http" | "https"))?;
@@ -367,7 +377,7 @@ fn request(paused: &Paused, page: &Url, purpose: Purpose) -> Option<Request> {
     for part in &wanted.post_data_entries {
         body.extend(STANDARD.decode(&part.bytes).ok()?);
     }
-    Some(Request { method: wanted.method.parse().ok()?, url, purpose, page: Some(page), headers, body })
+    Some(Request { method: wanted.method.parse().ok()?, url, purpose, page: Some(page), headers, body, goes_on })
 }
 
 fn answer(paused: &Paused, response: &Response) -> Value {

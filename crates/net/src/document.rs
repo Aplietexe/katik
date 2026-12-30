@@ -4,6 +4,7 @@ use crate::{
 };
 use katik_core::route::Identity;
 use reqwest::Method;
+use std::sync::Arc;
 use tokio::time::Instant;
 use url::Url;
 
@@ -57,6 +58,7 @@ async fn follow(
             page: None,
             headers: cookies.header(&address).map(|cookies| ("Cookie".into(), cookies)).into_iter().collect(),
             body: Vec::new(),
+            goes_on: Arc::default(),
         };
         let response =
             http.send(who, request, until).await.map_err(|why| NoDocument { final_url: address.clone(), why })?;

@@ -14,7 +14,10 @@ use names::Names;
 use percent_encoding::{AsciiSet, percent_encode};
 use reqwest::Method;
 use rustls::{RootCertStore, pki_types::CertificateDer};
-use std::{net::IpAddr, sync::Arc};
+use std::{
+    net::IpAddr,
+    sync::{Arc, atomic::AtomicBool},
+};
 use tokio::time::{Instant, timeout_at};
 use url::{Host, Url};
 
@@ -37,6 +40,8 @@ pub struct Request {
     /// Sent along with the identity's own headers, or in place of them if the name is the same.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// Becomes true whenever the response goes on arriving after its first part.
+    pub goes_on: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,6 +183,7 @@ mod tests {
             page: None,
             headers: Vec::new(),
             body: Vec::new(),
+            goes_on: Arc::default(),
         };
         let chrome = http.chrome.send(&request, &[here.ip()], until).await;
         assert!(matches!(chrome, Err(NoResponse::Site(Silence::Unreachable(_)))), "{chrome:?}");

@@ -9,7 +9,10 @@ use std::{
     net::IpAddr,
     os::fd::IntoRawFd,
     ptr, slice,
-    sync::{Arc, LazyLock},
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tokio::time::Instant;
 
@@ -117,6 +120,7 @@ pub struct Incoming {
     pub http1: bool,
     pub body: Vec<u8>,
     pub too_long: bool,
+    goes_on: Arc<AtomicBool>,
 }
 
 #[derive(Debug)]
@@ -146,7 +150,8 @@ impl Transfer {
         if easy.is_null() {
             return Err("Katik's HTTP client couldn't start a transfer.".into());
         }
-        let mut transfer = Self { easy, lists: Vec::new(), incoming: Box::into_raw(Box::default()) };
+        let incoming = Incoming { goes_on: request.goes_on.clone(), ..Incoming::default() };
+        let mut transfer = Self { easy, lists: Vec::new(), incoming: Box::into_raw(Box::new(incoming)) };
         // SAFETY: the handle is live and the name ends with a zero byte.
         check(unsafe { curl_easy_impersonate(easy, PROFILE.as_ptr(), 0) }, "the browser's profile")?;
         transfer.text(URL, &c_string(request.url.as_str())?)?;
@@ -416,6 +421,7 @@ extern "C" fn write(data: *const u8, _: usize, length: usize, incoming: *mut Inc
         incoming.too_long = true;
         return 0;
     }
+    incoming.goes_on.fetch_or(!incoming.body.is_empty(), Ordering::Relaxed);
     incoming.body.extend_from_slice(data);
     length
 }

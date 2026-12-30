@@ -43,6 +43,22 @@ def test_a_page_that_needs_its_scripts(web: Web, katik: Katik) -> None:
     assert "Scripts changed this page after it loaded. auto shows the result." in raw.notes
 
 
+def test_a_page_whose_data_keeps_arriving(web: Web, katik: Katik) -> None:
+    pauses = [Gate() for _ in range(4)]
+    level = json.dumps({"text": "".join(f"<p>{p}</p>" for p in ("The gauge read 41 metres.", *PROSE))}).encode()
+    web["https://spa.example.org/"] = answer(SHELL.replace("></div>", f">{PROSE[1]}</div>"))
+    web["https://spa.example.org/app.js"] = answer(APP, kind=kind("text/javascript"))
+    web["https://spa.example.org/api/level"] = answer(
+        [part for pause in pauses for part in (b" ", pause)] + [level], kind="application/json"
+    )
+    call = katik.begin("web_open", sources=["https://spa.example.org/"])
+    for pause in pauses:
+        pause.reached()
+        assert call.still_waits_after(1), "The program replied while data was still arriving."
+        pause.release()
+    assert "The gauge read 41 metres." in call.entry().text
+
+
 def test_a_page_that_moves_on_after_a_second(web: Web, katik: Katik) -> None:
     web["https://old.example.org/gauges"] = answer(
         '<!doctype html><title>Gauges</title><meta http-equiv="refresh" content="1; url=/new/gauges">'

@@ -87,7 +87,7 @@ fn run(mut multi: Multi<oneshot::Sender<Answer>>, inbox: &mpsc::Receiver<Order>)
 
 fn outcome(transfer: Transfer, code: c_int) -> Answer {
     let was_reset = transfer.was_reset();
-    let Incoming { status, headers, headers_complete, http1, body, too_long } = transfer.take();
+    let Incoming { status, headers, headers_complete, http1, body, too_long, .. } = transfer.take();
     if too_long {
         return Err(NoResponse::too_long());
     }

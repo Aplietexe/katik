@@ -8,7 +8,12 @@ use reqwest::{
     redirect, retry,
 };
 use rustls::pki_types::CertificateDer;
-use std::{error::Error, io, iter, net::SocketAddr, sync::Arc};
+use std::{
+    error::Error,
+    io, iter,
+    net::SocketAddr,
+    sync::{Arc, atomic::Ordering},
+};
 use tokio::time::{Instant, timeout_at};
 
 pub(crate) const USER_AGENT: &str = "Katik/0.1";
@@ -56,7 +61,10 @@ impl Katik {
                 Ok(Err(_)) => break End::Cut,
                 Ok(Ok(None)) => break End::Complete,
                 Ok(Ok(Some(chunk))) if body.len() + chunk.len() > MAX_BODY => return Err(NoResponse::too_long()),
-                Ok(Ok(Some(chunk))) => body.extend_from_slice(&chunk),
+                Ok(Ok(Some(chunk))) => {
+                    request.goes_on.fetch_or(!body.is_empty(), Ordering::Relaxed);
+                    body.extend_from_slice(&chunk);
+                }
             }
         };
         Ok(Response { status, headers, body, end })
