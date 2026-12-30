@@ -36,20 +36,25 @@ pub struct Answer {
 /// One answer per source, in their order.
 pub async fn open(session: &Session, args: &Open, until: Instant) -> Vec<Answer> {
     let views = join_all(args.sources.iter().map(|source| prepare(session, source, args, until))).await;
-    let need = |view: &Result<View, Reply>| match view {
-        Ok(view) => view.write(args.max_lines, ROOM).len() + AROUND,
-        Err(reply) => reply.len(),
+    let texts = write_all(&views, |view, room| view.write(args.max_lines, room));
+    let image = |view: Result<View, Reply>| view.ok().and_then(|view| view.image);
+    views.into_iter().zip(texts).map(|(view, text)| Answer { text, image: image(view) }).collect()
+}
+
+/// Writes views so that all of them fit in one reply.
+pub fn write_all<V>(views: &[Result<V, Reply>], write: impl Fn(&V, usize) -> Reply) -> Vec<Reply> {
+    let whole = |view: &Result<V, Reply>| view.as_ref().map_or_else(Reply::clone, |view| write(view, ROOM));
+    let whole: Vec<Reply> = views.iter().map(whole).collect();
+    let needs: Vec<usize> = whole.iter().map(Reply::len).collect();
+    let fit = |((view, whole), room): ((&Result<V, Reply>, Reply), usize)| match view {
+        Ok(view) if whole.len() > room => write(view, room),
+        _ => whole,
     };
-    let needs: Vec<usize> = views.iter().map(need).collect();
-    let answer = |(view, room): (Result<View, Reply>, usize)| match view {
-        Ok(view) => Answer { text: view.write(args.max_lines, room), image: view.image },
-        Err(text) => Answer { text, image: None },
-    };
-    views.into_iter().zip(share(&needs, ROOM)).map(answer).collect()
+    views.iter().zip(whole).zip(share(&needs, ROOM)).map(fit).collect()
 }
 
 /// Splits `room` so that whoever needs less than an equal part gets it all, and the rest share what is left.
-pub fn share(needs: &[usize], room: usize) -> Vec<usize> {
+fn share(needs: &[usize], room: usize) -> Vec<usize> {
     let mut order: Vec<usize> = (0..needs.len()).collect();
     order.sort_by_key(|at| needs[*at]);
     let mut shares = vec![0; needs.len()];

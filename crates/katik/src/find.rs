@@ -1,7 +1,7 @@
 //! `web_find`.
 
 use crate::{
-    open::{ROOM, share},
+    open::write_all,
     providers::{Providers, explain},
     saved::{Saved, name},
     session::{Opened, Session, mistake},
@@ -34,7 +34,7 @@ pub async fn find(args: &Find, session: &Session, providers: &Providers, until: 
         Ok(View { saved, reused, found })
     }))
     .await;
-    aside(move || write(views)).await
+    aside(move || write_all(&views, View::write)).await
 }
 
 /// Keeps long work from holding up other calls. A panic goes on to whoever waits.
@@ -70,20 +70,6 @@ struct View {
     saved: Arc<Saved>,
     reused: bool,
     found: Option<Found>,
-}
-
-fn write(views: Vec<Result<View, Reply>>) -> Vec<Reply> {
-    let whole = views.into_iter().map(|view| match view {
-        Ok(view) => (view.write(ROOM), Some(view)),
-        Err(reply) => (reply, None),
-    });
-    let whole: Vec<(Reply, Option<View>)> = whole.collect();
-    let needs: Vec<usize> = whole.iter().map(|(reply, _)| reply.len()).collect();
-    let fit = |((reply, view), room): ((Reply, Option<View>), usize)| match view {
-        Some(view) if reply.len() > room => view.write(room),
-        _ => reply,
-    };
-    whole.into_iter().zip(share(&needs, ROOM)).map(fit).collect()
 }
 
 impl View {
@@ -181,7 +167,7 @@ fn selected(lines: &[RangeInclusive<usize>], total: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::saved::tests::page;
+    use crate::{open::ROOM, saved::tests::page};
     use katik_core::{listing::Remote, verdict::Failure};
     use std::path::Path;
 
@@ -239,7 +225,7 @@ mod tests {
             look_for(&mut view, &["water water", "mill"]);
             views.push(Ok(view));
         }
-        let replies: Vec<String> = write(views).into_iter().map(Reply::into_text).collect();
+        let replies: Vec<String> = write_all(&views, View::write).into_iter().map(Reply::into_text).collect();
         assert!(replies.iter().map(String::len).sum::<usize>() <= ROOM);
         assert_eq!(replies[0], "Error: Not this one.\n");
         assert!(replies[1].lines().any(|line| line == "40|mill") && !replies[1].contains("Showing"), "It fits whole.");
