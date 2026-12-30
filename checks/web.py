@@ -1,8 +1,3 @@
-"""The internet of a check: sites, a name server and a certificate authority, all recorded.
-
-Everything runs in the check's own network (see `inside`), on addresses that are public anywhere else.
-"""
-
 import asyncio
 import ssl
 import subprocess
@@ -25,13 +20,11 @@ import h2.exceptions
 import trustme
 
 NAME_SERVER = "127.0.0.53"
-# Packets to all these addresses arrive here, but only `OWN` belong to this computer.
 SITES = ("151.101.0.0/16", "2a04:4e42::/32")
 RESERVED = (
     *("100.64.0.1", "169.254.169.254", "172.16.0.9", "192.168.1.20", "198.18.0.1", "203.0.113.9", "240.0.0.1"),
     *("64:ff9b::a00:5", "2001:db8::5", "2002:a00:5::1"),
 )
-# The last two are public, as on a server or with IPv6 at home.
 OWN = ("10.0.0.5", "fd00::5", "190.210.3.4", "2800:810::5")
 
 
@@ -40,8 +33,6 @@ class Inconclusive(Exception):
 
 
 class Gate:
-    """Holds a response at some point until the test releases it."""
-
     def __init__(self) -> None:
         self._reached = threading.Event()
         self._abandoned = threading.Event()
@@ -53,7 +44,6 @@ class Gate:
             raise Inconclusive(msg)
 
     def abandoned(self, seconds: float) -> bool:
-        """Whether the visitor closes the connection or stream while the site holds the response."""
         return self._abandoned.wait(seconds)
 
     def release(self) -> None:
@@ -91,7 +81,6 @@ def answer(
     before: Gate | Cut | None = None,
     **headers: str,
 ) -> Answer:
-    """A response. `before` comes ahead of its status line, and `cf_mitigated="challenge"` sends that header."""
     if isinstance(body, str):
         body = body.encode()
     parts = (body,) if isinstance(body, bytes) else tuple(body)
@@ -114,7 +103,6 @@ class Request:
 
     @property
     def agent(self) -> str:
-        """The identity the visitor claims."""
         name = self.headers.get("user-agent", "")
         return "Katik" if name.startswith("Katik/") else "Chrome" if " Chrome/" in name else name
 
@@ -130,7 +118,6 @@ class Connection:
 
 
 def furnish(authority: trustme.CA, hosts: str = "") -> None:
-    """Gives this network its addresses and this computer the few files that programs read before they connect."""
     etc = Path("/etc")
     if not etc.is_mount():
         msg = "This would overwrite the computer's own /etc. Run it through checks/inside."
@@ -152,14 +139,11 @@ type Responder = Answer | Cut | Callable[[Request], Answer | Cut]
 
 
 class Web:
-    """Sites by URL: `web["https://river.example.org/a"] = answer("...")`."""
-
     def __init__(self) -> None:
         self.requests: list[Request] = []
         self.connections: list[Connection] = []
         self.names: dict[str, Sequence[str] | Callable[[], Sequence[str]]] = {}
         self.distrusted: set[str] = set()
-        # For other addresses of these hosts.
         self.missing: Answer | Cut = answer(
             "<title>Not found</title><h1>Not found</h1><p>There is no such page here.</p>", 404
         )
@@ -194,7 +178,6 @@ class Web:
         return [r for r in self.requests if r.url == url]
 
     def wait_until(self, happened: Callable[[], bool], what: str, seconds: float = 15) -> None:
-        """Waits for something that a request brings about."""
         with self._change:
             if not self._change.wait_for(happened, seconds):
                 msg = f"The sites waited {seconds} seconds for {what}."
@@ -202,8 +185,6 @@ class Web:
 
     def wait_for(self, url: str, times: int) -> None:
         self.wait_until(lambda: len(self.seen(url)) >= times, f"request {times} for {url}")
-
-    # The servers
 
     async def _listen(self) -> None:
         secure = self._context("")
@@ -246,8 +227,6 @@ class Web:
     def _choose_certificate(self, tls: ssl.SSLObject | ssl.SSLSocket, host: str | None, _: ssl.SSLContext) -> None:
         tls.context = self._context(host or "")
 
-    # The sites
-
     def _record(self, request: Request) -> Answer | Cut:
         with self._change:
             self.requests.append(request)
@@ -273,8 +252,6 @@ class Web:
 
 
 class _Reader(asyncio.StreamReader):
-    """Tells when the visitor left, without reading."""
-
     def __init__(self) -> None:
         super().__init__(limit=1 << 20)
         self.left = asyncio.Event()
@@ -312,7 +289,6 @@ async def _http1(
 
 
 async def _send_http1(writer: asyncio.StreamWriter, reply: Answer | Cut) -> bool:
-    """Whether the connection can be used again."""
     if isinstance(reply, Cut) or isinstance(reply.before, Cut):
         return False
     if reply.before:
@@ -408,8 +384,6 @@ class _Http2:
 
 
 class _NameServer(asyncio.DatagramProtocol):
-    """Answers A and AAAA questions."""
-
     def __init__(self, resolve: Callable[[str], Sequence[str] | None]) -> None:
         self.resolve = resolve
 

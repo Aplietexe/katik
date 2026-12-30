@@ -1,11 +1,8 @@
-//! Tool inputs, validated before anything is contacted.
-//!
 //! `Err` from a `parse` rejects the whole call. An error inside `sources` or `queries` concerns that item alone.
 
 use crate::reference::Reference;
 use url::Url;
 
-/// An HTTP or HTTPS address with a host and without a user name or password.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Address(Url);
 

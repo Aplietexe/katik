@@ -1,5 +1,3 @@
-//! Lets a model select lines of a listing: what it gets to read and which of the lines it names are real.
-
 use crate::{
     listing::{Line, Listing},
     matching::essence,
@@ -7,17 +5,14 @@ use crate::{
 use memchr::memmem::Finder;
 use std::{collections::BTreeSet, ops::RangeInclusive};
 
-/// Characters of a block, which a long listing sends or leaves out as a whole.
 const BLOCK: usize = 20_000;
 
 type Lines = RangeInclusive<usize>;
 
-/// The numbered lines that a model gets.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Input {
     pub text: String,
     sent: Vec<Lines>,
-    /// What didn't fit, in order.
     pub omitted: Vec<Lines>,
 }
 
@@ -56,7 +51,6 @@ impl Input {
     }
 }
 
-/// Sorts ranges and joins those that overlap or border on each other.
 fn join(mut ranges: Vec<Lines>) -> Vec<Lines> {
     ranges.sort_by_key(|lines| *lines.start());
     let mut joined: Vec<Lines> = Vec::new();
@@ -71,7 +65,6 @@ fn join(mut ranges: Vec<Lines>) -> Vec<Lines> {
 
 struct Block {
     lines: Lines,
-    /// With the number of each line.
     characters: usize,
 }
 
@@ -97,8 +90,6 @@ fn content(listing: &Listing, number: usize) -> &str {
     }
 }
 
-/// The first block, then the others from the most relevant on. A word counts more if few blocks have it, and each
-/// further use of it in the same block counts less.
 fn by_relevance(listing: &Listing, blocks: &[Block], question: &str) -> Vec<usize> {
     let question = essence(question);
     let words: BTreeSet<&str> =
@@ -134,7 +125,6 @@ mod tests {
 
     #[test]
     fn a_long_text_sends_its_start_and_what_the_question_is_about() {
-        // Each paragraph is a block of its own, and `most` leaves room for three.
         let filler = "The committee met again and postponed the matter. ".repeat(380);
         let paragraphs: Vec<String> = (1..=9)
             .map(|n| match n {

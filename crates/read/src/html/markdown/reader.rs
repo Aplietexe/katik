@@ -1,5 +1,3 @@
-//! Reads the parsed document into an outline. Everything that depends on HTML's names is here.
-
 use super::outline::{Kind, Node, Outline, Region};
 use super::{inline, math, values};
 use dom_query::{Element, NodeData, NodeRef};
@@ -8,7 +6,6 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use url::{Position, Url};
 
-/// Reads a node and everything in it. `address` is where the page came from, `base` what its links are relative to.
 pub fn read(root: NodeRef<'_>, address: &Url, base: &Url) -> Outline {
     let mut reader =
         Reader { address, base, nodes: Vec::new(), steps: Vec::new(), lists: Vec::new(), explained: HashSet::new() };
@@ -27,22 +24,17 @@ pub fn read(root: NodeRef<'_>, address: &Url, base: &Url) -> Outline {
 
 pub enum Step<'a> {
     Visit(NodeRef<'a>),
-    /// Text that the page shows without having it as text.
     Say(Cow<'static, str>),
     Close(Close),
 }
 
-/// What to do at the end of an element.
 #[derive(Default)]
 pub struct Close {
-    /// The element's node, unless it only passes its content on.
     node: Option<usize>,
-    /// How many nodes came before its content.
     start: usize,
     datetime: Option<StrTendril>,
     title: Option<StrTendril>,
     abbreviation: bool,
-    /// Stands in for content that has no text.
     label: Option<StrTendril>,
     link: Option<Target>,
     list: bool,
@@ -51,13 +43,10 @@ pub struct Close {
 #[derive(PartialEq)]
 enum Target {
     Page(String),
-    /// Another place on the same page.
     Here,
-    /// Nothing that can be opened.
     Nowhere,
 }
 
-/// The numbers of a list's items.
 struct Numbers {
     next: i64,
     step: i64,
@@ -68,9 +57,7 @@ struct Reader<'a> {
     base: &'a Url,
     nodes: Vec<Node>,
     steps: Vec<Step<'a>>,
-    /// The lists around the current element, with their numbers if they have any.
     lists: Vec<Option<Numbers>>,
-    /// Abbreviations explained so far.
     explained: HashSet<StrTendril>,
 }
 
@@ -120,7 +107,6 @@ impl<'a> Reader<'a> {
             return;
         }
         let (role, region) = role(name, element);
-        // These read their own content.
         match role {
             "math" => return math::read(node, element, &mut self.steps),
             "msup" | "msub" | "msubsup" | "mover" | "munder" | "munderover" | "mfrac" | "msqrt" | "mroot" | "mtr"
@@ -201,12 +187,10 @@ impl<'a> Reader<'a> {
             }
             "body" | "html" | "div" | "center" | "summary" | "legend" | "figcaption" | "hgroup" | "search"
             | "optgroup" | "frameset" => Kind::Block,
-            // A label in a drawing.
             "text" => {
                 self.say(" ");
                 Kind::Label
             }
-            // Anything else, such as `span`, `button` and custom elements.
             _ => Kind::Label,
         });
         let label = match role {
@@ -247,7 +231,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Adds what an element's attributes say beyond its content.
     fn complete(&mut self, close: &Close) {
         let (mut text, mut pictures) = (String::new(), false);
         for node in &self.nodes[close.start..] {
@@ -258,7 +241,6 @@ impl<'a> Reader<'a> {
             }
         }
         if close.link == Some(Target::Here) && !text.contains(char::is_alphanumeric) && !pictures {
-            // A mark that links to its own heading.
             self.nodes.truncate(close.node.unwrap_or(close.start));
         } else if text.trim().is_empty() && !pictures {
             match (&close.label, &close.link) {
@@ -267,7 +249,6 @@ impl<'a> Reader<'a> {
                     self.say(label);
                 }
                 (_, Some(_)) => {
-                    // Keeps the space between its neighbours.
                     self.nodes.truncate(close.node.unwrap_or(close.start));
                     self.say(" ");
                 }
@@ -361,7 +342,6 @@ impl<'a> Reader<'a> {
         self.open(Kind::Solid(address.map_or(format!("![{alt}]"), |url| format!("![{alt}]({url})"))), None);
     }
 
-    /// A link to what a frame or a player shows.
     fn player(&mut self, name: &str, node: NodeRef<'a>, element: &Element) {
         let source = |element: &Element| ["src", "data", "data-src"].iter().find_map(|name| attribute(element, name));
         let inside = || node.children_it(false).find(|child| child.has_name("source"));
@@ -379,7 +359,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The options that show before anyone opens the list.
     fn select(&mut self, node: NodeRef<'_>, element: &Element) {
         let options: Vec<NodeRef<'_>> = node.descendants_it().filter(|node| node.has_name("option")).collect();
         let is_open = element.has_attr("multiple") || attribute(element, "size").is_some_and(|size| &*size != "1");
@@ -428,7 +407,6 @@ fn attribute(element: &Element, name: &str) -> Option<StrTendril> {
     element.attr(name).filter(|value| !value.trim().is_empty())
 }
 
-/// Never part of what a reader sees.
 fn is_left_out(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
     let class = element.class();
     let class = class.as_deref().unwrap_or("");
@@ -448,7 +426,6 @@ fn is_left_out(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
     }
 }
 
-/// Whether this draws a formula that comes next as TeX.
 fn is_before_tex(node: NodeRef<'_>) -> bool {
     let next = node.next_element_sibling();
     let after = next.and_then(|next| next.next_element_sibling());
@@ -458,7 +435,6 @@ fn is_before_tex(node: NodeRef<'_>) -> bool {
         .any(|script| script.has_name("script") && script.attr("type").is_some_and(|kind| kind.starts_with("math/tex")))
 }
 
-/// Whether the page hides an element until a script or a click shows it.
 fn hides(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
     if matches!(name, "html" | "body") || element.attr("role").is_some_and(|role| &*role == "tabpanel") {
         return false;
@@ -473,7 +449,6 @@ fn hides(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
     hidden && !node.first_element_child().is_some_and(|child| child.has_name("math"))
 }
 
-/// Hidden notices, consent texts and dialogs that nothing has opened.
 fn is_popup(element: &Element) -> bool {
     const WORDS: [&str; 22] = [
         "cookie",
@@ -508,7 +483,6 @@ fn is_popup(element: &Element) -> bool {
     role || named || element.attr("popover").is_some()
 }
 
-/// The name to treat an element as, and what it's for.
 fn role<'n>(name: &'n str, element: &Element) -> (&'n str, Option<Region>) {
     let role = element.attr("role");
     let role = role.as_deref().unwrap_or("");
@@ -530,7 +504,6 @@ fn level(name: &str, element: &Element) -> usize {
     level.unwrap_or(2).clamp(1, 6)
 }
 
-/// A URL that can't end a Markdown link early.
 fn destination(url: &Url) -> String {
     let text = url.as_str().replace(' ', "%20").replace('<', "%3C").replace('>', "%3E");
     if inline::is_balanced(&text, '(', ')') { text } else { text.replace('(', "%28").replace(')', "%29") }
@@ -546,7 +519,6 @@ fn picture_address(element: &Element) -> Option<StrTendril> {
         .or_else(|| sets()?.split_whitespace().next().map(StrTendril::from))
 }
 
-/// What an icon in a link is called.
 fn icon_name(link: NodeRef<'_>) -> Option<StrTendril> {
     link.descendants_it().find_map(|node| {
         let name = if node.has_name("title") { node.text() } else { node.attr("aria-label")? };
@@ -561,12 +533,10 @@ fn starts_line(name: &str) -> bool {
     )
 }
 
-/// Code with several lines, although it isn't marked as preformatted.
 fn has_lines(code: NodeRef<'_>) -> bool {
     code.descendants_it().any(|node| node.node_name().is_some_and(|name| &*name == "br" || starts_line(&name)))
 }
 
-/// Preformatted text as it is, with the links in it.
 fn lines(node: NodeRef<'_>) -> (String, Vec<(String, String)>) {
     enum Part<'a> {
         Visit(NodeRef<'a>),
@@ -624,7 +594,6 @@ fn lines(node: NodeRef<'_>) -> (String, Vec<(String, String)>) {
     (text, links)
 }
 
-/// The language that a block of code names in its class, the one of its `code` or the one around it.
 fn language(node: NodeRef<'_>, element: &Element) -> String {
     let inner = node.first_element_child().and_then(|child| child.class());
     let outer = node.parent().and_then(|parent| parent.class());

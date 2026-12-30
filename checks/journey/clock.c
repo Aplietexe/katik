@@ -1,4 +1,3 @@
-/* Moves a program's clocks ahead by the seconds in the first eight bytes of $CLOCK_AHEAD. */
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <stdlib.h>

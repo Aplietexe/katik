@@ -1,5 +1,3 @@
-//! HTML to Markdown.
-
 mod inline;
 mod math;
 mod menus;
@@ -23,7 +21,6 @@ use url::Url;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Markdown {
     pub text: Remote,
-    /// Menus went to the end.
     pub menus_moved: bool,
 }
 
@@ -74,7 +71,6 @@ impl Html {
             .filter(move |node| node.has_name(name))
     }
 
-    /// The longest article that the page carries as data for search engines.
     fn article_in_data(&self) -> String {
         let mut longest = String::new();
         for script in self.elements("script") {
@@ -102,7 +98,6 @@ impl Html {
     }
 }
 
-/// Whether most of an article is among the letters that a page shows.
 fn shows(page: &Outline, article: &Outline) -> bool {
     const SAMPLES: usize = 20;
     const LENGTH: usize = 40;

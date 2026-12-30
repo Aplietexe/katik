@@ -1,5 +1,3 @@
-//! Text that callers page through by line number.
-
 /// Text from a site or provider. Only `Reply` shows it, and it marks every line.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Remote(String);
@@ -37,7 +35,6 @@ impl std::fmt::Debug for Remote {
     }
 }
 
-/// One line of a listing. Katik's own lines are page numbers in a PDF and headings in a search.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Line<'a> {
     Site(&'a str),
@@ -48,23 +45,18 @@ pub enum Line<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Listing {
     text: String,
-    /// The byte where each line starts.
     lines: Vec<usize>,
-    /// Numbers of Katik's own lines, ascending. Every other line came from a site or provider.
     own: Vec<usize>,
-    /// The first line of each PDF page or search result.
     parts: Vec<usize>,
 }
 
 impl Listing {
-    /// A listing whose lines all came from a site.
     pub fn site(text: &Remote) -> Self {
         let mut listing = Self::default();
         listing.push_site(text);
         listing
     }
 
-    /// Adds every line of `text`. A final line break doesn't start another line.
     pub fn push_site(&mut self, text: &Remote) {
         for line in text.0.lines() {
             self.push(line);
@@ -96,12 +88,10 @@ impl Listing {
         })
     }
 
-    /// The first line of PDF page or search result `part`.
     pub fn part_start(&self, part: usize) -> Option<usize> {
         self.parts.get(part.checked_sub(1)?).copied()
     }
 
-    /// The PDF page or search result that contains a line.
     pub fn part_of(&self, line: usize) -> Option<usize> {
         let part = self.parts.partition_point(|start| *start <= line);
         (part > 0 && line <= self.total()).then_some(part)
@@ -148,7 +138,6 @@ mod tests {
             listing.start_part("Page");
             listing.push_site(&Remote::new(page));
         }
-        // 1 Page, 2 one, 3 two, 4 Page, 5 Page, 6 empty, 7 four
         assert_eq!(listing.total(), 7);
         assert_eq!(listing.line(3), Some(Line::Site("two")));
         assert_eq!(listing.line(5), Some(Line::Katik("Page")));

@@ -1,5 +1,3 @@
-//! Chooses which lines of a listing to show when there isn't room for all of them.
-
 use crate::{
     listing::{Line, Listing},
     matching::Match,
@@ -9,18 +7,14 @@ use std::{
     ops::RangeInclusive,
 };
 
-/// How many lines to show on each side of a match.
 const CONTEXT: usize = 2;
-/// How many separate passages to show.
 const MOST: usize = 20;
 
-/// Bytes for the reference to a passage on a line of its own.
 const LOCATION: usize = 28;
 
 /// Lines to show. Matches whose contexts overlap or touch belong to one passage, and so do neighboring chosen lines.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Passages {
-    /// In order.
     pub lines: Vec<Excerpt>,
     /// How many passages show at least one of their matches or chosen lines.
     pub shown: usize,
@@ -54,7 +48,6 @@ pub fn of_matches(
         let passage = starts.partition_point(|start| *start <= m.first);
         begun.contains(&passage) || begun.len() < MOST && begun.insert(passage)
     };
-    // The first matches of eight patterns then need only half of the room.
     let mut choice = Choice::new(listing, room, room / 16);
     for m in patterns.iter().filter_map(|matches| matches.clone().next()) {
         if admits(&m) {
@@ -84,7 +77,6 @@ fn numbers(wanted: &[bool]) -> Vec<usize> {
     (1..wanted.len()).filter(|line| wanted[*line]).collect()
 }
 
-/// Splits lines where their contexts neither overlap nor touch.
 fn separate(lines: &[usize], context: usize) -> impl Iterator<Item = &[usize]> {
     lines.chunk_by(move |a, b| b - a <= 2 * context + 1)
 }
@@ -120,7 +112,6 @@ impl<'a> Choice<'a> {
         }
     }
 
-    /// Adds lines until the room runs out. `byte` is what must be seen of the first one.
     fn add(&mut self, lines: RangeInclusive<usize>, byte: usize) {
         let first = *lines.start();
         for line in lines {
@@ -140,11 +131,9 @@ impl<'a> Choice<'a> {
         lines.clone().filter_map(|line| self.cost(line, 0)).map(|(_, cost)| cost).sum::<usize>() + LOCATION <= self.left
     }
 
-    /// What to show of a line and how many bytes it takes. None if it's there already or doesn't exist.
     fn cost(&self, line: usize, byte: usize) -> Option<(Excerpt, usize)> {
         let (Line::Site(text) | Line::Katik(text)) = self.listing.line(line)?;
         let excerpt = cut(line, text, byte, self.most_per_line);
-        // A number with its mark, and a note about a cut line.
         let cost = excerpt.length + 10 + if excerpt.length < text.len() { 120 } else { 0 };
         (!self.lines.contains_key(&line)).then_some((excerpt, cost))
     }
@@ -159,7 +148,6 @@ impl<'a> Choice<'a> {
     }
 }
 
-/// At most `most` bytes of a line, with a little text before `byte`.
 fn cut(line: usize, text: &str, byte: usize, most: usize) -> Excerpt {
     if text.len() <= most {
         return Excerpt { line, from: 0, length: text.len() };
@@ -254,7 +242,6 @@ mod tests {
             prop_assert!(shown.iter().all(|line| windows.contains(line)));
             prop_assert_eq!(found.total - found.shown, count(&around(&matched.difference(&shown).copied().collect())));
             let separate = count(&windows);
-            // No line is long enough to be cut, and with its number and a location for each there's still room for all.
             if lengths.iter().all(|length| *length <= room / 16) && lengths.iter().sum::<usize>() + 60 * lengths.len() < room {
                 prop_assert_eq!((found.shown, found.total), (separate.min(20), separate));
                 prop_assert!(separate > 20 || numbers(&found) == windows);

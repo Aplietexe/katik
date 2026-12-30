@@ -1,10 +1,6 @@
-//! JSON, indented.
-
 use serde::de::IgnoredAny;
 
-/// Lists of plain values fill lines of this width.
 const WIDTH: usize = 100;
-/// Deeper levels don't move further to the right.
 const DEEPEST: usize = 20;
 
 /// `None` if the text isn't JSON. Keeps the order of keys, repeated keys and the digits of numbers.
@@ -45,8 +41,6 @@ pub fn indent(text: &str) -> Option<String> {
     Some(page.text)
 }
 
-/// Writes `\u00e9` as é, so other languages can be read and searched. Characters that would end a string or a line, or
-/// that nobody can see, stay escaped.
 fn unescape(json: &str) -> String {
     let mut text = String::with_capacity(json.len());
     let mut rest = json;
@@ -71,7 +65,6 @@ fn unescape(json: &str) -> String {
     text + rest
 }
 
-/// The tokens of valid JSON, as written.
 struct Tokens<'a>(&'a str);
 
 impl<'a> Iterator for Tokens<'a> {
@@ -98,12 +91,10 @@ impl<'a> Iterator for Tokens<'a> {
 }
 
 impl Tokens<'_> {
-    /// Just after `[`: how wide the list is on one line, if it holds only plain values.
     fn plain_list(&self) -> Option<usize> {
         let mut width = 0;
         for token in Tokens(self.0) {
             match token {
-                // The bracket, and a comma that may follow.
                 "]" => return Some(width + 2),
                 "[" | "{" | ":" => return None,
                 "," => width += 2,
@@ -116,7 +107,6 @@ impl Tokens<'_> {
 
 struct Page {
     text: String,
-    /// Where the last line starts.
     line: usize,
     depth: usize,
 }
@@ -136,7 +126,6 @@ impl Page {
         self.text.len() - self.line + width <= WIDTH
     }
 
-    /// Writes the values up to and including `]`, on this line if there's room or else as many on each line as fit.
     fn fill(&mut self, tokens: &mut Tokens, width: usize) {
         let one_line = self.room_for(width);
         self.depth += 1;
@@ -171,7 +160,6 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    /// Drops the space between tokens and keeps everything else.
     fn squeeze(json: &str) -> String {
         let (mut quoted, mut escaped) = (false, false);
         let keep = |c: &char| {
@@ -183,7 +171,6 @@ mod tests {
         json.chars().filter(keep).collect()
     }
 
-    /// JSON as sites write it: any spacing, repeated keys, escapes and numbers no float can hold.
     fn json() -> impl Strategy<Value = String> {
         let string = r#""([a-c ,:\[\]{}é川]|\\["\\/bnt]|\\u00e9){0,12}""#;
         let space = "[ \n\t]{0,2}";
@@ -211,7 +198,6 @@ mod tests {
             prop_assert_eq!(squeeze(&indented), squeeze(&json).replace("\\u00e9", "é"));
             prop_assert_eq!(indent(&indented), Some(indented.clone()));
             for line in indented.lines() {
-                // Only a single value may take more room.
                 let values = format!("[{}]", line.trim_end_matches(','));
                 let values = serde_json::from_str::<Vec<IgnoredAny>>(&values).map_or(1, |values| values.len());
                 prop_assert!(line.len() <= WIDTH || values == 1, "{}", line);
@@ -223,7 +209,6 @@ mod tests {
     fn plain_lists_share_lines() {
         let numbers: Vec<_> = (100..160).map(|n| n.to_string()).collect();
         let json = format!(r#"{{"a":[1e400,0.10],"b":{{}},"a":[[1,2],[]],"c":[{}]}}"#, numbers.join(","));
-        // Four spaces, then 19 numbers of 3 digits with 2 characters between them make 97 with the comma.
         let line = |from: usize, to: usize| format!("    {}", numbers[from..to].join(", "));
         let expected = format!(
             "{{\n  \"a\": [1e400, 0.10],\n  \"b\": {{}},\n  \"a\": [\n    [1, 2],\n    []\n  ],\n  \"c\": [\n{},\n{},\n{},\n{}\n  ]\n}}",

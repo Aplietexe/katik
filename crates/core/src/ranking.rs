@@ -1,5 +1,3 @@
-//! Merges the hits of two providers and reads their dates.
-
 use crate::{
     args::{Address, Sites},
     listing::Remote,
@@ -98,7 +96,6 @@ fn allows(sites: &Sites, address: &Address) -> bool {
     }
 }
 
-/// The address without what rarely changes the page.
 fn page(url: &Url) -> String {
     let host = url.host_str().unwrap_or_default().trim_end_matches('.');
     let host = host.strip_prefix("www.").unwrap_or(host);
@@ -115,7 +112,6 @@ fn page(url: &Url) -> String {
     format!("{host} {:?} {path} {query:?} {:?}", url.port(), url.fragment())
 }
 
-/// Drops excerpts that another one repeats.
 fn distinct(excerpts: Vec<Remote>) -> Vec<Remote> {
     let texts: Vec<_> = excerpts.iter().map(|excerpt| matching::essence(excerpt.unmarked())).collect();
     let repeated = |at: usize| {
@@ -128,7 +124,6 @@ fn distinct(excerpts: Vec<Remote>) -> Vec<Remote> {
     excerpts.into_iter().zip(kept).filter_map(|(excerpt, kept)| kept.then_some(excerpt)).collect()
 }
 
-/// The first and the last of the dates. Two that agree within their margins are one, and the more exact one stays.
 fn settle(mut dates: Vec<When>) -> Vec<When> {
     dates.sort();
     let mut settled: Vec<When> = Vec::new();
@@ -161,7 +156,6 @@ pub fn split_marker(excerpt: &str, today: Date) -> (Option<When>, &str) {
     (published, rest)
 }
 
-/// Reads an age such as `3.0 years ago` or `last month`.
 fn approximate(words: &str, today: Date) -> Option<When> {
     let words: Vec<&str> = words.split_whitespace().collect();
     let (number, unit) = match words[..] {
@@ -315,7 +309,6 @@ mod tests {
         ("example.org.evil.test", &["https://example.org.evil.test/", "https://example.org.evil.test?gclid=z"]),
     ];
 
-    /// A page, one of its addresses, and the days since its date and their margin.
     type Found = (usize, usize, Option<(i32, u16)>);
 
     fn found() -> impl Strategy<Value = Vec<Found>> {
@@ -342,7 +335,6 @@ mod tests {
             });
             let merged = merge(first, second, &sites, limit.map(|limit| today.saturating_sub(limit.days())));
 
-            // Worked out from the ages: which pages may appear, in the order in which they were first found.
             let host_allowed = |page: usize| match (&sites, page) {
                 (Sites::All, _) => true,
                 (Sites::Only(_), page) => page <= 2,
@@ -359,7 +351,6 @@ mod tests {
             };
             let dated = |page: &usize| youngest(page).is_some();
             if let Some(limit) = limit {
-                // An exact date can settle a vague one, so a page near the limit may go either way.
                 let shown: Vec<usize> = merged.iter().map(page_of).collect();
                 prop_assert!(order.iter().all(|page| shown.contains(page) || youngest(page).is_some_and(|age| age > limit - 40)));
                 prop_assert!(shown.iter().all(|page| youngest(page).is_none_or(|age| age <= limit)));

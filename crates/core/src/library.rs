@@ -1,14 +1,9 @@
-//! Saved copies: which one answers an open, what a refresh replaces and what goes when space runs out.
-//!
-//! A download is named by the copy it will become, so a higher number always means a later start.
-
 use crate::reference::{CopyId, Kind};
 use std::{collections::HashMap, time::Duration};
 
 /// Time since the session started.
 pub type Now = Duration;
 
-/// How long a complete response answers opens after its last open by URL.
 const WINDOW: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,28 +13,21 @@ pub enum Answer {
     Start(CopyId),
 }
 
-/// How a download that saved something ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ending {
     Readable,
     /// The whole response arrived, but it isn't the requested content.
     Failed,
-    /// The transfer stopped early.
     Partial,
 }
 
 /// Dropping a `T` must delete its files.
 #[derive(Debug)]
 pub struct Library<T> {
-    /// The most bytes of saved files.
     limit: u64,
-    /// How many bytes the files of a copy take.
     bytes: fn(&T) -> u64,
     copies: HashMap<CopyId, Entry<T>>,
-    /// The copy that answers opens by URL, by that URL. It stays here after its files are gone, so that no older copy
-    /// takes its place.
     current: HashMap<String, Current>,
-    /// Downloads in progress and their URLs.
     running: HashMap<CopyId, String>,
     numbers: u32,
     uses: u64,
@@ -48,16 +36,13 @@ pub struct Library<T> {
 #[derive(Debug)]
 struct Entry<T> {
     content: T,
-    /// Higher means used more recently.
     used: u64,
 }
 
-/// A complete response.
 #[derive(Debug)]
 struct Current {
     copy: CopyId,
     readable: bool,
-    /// Its last open by URL.
     opened: Now,
 }
 
@@ -67,7 +52,6 @@ impl<T> Library<T> {
         Self { limit, bytes, copies, current, running, numbers: 0, uses: 0 }
     }
 
-    /// Opens by URL. A refresh always starts its own download.
     pub fn open(&mut self, url: &str, refresh: bool, now: Now) -> Answer {
         if !refresh {
             if let Some(current) = self.current.get_mut(url).filter(|current| current.answers(&self.copies, now)) {
@@ -86,11 +70,9 @@ impl<T> Library<T> {
         Answer::Start(copy)
     }
 
-    /// Saves what a download brought.
     pub fn finish(&mut self, copy: CopyId, ending: Ending, content: T, now: Now) {
         if let Some(url) = self.running.remove(&copy).filter(|_| ending != Ending::Partial) {
             let readable = ending == Ending::Readable;
-            // A download that started earlier can end later.
             let is_better = |old: &Current| old.readable && (!readable || old.copy.number > copy.number);
             if !self.current.get(&url).is_some_and(|old| is_better(old) && old.answers(&self.copies, now)) {
                 self.current.insert(url, Current { copy, readable, opened: now });
@@ -99,12 +81,10 @@ impl<T> Library<T> {
         self.add(copy, content);
     }
 
-    /// Ends a download that saved nothing.
     pub fn abandon(&mut self, copy: CopyId) {
         self.running.remove(&copy);
     }
 
-    /// Names the next copy.
     pub fn number(&mut self, kind: Kind) -> CopyId {
         self.numbers += 1;
         CopyId { kind, number: self.numbers }
@@ -115,7 +95,6 @@ impl<T> Library<T> {
         self.grow(copy);
     }
 
-    /// Opens a copy by reference, which counts as a use.
     pub fn get(&mut self, copy: CopyId) -> Option<&T> {
         self.touch(copy);
         self.copies.get(&copy).map(|entry| &entry.content)
@@ -176,7 +155,6 @@ mod tests {
         prop::collection::vec(act, 1..60)
     }
 
-    /// What callers have seen: every finished download in order, and every open by URL that a copy answered.
     #[derive(Default)]
     struct History {
         finished: Vec<(usize, CopyId, Ending, Now)>,
@@ -184,14 +162,12 @@ mod tests {
     }
 
     impl History {
-        /// Whether a copy still answers opens by URL, going by its last open alone.
         fn unexpired(&self, copy: CopyId, now: Now) -> bool {
             let finished = self.finished.iter().filter(|(_, c, ..)| *c == copy).map(|(.., at)| *at);
             let reused = self.reused.iter().filter(|(c, _)| *c == copy).map(|(_, at)| *at);
             finished.chain(reused).max().is_some_and(|last| now - last < Duration::from_secs(900))
         }
 
-        /// The newest readable copy of a URL, or the last failure if no visit ever succeeded.
         fn best(&self, url: usize) -> Option<CopyId> {
             let of_url = |ending| self.finished.iter().filter(move |(u, _, e, _)| *u == url && *e == ending);
             let readable = of_url(Ending::Readable).max_by_key(|(_, copy, ..)| copy.number);
@@ -221,7 +197,6 @@ mod tests {
                                 let mut finished = history.finished.iter().skip_while(|(_, c, ..)| *c != copy);
                                 let (u, _, ending, _) = finished.next().expect("a finished download");
                                 prop_assert!(*u == url && *ending != Ending::Partial);
-                                // A copy that a newer one replaced doesn't come back, even if the newer one is gone.
                                 let is_replaced = finished.any(|(u, later, ending, _)| {
                                     *u == url && *ending == Ending::Readable && later.number > copy.number
                                 });
@@ -282,7 +257,6 @@ mod tests {
         }
     }
 
-    /// The table in the requirements, row by row, with an unexpired and an expired readable copy.
     #[test]
     fn a_refresh_follows_the_table() {
         for (ending, expired, reuses_new) in [

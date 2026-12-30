@@ -1,9 +1,3 @@
-"""Reads Katik's replies the way a caller does.
-
-Every line is either marked as coming from a site or provider, or one of the lines that Katik is known to write.
-Anything else is an error, so remote text without a mark can't pass.
-"""
-
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,7 +22,6 @@ NOTES = (
     r"This PDF needs a password\.",
     r"[\w .+/-]+, [\d,]+ bytes\.",
     r"[A-Za-z]+ image, \d+ x \d+(?:, shown at \d+ x \d+)?\.",
-    # Something went wrong after the page arrived.
     r"(?:(?:Katik|Poppler) (?:couldn't|didn't|is missing)|An unexpected error|Time ran out while Katik)[\w ,.'()-]+\.",
 )
 
@@ -52,8 +45,6 @@ class Passage:
 
 @dataclass
 class Entry:
-    """The reply for one source or query."""
-
     item: tuple[int, int] = (1, 1)
     incomplete: bool = False
     reference: str = ""
@@ -63,7 +54,6 @@ class Entry:
     notes: list[str] = field(default_factory=list)
     range: tuple[int, int, int] = (0, 0, 0)
     next: str = ""
-    # What Katik adds after that place.
     next_words: str = ""
     saved: Path | None = None
     rendered: Path | None = None
@@ -99,7 +89,6 @@ class Entry:
 
     @property
     def quoted(self) -> dict[int, str]:
-        """The lines of all passages."""
         return {number: line for passage in self.passages for number, line in passage.lines.items()}
 
 
@@ -113,7 +102,6 @@ class _Lines:
                 raise Unmarked(msg)
 
     def own(self, pattern: str) -> re.Match[str] | None:
-        """The next line, if it is this one of Katik's."""
         found = re.fullmatch(pattern, self.rest[-1]) if self.rest else None
         if found:
             line = self.rest.pop()
@@ -123,7 +111,6 @@ class _Lines:
         return found
 
     def marked(self) -> list[str]:
-        """The site's lines that come next."""
         found = []
         while self.rest and self.rest[-1].startswith("|"):
             found.append(self.rest.pop()[1:])

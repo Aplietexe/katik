@@ -1,5 +1,3 @@
-//! What a response is.
-
 use crate::{
     decode::{decode, find},
     notebook,
@@ -17,11 +15,9 @@ pub enum Kind {
     Pdf,
     /// PNG, JPEG, GIF or WebP.
     Image,
-    /// Anything Katik only saves.
     Other,
 }
 
-/// What to call a file and which extension to save it with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Type {
     pub kind: Kind,
@@ -31,8 +27,6 @@ pub struct Type {
     pub extension: String,
 }
 
-/// Formats that start with fixed bytes: where those are, the bytes, with `?` for any, the name and the extension.
-/// The first match counts.
 const SIGNATURES: &[(usize, &[u8], &str, &str)] = &[
     (30, b"mimetypeapplication/epub+zip", "EPUB book", "epub"),
     (30, b"mimetypeapplication/vnd.oasis.opendocument.text", "OpenDocument text", "odt"),
@@ -89,7 +83,6 @@ const SIGNATURES: &[(usize, &[u8], &str, &str)] = &[
     (0, b"ttcf\0", "TrueType font collection", "ttc"),
 ];
 
-/// Office formats that are ZIP archives, by a file in their list of contents.
 const ZIPPED: &[(&[u8], &str, &str)] = &[
     (b"word/document", "Word document", "docx"),
     (b"xl/workbook", "Excel spreadsheet", "xlsx"),
@@ -106,7 +99,6 @@ const STREAMS: &[(&str, &str, &str)] = &[
     ("Book", "Excel spreadsheet", "xls"),
 ];
 
-/// Declared types of text and the extension for each. Others use the address's own.
 const TEXTS: &[(&str, &str)] = &[
     ("json", "json"),
     ("svg+xml", "svg"),
@@ -163,7 +155,6 @@ pub fn identify(address: &Url, content_type: Option<&str>, body: &[u8]) -> Type 
     let html = match declared.as_str() {
         // Browsers show the source, and code hosts send it this way.
         "text/plain" => false,
-        // Without tags, only the lines give a text its structure.
         "text/html" | "application/xhtml+xml" => {
             is_page(root) || !start.starts_with("<?xml") && (has_tags(start) || start.trim_end().lines().count() < 2)
         }
@@ -189,7 +180,6 @@ pub fn identify(address: &Url, content_type: Option<&str>, body: &[u8]) -> Type 
     }
 }
 
-/// The address's own, if it could be one.
 fn extension(address: &Url) -> String {
     let file = address.path().rsplit('/').next().unwrap_or_default();
     let extension = file.rsplit_once('.').map(|(_, extension)| extension).unwrap_or_default();
@@ -197,7 +187,6 @@ fn extension(address: &Url) -> String {
     if plausible { extension.to_ascii_lowercase() } else { String::new() }
 }
 
-/// The name and extension of a format with fixed bytes.
 fn signature(body: &[u8]) -> Option<(&'static str, &'static str)> {
     if body.starts_with(OLDER_OFFICE) {
         // Each entry in the list takes 128 bytes and starts with the name in UTF-16.
@@ -237,7 +226,6 @@ fn is_binary(sample: &str) -> bool {
     sample.chars().filter(odd).count() * 20 > sample.chars().count()
 }
 
-/// What follows the XML declaration and comments.
 fn root(mut text: &str) -> &str {
     loop {
         text = text.trim_start();

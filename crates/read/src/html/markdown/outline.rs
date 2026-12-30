@@ -1,32 +1,22 @@
-//! A page reduced to what its reader sees: typed nodes in reading order.
-
 use super::table;
 use dom_query::NodeId;
 use html5ever::tendril::StrTendril;
 
-/// A block with this many characters outside links is running text rather than a label or a menu.
 pub const RUNNING: usize = 80;
 
 pub enum Kind {
     Text(StrTendril),
-    /// Finished Markdown for one line, such as an image.
     Solid(String),
     LineBreak,
-    /// Part of a line that looks separate from its neighbours, even without a space.
     Label,
-    /// `**`, `*` or `~~`.
     Mark(&'static str),
     Code,
-    /// Text raised or lowered against the text before it.
     Script {
         raised: bool,
     },
     Link(String),
-    /// A link around whole blocks.
     LinkedBlocks(String),
-    /// Starts on a line of its own.
     Block,
-    /// Has an empty line before and after it.
     Paragraph,
     Heading(usize),
     Preformatted {
@@ -36,7 +26,6 @@ pub enum Kind {
     },
     Quote,
     List,
-    /// With its marker, such as `- ` or `3. `.
     Item(String),
     Term,
     Definition,
@@ -45,7 +34,6 @@ pub enum Kind {
     },
     Caption,
     Row {
-        /// The part of the table it's in, such as its `tbody`.
         group: Option<NodeId>,
         header: bool,
     },
@@ -73,7 +61,6 @@ impl Kind {
     }
 }
 
-/// What a part of the page is for, as the page declares it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Region {
     Main,
@@ -86,16 +73,13 @@ pub enum Region {
 
 pub struct Node {
     pub kind: Kind,
-    /// The first node after this one and everything in it.
     pub end: usize,
     pub region: Option<Region>,
-    /// The page hides it until a script shows it.
     pub hidden: bool,
 }
 
 pub struct Outline {
     pub nodes: Vec<Node>,
-    /// Characters of text and of running text before each node.
     text: Vec<usize>,
     running: Vec<usize>,
 }
@@ -111,23 +95,19 @@ impl Outline {
         }
     }
 
-    /// Characters a reader sees. An image counts as one.
     pub fn text(&self, node: usize) -> usize {
         self.text[self.nodes[node].end] - self.text[node]
     }
 
-    /// Characters of running text.
     pub fn running(&self, node: usize) -> usize {
         self.running[self.nodes[node].end] - self.running[node]
     }
 
-    /// Holds a table with data or a block of code.
     pub fn has_data(&self, node: usize) -> bool {
         (node..self.nodes[node].end)
             .any(|at| matches!(self.nodes[at].kind, Kind::Preformatted { .. }) || table::is_data(self, at))
     }
 
-    /// The levels of the headings with text in a node.
     pub fn headings(&self, node: usize) -> impl Iterator<Item = usize> {
         (node..self.nodes[node].end).filter_map(|at| match self.nodes[at].kind {
             Kind::Heading(level) if self.text(at) > 0 => Some(level),
@@ -135,14 +115,12 @@ impl Outline {
         })
     }
 
-    /// Holds blocks that don't fit in a table cell.
     pub fn is_heavy(&self, node: usize) -> bool {
         self.nodes[node..self.nodes[node].end].iter().any(|node| {
             matches!(node.kind, Kind::Preformatted { .. } | Kind::Table { .. } | Kind::Quote | Kind::Heading(1 | 2))
         })
     }
 
-    /// The outermost nodes of some kind inside a node.
     pub fn find(&self, node: usize, wanted: fn(&Kind) -> bool) -> impl Iterator<Item = usize> {
         let mut next = node + 1;
         (next..self.nodes[node].end).filter(move |at| {
@@ -154,7 +132,6 @@ impl Outline {
         })
     }
 
-    /// The text of a node without any formatting inside.
     pub fn plain(&self, node: usize) -> Option<String> {
         let mut plain = String::new();
         for node in &self.nodes[node + 1..self.nodes[node].end] {
@@ -197,7 +174,6 @@ impl Outline {
         Self { nodes, text: sums(text), running: sums(running) }
     }
 
-    /// Hidden running text and tables can be the article itself. Shorter hidden text is about the page's own controls.
     fn without_hidden_scraps(self) -> Vec<Node> {
         let mut dropped = vec![0; self.nodes.len()];
         let mut at = 0;
@@ -216,7 +192,6 @@ impl Outline {
     }
 }
 
-/// The sum of everything before each place, so that the sum of any range is one subtraction.
 fn sums(mut counts: Vec<usize>) -> Vec<usize> {
     let mut sum = 0;
     for count in &mut counts {
@@ -226,10 +201,8 @@ fn sums(mut counts: Vec<usize>) -> Vec<usize> {
     counts
 }
 
-/// Gives a line of its own to everything inline that holds a block.
 fn separate_blocks(nodes: &mut [Node]) {
     let mut open: Vec<usize> = Vec::new();
-    // How many of the open nodes are known to hold a block.
     let mut done = 0;
     for at in 0..nodes.len() {
         while open.pop_if(|above| nodes[*above].end <= at).is_some() {}
@@ -250,7 +223,6 @@ fn separate_blocks(nodes: &mut [Node]) {
     }
 }
 
-/// Counts a run of white space as one character.
 fn length(text: &str) -> usize {
     let mut after_space = true;
     let mut length = 0;
@@ -267,7 +239,6 @@ pub enum Step {
     Leave(usize),
 }
 
-/// Goes through nodes in reading order without recursion, however deep they are.
 pub struct Walk<'a> {
     nodes: &'a [Node],
     next: usize,
@@ -280,7 +251,6 @@ impl<'a> Walk<'a> {
         Self { nodes: &outline.nodes, next: nodes.start, end: nodes.end, open: Vec::new() }
     }
 
-    /// Goes on after the node just entered, without leaving it.
     pub fn pass(&mut self) {
         if let Some(node) = self.open.pop() {
             self.next = self.nodes[node].end;

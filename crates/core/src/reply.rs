@@ -1,5 +1,3 @@
-//! The only way text leaves Katik.
-
 use crate::listing::{Line, Remote};
 use std::fmt::{Display, Write};
 
@@ -10,18 +8,15 @@ pub struct Reply(String);
 impl Reply {
     /// Katik's own words. They must not contain remote text.
     pub fn say(&mut self, words: impl Display) {
-        // Writing to a string cannot fail.
         let _ = writeln!(self.0, "{words}");
     }
 
-    /// Remote text, with every line marked.
     pub fn quote(&mut self, text: &Remote) {
         for line in text.unmarked().lines() {
             let _ = writeln!(self.0, "|{line}");
         }
     }
 
-    /// Remote text on a single marked line.
     pub fn quote_flat(&mut self, text: &Remote) {
         let words: Vec<&str> = text.unmarked().split_whitespace().collect();
         let _ = writeln!(self.0, "|{}", words.join(" "));

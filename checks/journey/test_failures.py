@@ -1,5 +1,3 @@
-"""Each reason for a failed visit, with what a caller needs to decide the next step."""
-
 import json
 import zlib
 from dataclasses import dataclass, field
@@ -125,7 +123,6 @@ def test_reason(web: Web, katik: Katik, name: str) -> None:
     if name == "cut":
         assert not page.reference
         return
-    # The caller can judge the original for themselves.
     sent = SIGN_IN if name == "login" else sent_by(case.responder)
     raw = katik.open(page.reference, format="raw")
     assert raw.text == sent

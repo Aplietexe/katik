@@ -1,18 +1,14 @@
-//! Which attempt comes next in a visit.
-
 use crate::{
     judge::Finding,
     verdict::{Failure, Reason},
 };
 
-/// Who a request says it comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Identity {
     Chrome,
     Katik,
 }
 
-/// One way to open a page. Each is tried at most once in a visit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Method {
     pub identity: Identity,
@@ -20,7 +16,6 @@ pub struct Method {
     pub browser: bool,
 }
 
-/// How a visit starts unless something else worked before.
 pub const USUAL: Method = Method { identity: Identity::Chrome, browser: false };
 
 /// The next attempt after those in `tried`, or None if nothing could still help. A visit starts by fetching the page as
@@ -39,7 +34,6 @@ pub fn next(known: Method, tried: &[(Method, &Finding)]) -> Option<Method> {
         Identity::Katik => Identity::Chrome,
     };
     let scripts = |identity| Method { identity, browser: true };
-    // If scripts helped before, they come first. Otherwise a second fetch is cheaper.
     [known, Method { identity: other, browser: false }, scripts(Identity::Chrome), scripts(Identity::Katik)]
         .into_iter()
         .find(could_help)
@@ -88,7 +82,6 @@ mod tests {
         Finding::Failed(failure, Hope { other_identity, scripts })
     }
 
-    /// Follows a visit whose attempts end as listed, and returns the attempts and the one reported.
     fn follow(known: Method, findings: &[&Finding]) -> (Vec<Method>, Method) {
         let mut tried = Vec::new();
         let mut method = Some(Method { browser: false, ..known });
@@ -114,16 +107,12 @@ mod tests {
         assert_eq!(follow(USUAL, &[&refused, &readable]), (vec![CHROME, KATIK], KATIK));
         assert_eq!(follow(USUAL, &[&login]), (vec![CHROME], CHROME));
         assert_eq!(follow(USUAL, &[&refused, &login]), (vec![CHROME, KATIK], KATIK));
-        // The check may clear, but only after the cheaper second identity failed as well.
         assert_eq!(
             follow(USUAL, &[&anubis, &refused, &readable]),
             (vec![CHROME, KATIK, CHROME_SCRIPTS], CHROME_SCRIPTS)
         );
-        // An error under Katik's own name says nothing about the check that Chrome got.
         assert_eq!(follow(USUAL, &[&anubis, &error, &readable]), (vec![CHROME, KATIK, CHROME_SCRIPTS], CHROME_SCRIPTS));
-        // The first check says more than the refusal and the silence after it.
         assert_eq!(follow(USUAL, &[&failed(Reason::Check, true, false), &refused]), (vec![CHROME, KATIK], CHROME));
-        // The page's own data requests were refused as Chrome.
         assert_eq!(
             follow(USUAL, &[&shell, &refused, &shell, &readable]),
             (vec![CHROME, CHROME_SCRIPTS, KATIK, KATIK_SCRIPTS], KATIK_SCRIPTS)

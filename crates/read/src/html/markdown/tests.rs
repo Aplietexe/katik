@@ -49,7 +49,6 @@ fn lines_break_between_sentences() {
     let (short, long) = (sentence(100), sentence(300));
     check(&format!("<p>{short} {short} {short}"), &format!("{short} {short}\n{short}"));
     check(&format!("<p>{short} {long} {short}"), &format!("{short}\n{long}\n{short}"));
-    // Neither initials, abbreviations, dates nor the note after a sentence start another one.
     let start = format!("Word {}", "word ".repeat(39));
     for middle in ["J. Smith", "Dr. Smith", "Dec. 24", "e.g. This"] {
         check(&format!("<p>Yes. {start}{middle} {short}"), &format!("Yes.\n{start}{middle} {short}"));
@@ -166,14 +165,12 @@ fn menus_go_to_the_end() {
     };
     moves(&format!("<nav><a href=/a>A</a></nav>{article}"), "# Title\nText\n\n---\n\n[A](https://example.org/a)");
     moves(&format!("<header>Site</header>{article}<footer>Legal</footer>"), "# Title\nText\n\n---\n\nSite\n\nLegal");
-    // These belong to the article.
     moves(&format!("<article><header>By Ada</header>{article}</article>"), "By Ada\n\n# Title\nText");
     moves("<article>Text<footer>By Ada</footer></article>", "Text\n\nBy Ada");
     moves(&format!("<header>{article}</header>Rest"), "# Title\nText\n\nRest");
     moves("<nav><pre>a</pre></nav>Text", "```\na\n```\n\nText");
     let remark = "A remark that is long enough to be running text. ".repeat(3);
     moves(&format!("<aside>{remark}</aside>Text"), &format!("{remark}\n\nText").replace(" \n", "\n"));
-    // Nothing else would be left.
     moves("<nav>A</nav>", "A");
     let languages: String = (0..10).map(|_| "<li><a href=/fr>fr</a>").collect();
     let list = "- [fr](https://example.org/fr)\n".repeat(10);
@@ -223,7 +220,6 @@ fn deep_pages_dont_overflow_the_stack() {
     }
 }
 
-/// Pages of any shape, with the words in them.
 fn page() -> impl Strategy<Value = String> {
     let word = prop_oneof![
         8 => "[a-zA-Z]{1,9}[.,:;]?",
@@ -261,7 +257,6 @@ fn page() -> impl Strategy<Value = String> {
         let entry = (parts(inner.clone()).prop_map(inside("dt")), parts(inner.clone()).prop_map(inside("dd")));
         prop_oneof![
             6 => (tags.clone(), parts(inner.clone())).prop_map(move |(tag, parts)| match tag {
-                // Links in code are listed again after it, and its buttons only copy it.
                 "code" | "pre" => ["a href=https://e.org/", "a", "button"].iter().fold(inside(tag)(parts), |html, name| {
                     html.replace(&format!("<{name}>"), "<u>").replace(&format!("</{name}>"), "</u>")
                 }),
@@ -275,7 +270,6 @@ fn page() -> impl Strategy<Value = String> {
     })
 }
 
-/// Letters and digits only, since the signs around them can be Markdown.
 fn words(text: &str) -> Vec<String> {
     let word = |word: &str| word.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
     text.split_whitespace().map(word).filter(|word| !word.is_empty()).collect()

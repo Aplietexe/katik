@@ -1,5 +1,3 @@
-"""Compares Katik's Markdown with the page as another HTML parser reads it."""
-
 import re
 import unicodedata
 from collections import Counter, defaultdict
@@ -9,34 +7,26 @@ from itertools import chain, pairwise
 
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
-# Nobody reads these as text of the page.
 SILENT = set(
     "audio canvas datalist desc head iframe input math metadata noframes object rp script select style "
     "svg template textarea title video".split()
 )
-# The words around these stay one word.
 INSIDE_A_WORD = set("b big del em font i ins mark nobr rb rt ruby s small strike strong u wbr".split())
-# The style of the page decides whether the words around these are one or two.
 UNDECIDED = set("a abbr acronym bdi bdo cite code data dfn kbd label q samp span sub sup time tt var".split())
 EDGE = "\0"
-# Invisible characters, and those that can be Markdown syntax in the middle of a word.
 IGNORED = dict.fromkeys([*b"*~`", *range(0x80, 0xA0), 0xAD, *range(0x200B, 0x2010), 0x2060, 0xFEFF])
 ADDRESS = r"\((?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))*\)"
 PICTURE = re.compile(rf"!\[(?:[^\]\\]|\\.)*\]{ADDRESS}")
 LINK = re.compile(rf"\]{ADDRESS}")
 
 
-# Below these, the findings are coincidences and oddities of single pages, such as icons whose names are text.
 LOST, MISSING, GLUED, MOVED = 8, 0.08, 3, 0.05
 
 
 @dataclass(frozen=True)
 class Comparison:
-    """How the Markdown differs for its reader."""
-
     words: int
     missing: int
-    # What fails the check.
     problems: list[str]
 
 
@@ -70,7 +60,6 @@ def _words(text: str) -> list[str]:
 
 
 def _text(node: LexborNode) -> Iterator[str]:
-    """The text that's on the screen, with a mark where elements that can separate words begin and end."""
     for child in node.iter(include_text=True):
         tag = child.tag or "-"
         if tag == "-text":
@@ -95,7 +84,6 @@ def _plain(markdown: str) -> str:
 
 
 def _lost(page: list[str], made: list[str], missing: Counter[str]) -> list[list[str]]:
-    """Runs of neighbouring words that the Markdown doesn't have, or has fewer times."""
     together = set(zip(made, made[1:], made[2:], strict=False))
     runs: list[list[str]] = [[]]
     kept = 0
@@ -113,7 +101,6 @@ type Rows = list[list[str]]
 
 
 def _moved(body: LexborNode, markdown: str) -> Iterator[str]:
-    """Tables with values that aren't under the title of their column and beside the label of their row."""
     made = list(_pipe_tables(markdown))
     for table in body.css("table"):
         if table.css("table table, script, style, pre, select, [hidden], [style*=display]"):
@@ -123,7 +110,6 @@ def _moved(body: LexborNode, markdown: str) -> Iterator[str]:
         # A page can repeat a table with more in it.
         same = max(made, key=lambda other: (len(values & set(chain(*other))), -len(set(chain(*other)))), default=[])
         shared = values & set(chain(*same))
-        # Katik writes tables with long texts in another way.
         if len(shared) < 0.8 * len(values):
             continue
         want, got = _cells(rows, shared), _cells(same, shared)
@@ -133,7 +119,6 @@ def _moved(body: LexborNode, markdown: str) -> Iterator[str]:
 
 
 def _grid(table: LexborNode) -> Rows:
-    """The text by row and column. A merged cell is in every place it covers."""
     rows = table.css("tr")
     grid: dict[int, dict[int, str]] = defaultdict(dict)
     for y, row in enumerate(rows):
@@ -169,15 +154,12 @@ def _pipe_tables(markdown: str) -> Iterator[Rows]:
 
 
 def _cells(rows: Rows, shared: set[str]) -> Counter[tuple[str, str, str]]:
-    """Each value with its column title and row label. The first row with text in most columns has the titles."""
     rows = [[value if value in shared else "" for value in row] for row in rows]
-    # A cell across the whole table is a title above it.
     rows = [row for row in rows if len(set(filter(None, row))) > 1]
     width = max(map(len, rows), default=0)
     while rows and len(set(filter(None, rows[0]))) <= width / 2:
         del rows[0]
     return Counter(
-        # Values repeated because of a merged cell count once.
         cell
         for row in rows[1:]
         for cell in {(title, next(filter(None, row)), value) for title, value in zip(rows[0], row, strict=False)}

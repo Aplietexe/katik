@@ -1,5 +1,3 @@
-//! Jupyter notebooks.
-
 use katik_core::listing::{Listing, Remote};
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;

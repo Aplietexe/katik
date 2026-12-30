@@ -1,8 +1,3 @@
-"""What a site sees when Katik sends requests as Chrome, compared with the real Chrome on this machine.
-
-Several visits with Chrome show what stays the same from one to the next. All of that has to be the same for Katik.
-"""
-
 import base64
 import hashlib
 import os
@@ -19,17 +14,14 @@ from server import PREFACE, Answer, Connection, Exchange, Headers, Request, Site
 from conftest import Render
 
 VISITS = 3
-# HTTP/2 and HTTP/1.1 over TLS, and HTTP/1.1 without it.
 BASES = {"h2": "https://site.example", "h1": "https://site.example:8443", "plain": "http://site.example"}
 SIBLING, OTHER = "https://www.site.example", "https://other.example"
 COOKIES = ["a=1", "b=2"]
 
 type View = dict[str, object]
 
-# Chrome visits once for all of these.
 pytestmark = pytest.mark.xdist_group("signature")
 
-# The first is what the caller asks for, and it redirects to the second. That one asks for the others.
 NAMES = [
     *("start", "page", "script.js", "cross.js", "sibling.js", "fetch", "cross-fetch", "sibling-fetch", "xhr"),
     *("cross-xhr", "post", "cross-post", "put", "delete", "worker.js", "next", "elsewhere"),
@@ -61,11 +53,8 @@ PAGE = """<!doctype html><title>A page</title><p>Text</p>
 
 
 class Visits:
-    """Everything the site saw from one client."""
-
     def __init__(self, connections: list[Connection]) -> None:
         self.connections = connections
-        # By base and name, one per visit.
         self.requests: dict[tuple[str, str], list[View]] = defaultdict(list)
         for connection in connections:
             for request in connection.requests:
@@ -85,7 +74,6 @@ class Visits:
 
 @pytest.fixture(scope="module")
 def chrome(site: Site, tmp_path_factory: pytest.TempPathFactory) -> Visits:
-    """Visit the pages with new profiles of Chrome, side by side on a screen that nobody sees."""
     profiles = tmp_path_factory.mktemp("chrome")
     known = len(site.connections)
     visits = [f"chrome{n}" for n in range(VISITS)]
@@ -128,7 +116,6 @@ def katik(site: Site, render: Render) -> Visits:
 
 
 def publish(site: Site, visit: str) -> list[str]:
-    """Put a visitor's own copy of the pages on the site and return where they start."""
     for base, address in BASES.items():
         folder = f"/{visit}/{base}"
         shared = [("Access-Control-Allow-Origin", address)]
@@ -183,7 +170,6 @@ def test_http2_starts_the_same(chrome: Visits, katik: Visits) -> None:
 
 
 def compare(chrome: list[View], katik: list[View]) -> None:
-    """Expect everything that was the same in all of Chrome's connections."""
     assert len(chrome) >= VISITS
     assert katik
     same = {key: value for key, value in chrome[0].items() if all(view.get(key) == value for view in chrome)}
@@ -194,19 +180,16 @@ def compare(chrome: list[View], katik: list[View]) -> None:
 
 
 def view(request: Request, visit: str) -> View:
-    """The parts of a request, with the visitor's own folder left out."""
     headers: Headers = [(name, value.replace(visit, "/")) for name, value in request.headers]
     return {"method": request.method, "headers": headers, "body": request.body, "weight": request.weight}
 
 
 def http2_start(raw: bytes) -> View:
-    """What a client sends on a new HTTP/2 connection up to its first request."""
     assert raw.startswith(PREFACE)
     at, frames = len(PREFACE), []
     while True:
         length, kind, flags, stream = int.from_bytes(raw[at : at + 3]), *struct.unpack(">BBI", raw[at + 3 : at + 9])
         if kind == 1:
-            # One flag tells that no body follows.
             return {"frames": frames, "first request": (flags & ~1, stream)}
         # The client confirms the server's settings before or after its first request, whichever comes first.
         if (kind, flags) != (4, 1):
@@ -227,7 +210,6 @@ class Reader:
         return int.from_bytes(self.take(size))
 
     def block(self, size: int) -> Reader:
-        """Read a part that starts with its own length."""
         return Reader(self.take(self.number(size)))
 
     def codes(self) -> list[str]:
@@ -263,7 +245,6 @@ def extension(kind: str, content: Reader) -> View:
     seen: View = {}
     match kind:
         case "0":
-            # The name of the site, which depends on the request.
             seen[""] = len(content.data) > 0
         case "10" | "13":
             seen[""] = content.block(2).codes()

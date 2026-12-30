@@ -1,28 +1,20 @@
-//! Breaks running text at sentence ends.
-
 use super::inline::Paragraph;
 use std::ops::Range;
 
-/// Lines rarely pass this many characters.
 const LINE: usize = 241;
-/// A sentence that ends within this many characters stays whole.
 const SENTENCE: usize = 481;
 
-/// A place where a line can end.
 struct Stop {
     byte: usize,
-    /// How many characters of the text come before it.
     character: usize,
     end: End,
 }
 
 enum End {
     Sentence,
-    /// A space, or a comma where the script has no spaces.
     Pause,
 }
 
-/// Joined again, the lines are the same text.
 pub fn lines(paragraph: &Paragraph) -> Vec<&str> {
     let mut lines = Vec::new();
     let mut start = 0;
@@ -57,8 +49,6 @@ fn break_line<'a>(text: &'a str, solid: &[Range<usize>]) -> Vec<&'a str> {
     lines
 }
 
-/// Where to end a line that starts after `passed` characters and could have `left` more: after the last sentence that
-/// fits, or else after the first one, or else at a pause. `None` if all that's left stays together.
 fn cut(stops: &[Stop], passed: usize, left: usize) -> Option<usize> {
     let length = |stop: &Stop| stop.character - passed;
     let is_sentence = |stop: &&Stop| matches!(stop.end, End::Sentence);
@@ -82,7 +72,6 @@ fn stops(text: &str, solid: &[Range<usize>]) -> Vec<Stop> {
     stops.collect()
 }
 
-/// Whether a line can end at this white space or right after this mark.
 fn end(text: &str, at: usize, c: char, solid: &[Range<usize>]) -> Option<End> {
     let after = &text[at + c.len_utf8()..];
     match c {
@@ -107,11 +96,9 @@ fn closes(c: char) -> bool {
     matches!(c, '"' | '\'' | '”' | '’' | '»' | '」' | '』' | '）' | ')' | ']' | '*' | '_' | '~')
 }
 
-/// Looks past closing quotes and notes, such as the link in `The end.[1](https://example.org/note)`.
 fn ends_sentence(mut before: &str, solid: &[Range<usize>], next: &str) -> bool {
     let number = next.starts_with(|c: char| c.is_ascii_digit());
     if number && next.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(']') {
-        // A note after a space still belongs to the sentence.
         return false;
     }
     let mut solid = solid.iter().rev().peekable();
@@ -136,12 +123,10 @@ fn ends_sentence(mut before: &str, solid: &[Range<usize>], next: &str) -> bool {
     let word = text.rsplit(|c: char| c.is_whitespace() || "([“\"".contains(c)).next().unwrap_or("");
     let short = ["Mr", "Mrs", "Ms", "Dr", "Prof", "St", "No", "vs", "Fig", "Eq", "Vol", "cf", "approx"].contains(&word);
     let letters = if word.chars().all(char::is_alphabetic) { word.chars().count() } else { 0 };
-    // `J. Smith`, `Oct. 19` and `Sec. 107`.
     let cut = letters == 1 || number && (2..=4).contains(&letters) && word.starts_with(char::is_uppercase);
     !word.is_empty() && !short && !cut && !word.contains('.')
 }
 
-/// What comes before the `[12` at the end of a text.
 fn before_note(text: &str) -> Option<&str> {
     const LONGEST: usize = 3;
     let note = text.char_indices().rev().take(LONGEST + 1).find(|(_, c)| !c.is_alphanumeric());

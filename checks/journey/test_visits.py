@@ -1,5 +1,3 @@
-"""How Katik gets a page that a plain request doesn't give."""
-
 import hashlib
 import json
 import re
@@ -81,8 +79,6 @@ for (let nonce = 0; ; nonce++) {
 
 
 def guarded(web: Web, host: str, value: str, for_katik: Answer | None = None) -> None:
-    """A site that lets a visitor in after a calculation in its browser. It can answer Katik's own name differently."""
-
     def pages(request: Request) -> Answer:
         if for_katik and request.agent == "Katik":
             return for_katik
@@ -110,7 +106,6 @@ def test_a_check_that_clears_by_itself(web: Web, start: Callable[[], Katik]) -> 
     assert "Welcome to https://git.example.org/notes/1" in page.text
     assert page.url == "https://git.example.org/notes/1"
 
-    # The pass opens the next page of the same host at once, and only in this session.
     assert "notes/2" in first.open("https://git.example.org/notes/2").text
     assert ["secret-pass-1" in r.headers.get("cookie", "") for r in web.seen("https://git.example.org/notes/2")] == [
         True
@@ -161,10 +156,6 @@ def agents(web: Web, url: str) -> list[str]:
 
 
 def learns(web: Web, katik: Katik, site: str, agent: str) -> bool:
-    """Whether later pages of the site start with this identity.
-
-    Katik notes what worked just after it answers, so the very next page can come too early.
-    """
     for _ in range(5):
         url = f"{site}/later/{len(web.requests)}"
         web[url] = only_for(agent)
@@ -181,14 +172,12 @@ def test_a_site_that_accepts_one_identity(web: Web, start: Callable[[], Katik]) 
     first, second = start(), start()
     assert "Bread costs 3 euros" in first.open(f"{shop}/0").text
     assert agents(web, f"{shop}/0") == ["Chrome", "Katik"]
-    # Another host says nothing about this one.
     assert "Bread costs 3 euros" in first.open(f"{market}/0").text
     assert agents(web, f"{market}/0") == ["Chrome", "Katik"]
     assert learns(web, first, shop, "Katik")
     web[f"{shop}/1"] = only_for("Katik")
     assert "Bread costs 3 euros" in second.open(f"{shop}/1").text
     assert agents(web, f"{shop}/1") == ["Katik"], "Another session starts with what worked."
-    # The site changes its mind.
     web[f"{shop}/2"] = only_for("Chrome")
     assert "Bread costs 3 euros" in second.open(f"{shop}/2").text
     assert agents(web, f"{shop}/2") == ["Katik", "Chrome"]

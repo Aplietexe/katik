@@ -1,10 +1,7 @@
-//! Pipe tables, with merged cells repeated wherever they reach.
-
 use super::inline;
 use super::outline::{Kind, Outline};
 use dom_query::NodeId;
 
-/// A longer cell holds an article rather than a value.
 const LONGEST_VALUE: usize = 1500;
 
 struct Row {
@@ -20,7 +17,6 @@ struct Cell {
     rows: usize,
 }
 
-/// Tables inside a cell or the caption keep their own.
 fn rows_and_captions(outline: &Outline, table: usize) -> impl Iterator<Item = usize> {
     outline.find(table, |kind| matches!(kind, Kind::Row { .. } | Kind::Caption))
 }
@@ -36,7 +32,6 @@ fn rows(outline: &Outline, table: usize) -> impl Iterator<Item = Row> {
     })
 }
 
-/// Tells data from page layout: values side by side, few of them long or made of blocks.
 pub fn is_data(outline: &Outline, node: usize) -> bool {
     if !matches!(outline.nodes[node].kind, Kind::Table { layout: false }) {
         return false;
@@ -56,7 +51,6 @@ pub fn is_data(outline: &Outline, node: usize) -> bool {
     widest >= 2 && unfit * 4 < filled && long * 2 <= outline.text(node)
 }
 
-/// The caption and the rows of a table with data.
 pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
     let rows: Vec<Row> = rows(outline, table).collect();
     let width = |row: &Row| row.cells.iter().map(|cell| cell.columns).sum();
@@ -64,7 +58,6 @@ pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
 
     let mut texts: Vec<String> = Vec::new();
     let mut grid: Vec<Vec<Option<usize>>> = vec![Vec::new(); rows.len()];
-    // Columns where a cell with text starts. The others are padding.
     let mut used: Vec<bool> = Vec::new();
     for (y, row) in rows.iter().enumerate() {
         let mut x = 0;
@@ -98,14 +91,12 @@ pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
     for (row, slots) in rows.iter().zip(&grid) {
         let slot = |x: &usize| slots.get(*x).copied().flatten();
         let text = |x: &usize| slot(x).map_or("", |text| texts[text].as_str());
-        // A row that ends early has no empty cells after its last one.
         let own = &columns[..columns.partition_point(|x| *x < slots.len())];
         if own.iter().all(|x| text(x).is_empty()) {
             continue;
         }
         let first = columns.first().and_then(slot);
         if columns.len() > 1 && first.is_some() && columns.iter().all(|x| slot(x) == first) {
-            // One cell across the whole table is a title or a remark, not a value in every column.
             let text = columns.first().map_or("", text);
             lines.push(if started { format!("| {text} |") } else { text.to_owned() });
             continue;

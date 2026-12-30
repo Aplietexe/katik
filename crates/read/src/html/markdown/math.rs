@@ -1,10 +1,7 @@
-//! Formulas, as TeX if the page carries it.
-
 use super::reader::Step;
 use super::values;
 use dom_query::{Element, NodeRef};
 
-/// Reads a MathML formula. Without TeX, its parts stay in order with signs that say how they relate.
 pub fn read<'a>(math: NodeRef<'a>, element: &Element, steps: &mut Vec<Step<'a>>) {
     let display = element.attr("display").is_some_and(|display| &*display == "block");
     let semantics = math.children_it(false).filter(|child| child.has_name("semantics"));
@@ -28,7 +25,6 @@ fn wiki_source(math: &Element) -> Option<String> {
     data["body"]["extsrc"].as_str().map(str::to_owned)
 }
 
-/// `$x^2$`, or `$$x^2$$` for a formula on its own line.
 pub fn in_dollars(tex: &str, display: bool) -> String {
     let tex = tex.replace("%\n", "");
     let tex = values::flat(&tex);
@@ -37,7 +33,6 @@ pub fn in_dollars(tex: &str, display: bool) -> String {
     format!("{sign}{}{sign}", inner.trim())
 }
 
-/// Puts the parts of a formula on the steps, last first, with a sign between them that says how they relate.
 pub fn parts<'a>(name: &str, node: NodeRef<'a>, steps: &mut Vec<Step<'a>>) {
     let mut children = node.children_it(false).filter(|child| child.is_element());
     let say = |text: &'static str| Step::Say(text.into());
@@ -85,7 +80,6 @@ pub fn parts<'a>(name: &str, node: NodeRef<'a>, steps: &mut Vec<Step<'a>>) {
     steps.extend(order.into_iter().rev());
 }
 
-/// A name, number or sign, perhaps with groups around it.
 fn is_single(mut node: NodeRef<'_>) -> bool {
     loop {
         match node.node_name().as_deref() {

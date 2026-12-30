@@ -1,11 +1,7 @@
-//! Exact values, numbers of list items and other small readings of attributes.
-
-/// Text with single spaces instead of its white space.
 pub fn flat(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// What a `datetime` or `title` adds to text that is relative or cut, such as the date behind "3 days ago".
 pub fn exact(text: &str, datetime: Option<&str>, title: Option<&str>) -> Option<String> {
     let text = text.trim();
     let value = match (datetime, title) {
@@ -16,7 +12,6 @@ pub fn exact(text: &str, datetime: Option<&str>, title: Option<&str>) -> Option<
     Some(flat(value))
 }
 
-/// `2024-05-01T10:00Z` for text that lacks the year or the day.
 fn adds_date(text: &str, datetime: &str) -> bool {
     let numbers = numbers(datetime);
     let [year, rest @ ..] = numbers.as_slice() else { return false };
@@ -27,7 +22,6 @@ fn adds_date(text: &str, datetime: &str) -> bool {
         && !(shown.contains(year) && day.is_none_or(|day| shown.iter().any(|n| n.trim_start_matches('0') == day)))
 }
 
-/// A title with a year and more numbers, on short text that has a number too, such as "3 hours ago".
 fn adds_moment(text: &str, title: &str) -> bool {
     const LONGEST: usize = 40;
     let (shown, full) = (numbers(text), numbers(title));
@@ -39,7 +33,6 @@ fn adds_moment(text: &str, title: &str) -> bool {
         && year.is_some_and(|year| !shown.contains(year))
 }
 
-/// `12,345` for `12.3k`.
 fn adds_digits(text: &str, title: &str) -> bool {
     let digits = |s: &str| s.chars().filter(char::is_ascii_digit).count();
     title.chars().all(|c| c.is_ascii_digit() || " .,'\u{a0}\u{202f}".contains(c))
@@ -48,7 +41,6 @@ fn adds_digits(text: &str, title: &str) -> bool {
         && text.chars().count() <= 10
 }
 
-/// The full title behind `The full ti…`.
 fn completes(text: &str, title: &str) -> bool {
     let start = text.strip_suffix('…').or_else(|| text.strip_suffix("...")).map(str::trim_end);
     start.is_some_and(|start| !start.is_empty() && title.trim_start().starts_with(start))

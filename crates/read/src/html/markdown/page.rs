@@ -1,38 +1,28 @@
-//! Puts blocks on lines.
-
 use super::inline::{self, Inline};
 use super::outline::{Kind, Outline, RUNNING, Step, Walk};
 use super::{sentences, table};
 use std::borrow::Cow;
 
-/// Lists and quotes nested deeper look like the last of these levels.
 const DEEPEST: usize = 16;
-/// Cells up to this length share a line when their table is only layout.
 const SHORT_CELL: usize = 200;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Gap {
-    /// The next line.
     #[default]
     Line,
-    /// The next line, or an empty line if one side is running text.
     Block,
-    /// An empty line, except between two links.
     Paragraph,
-    /// An empty line.
     Section,
 }
 
 enum Context {
     Quote,
-    /// The marker is still unwritten if it's set. Later lines get spaces.
     Indent {
         marker: Option<String>,
         width: usize,
     },
 }
 
-/// A link around blocks goes on their heading, or on their first line if they have none.
 struct BlockLink {
     address: String,
     on_heading: bool,
@@ -43,21 +33,16 @@ pub struct Page {
     pub text: String,
     line: Inline,
     contexts: Vec<Context>,
-    /// Contexts that have lasted since the last line.
     lasting: usize,
     gap: Gap,
-    /// How much of the last lines was outside links.
     last_prose: usize,
     after_heading: bool,
-    /// Text of a term that its definition may join.
     term: bool,
-    /// Length of the line that the next block continues, after a term.
     joined: Option<usize>,
     link: Option<BlockLink>,
 }
 
 impl Page {
-    /// Adds nodes, except those in `leave_out`, which is in ascending order.
     pub fn add(&mut self, outline: &Outline, nodes: std::ops::Range<usize>, leave_out: &[usize]) {
         let mut walk = Walk::new(outline, nodes);
         while let Some(step) = walk.next() {
@@ -171,14 +156,12 @@ impl Page {
         }
     }
 
-    /// Ends the line before a block, unless the block is the definition that the line waits for.
     fn start_block(&mut self, gap: Gap) {
         if self.joined != Some(self.line.so_far().len()) {
             self.end_block(gap);
         }
     }
 
-    /// Ends the line, unless it's only a number or a bullet for the next block.
     fn end_block(&mut self, gap: Gap) {
         let text = self.line.so_far();
         if !is_marker(text) {
@@ -232,7 +215,6 @@ impl Page {
         self.gap = Gap::Section;
     }
 
-    /// Adds lines after the gap that the blocks around them asked for. `prose` is how much of them is outside links.
     fn put(&mut self, lines: impl IntoIterator<Item = impl AsRef<str>>, prose: usize) {
         let starts_item = self
             .contexts
@@ -290,7 +272,6 @@ impl Context {
     }
 }
 
-/// `•`, `1.`, `(a)`, `iv)` or `[3]`.
 fn is_marker(text: &str) -> bool {
     const LONGEST: usize = 8;
     let inner = text.trim_start_matches(['(', '[']).trim_end_matches(['.', ')', ']']);
@@ -305,12 +286,10 @@ fn is_bullet(text: &str) -> bool {
     matches!(text, "•" | "◦" | "▪" | "‣" | "·" | "●" | "○" | "■" | "–" | "-" | "*")
 }
 
-/// Text that would look like a heading or turn everything after it into code.
 fn changes_meaning(line: &str) -> bool {
     line.starts_with('#') && line.trim_start_matches('#').starts_with(' ') || line.starts_with("```")
 }
 
-/// A row of a layout table stays on one line if its cells are short. It may be a label with its value.
 fn short_row(outline: &Outline, row: usize) -> Option<String> {
     let cells: Vec<usize> = outline.find(row, |kind| matches!(kind, Kind::Cell { .. })).collect();
     if cells.iter().any(|cell| outline.is_heavy(*cell) || outline.text(*cell) > SHORT_CELL) {

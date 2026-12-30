@@ -1,5 +1,3 @@
-//! Bytes to text.
-
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
 use std::borrow::Cow;
@@ -34,7 +32,6 @@ fn read<'a>(encoding: &'static Encoding, body: &'a [u8]) -> Option<(Cow<'a, str>
     (errors * 4 <= sound).then_some((text, sound))
 }
 
-/// The encoding that `charset=` or `encoding=` names in a header or tag.
 fn charset(declaration: &[u8]) -> Option<&'static Encoding> {
     let declaration = declaration.to_ascii_lowercase();
     let name = [&b"charset"[..], b"encoding"].into_iter().find_map(|word| {
@@ -46,7 +43,6 @@ fn charset(declaration: &[u8]) -> Option<&'static Encoding> {
     Encoding::for_label_no_replacement(&name[..end])
 }
 
-/// What an XML declaration or, in HTML, a `<meta>` tag before `<body>` says.
 fn document_charset(body: &[u8], html: bool) -> Option<&'static Encoding> {
     let start = body.trim_ascii_start();
     if start.starts_with(b"<?xml")
@@ -86,7 +82,6 @@ pub(crate) fn find(bytes: &[u8], wanted: &[u8]) -> Option<usize> {
 mod tests {
     use super::*;
 
-    /// A sentence about a river station in four languages, with the bytes each encoding gives it.
     const SAMPLES: [(&str, &[u8], &str); 4] = [
         ("shift_jis", b"\x90\xec\x82\xcc\x8a\xcf\x91\xaa\x8f\x8a\x82\xcd3\x8c\x8e\x82\xc9\x8aJ\x82\xa9\x82\xea\x82\xbd", "川の観測所は3月に開かれた"),
         ("gb2312", b"\xba\xd3\xc1\xf7\xb9\xdb\xb2\xe2\xd5\xbe\xd3\xda3\xd4\xc2\xbf\xaa\xb7\xc5", "河流观测站于3月开放"),

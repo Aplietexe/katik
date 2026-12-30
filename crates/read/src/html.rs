@@ -1,5 +1,3 @@
-//! Reads an HTML document once, for the judge and for the caller.
-
 mod facts;
 mod markdown;
 
