@@ -1,51 +1,78 @@
 # Agents
 
-Read [requirements.md](requirements.md) and [assumptions.md](assumptions.md) before changing code. Those two files are the owner's spec for Katik. Any other notes describing the codebase exist only to orient agents and are not authoritative, so you can edit or delete them without asking the owner.
-
-The goal is high confidence that all requirements hold wherever the assumptions hold. This file, [requirements.md](requirements.md), and [assumptions.md](assumptions.md) take precedence over global skills.
+Read the [requirements](requirements.md) and [assumptions](assumptions.md) before changing code. Those two files and this one take precedence over global skills. Aim for high confidence that Katik meets each requirement wherever the assumptions hold.
 
 ## Handling failures and cleanup
 
-Before adding defensive code or an edge-case test for a failure report, describe what the user did, what they got, and what they should have got. Do not mention internal symbols or modules. If the behavior already satisfies the requirements under the assumptions, skip the defensive change.
+For a reported failure, tell the owner what the caller did, what they got and what they should have got. Leave internal names out of the explanation. If Katik already meets the requirements under the assumptions, skip the change.
 
-Work through these steps in order and stop at the first one that fits. Before adding code or a test, explain why the earlier steps do not fit.
+For failures and edge cases, use the first step that fits. Before adding code or tests, tell the owner in chat why the earlier steps don't fit, then continue without waiting for a reply.
 
-1. Check whether an assumption in [assumptions.md](assumptions.md) already excludes the case, or propose a new or wider assumption that does.
-2. Remove or simplify code so the case cannot arise.
-3. Fix the general rule in the single place responsible for it.
-4. Add a narrow special case only when no simpler general rule can satisfy the requirement, and name the site or pattern it addresses.
+1. Check whether an assumption excludes the case. If appropriate, [propose a change](assumptions.md#adding-or-changing-assumptions).
+2. Remove or simplify code so the problem can't arise.
+3. Fix the general rule where it's defined.
+4. If no simpler rule covers an observed case, add a narrow exception and name the site or pattern it covers.
 
-A real page that Katik mishandles joins the saved pages or listed sites instead of creating a one-off test.
+When Katik mishandles a real page, add it to the private collection of saved pages or list of sites so the existing checks cover it without a one-off test.
 
-Delete code, tests, internal limits, and compatibility layers that do not serve a requirement or optimization direction, or that handle only cases excluded by `assumptions.md`. Either reason is enough to justify deletion. You can also delete a test when another one already catches the same failure mode. Keep cleanup to the area you are changing unless you are asked to clean up the whole repo.
+In the area you're changing, remove code, tests, limits and compatibility layers that serve neither a requirement nor a [performance goal](requirements.md#reach-and-performance). This includes anything that handles only excluded cases. Drop a redundant check when the others independently cover everything it verifies.
 
 ## Code and simplicity
 
-- Keep each invariant in one place, parse external input into typed values where it enters the program, and keep pure decision logic separate from I/O, clocks, and networking.
-- Stick to behavior covered by `requirements.md`. When you add requested behavior, update `requirements.md` to match.
-- Split files along domain or I/O boundaries. A line limit on its own is no reason to break a file apart.
-- Internal limits or timeouts that stop valid work belong in the repo only when they come from a requirement or an outside constraint like an API cap or hardware ceiling.
-- Keep untrusted remote text marked at one output boundary, restrict network access and unsafe code to the network layer, and route unexpected internal errors through one top-level boundary.
-- Fix compiler, clippy, Ruff, and `ty` errors instead of hiding them behind inline ignores or unchecked casts.
-- Do not write or keep custom scripts to enforce the rules in this file, because rules meant to keep code simple should not add tooling of their own.
+- Implement only the behavior in the requirements. Update them when the owner requests new behavior.
+- Keep each invariant in one place. Separate decisions from I/O and clocks so tests can control the order and timing of events.
+- Parse external input into typed values on arrival. Use a single formatter to mark remote text as it leaves Katik.
+- Confine networking and unsafe code to the network layer. That keeps calls to the HTTP client's C API together for review.
+- Handle unexpected errors at the top level so the caller gets a `katik` error and the session can continue.
+- Split files along domain or I/O boundaries. Line count alone doesn't justify a split.
+- Only a requirement or an external constraint such as an API limit justifies a cutoff that stops valid work.
+- Fix compiler, Clippy, Ruff and `ty` errors. Don't hide them with inline ignores or unchecked casts.
+- Don't add or keep scripts to enforce these rules. They'd add more tooling to maintain.
 
-## Verification, reviews, and shipping
+## Verification
 
-- Follow the global `verification` skill to design checks, prune redundant tests, try what you built on real inputs, and keep feedback loops fast. Run checks with `./check` (plus `./check journey`, `./check pages`, `./check chrome`, and `./check reach` as applicable).
-- Run heavy Linux builds, lint, and offline checks on Heaven with the global `heaven` skill and `hvn`. Keep editing, git, light checks, credentials, profiles, saved pages, search history, and private fixtures local. Use a Medium sandbox for parallel Rust builds or browser tests, and keep the Ubuntu 22.04 release target and local or macOS checks separate because a Linux sandbox cannot validate them.
-- Use the global `council` skill for multi-model review when requested or before shipping substantial changes. If review rounds keep expanding the change or repeating similar findings, stop patching and reconsider the assumptions or design before continuing.
-- Keep temporary implementation plans, review logs, and scratch notes out of git, and delete them once the PR merges. During cleanup, remove old tracked plans or notes after moving any owner decisions from them into `requirements.md`, `assumptions.md`, or `AGENTS.md`.
-- The shipping mode defaults to `full-stop`. Under `full-stop`, finish the implementation, checks, and review, then open the PR and wait for the owner before merging. Under `full-send`, merge automatically once checks pass, reviewers approve, and there is no pending owner decision.
+Follow the global `verification` skill to keep feedback fast and judge the shipped program independently on real inputs. Keep exploratory harnesses, planted bugs and scripts that recreate them out of Git.
+
+| Command | When to run | Checks |
+|---|---|---|
+| `./check` | While editing | Lint, types and program logic on controlled inputs |
+| `./check journey` | Before merging | Installed program over MCP against controlled sites and providers on Linux |
+| `./check pages` | After changes to detection or extraction, and before release | Private saved pages on the owner's computer |
+| `./check chrome` | After browser or HTTP client changes, and before release | What a site sees compared with real Chrome |
+| `./check reach` | After changes affecting which pages open, and before release | Live visits from the owner's connection, under the [rules for sweeps](#when-to-ask-the-owner) |
+
+Run heavy Linux builds, lint and offline checks on Heaven with the global `heaven` skill and `hvn`. Use a Medium sandbox for parallel Rust builds or browser tests. Keep editing, Git, light checks and all private data local, including profiles, credentials, saved pages and search history.
+
+### Release platforms
+
+Try the installed tools in all four clients on the owner's computers.
+
+- Check Ubuntu 22.04 separately because builds from newer systems can fail to start there. Confirm that Windows can launch Katik in WSL and read the files it saves.
+- On Linux and native macOS, verify that neither HTTP nor the browser can reach private destinations, including through redirects and requests a page starts. Confirm that the same listener records a known connection before trusting an empty log.
+
+### Release sample
+
+The release check looks for false successes, where Katik calls a page readable but the requested content is missing. Since pages on one site often share a layout, reserve whole sites for release and leave them out of tuning and routine runs.
+
+1. Check that the saved pages are complete, then run `./check pages` on the reserved sites.
+2. Draw 300 pages at random from those Katik called readable. If 1% were false successes, the chance of missing them all would be under 5%.
+3. Mix in failed visits. Give an independent reader the requests and captured pages without Katik's decisions. Ask which pages answered the request.
+4. Score the original 300 without replacing any. Check that callers can read the requested content in Katik's output, including any continuation. Inspect the shortest replies separately to catch empty shells the sample might miss.
+
+One false success fails the check. Otherwise, if any sampled page is too incomplete to judge, the result is inconclusive. After a fix, draw again from fresh sites and report the original and new samples separately.
+
+## Reviews and shipping
+
+Use the global `council` skill when asked or before shipping substantial changes. If successive rounds expand the work or repeat similar findings, stop patching and reconsider the design or assumptions.
+
+You can edit background notes freely, but they don't justify new behavior or tests. Before merging a PR, record any owner decisions it relies on in the requirements, assumptions or this file. Keep temporary plans, review logs and scratch notes out of Git and delete them once the last PR that needs them merges.
+
+By default (`full-stop`), finish implementation, checks and review, then open the PR and wait for the owner before merging. If the owner requests `full-send`, merge once checks pass, reviewers approve and the owner has no pending decisions.
 
 ## When to ask the owner
 
-Make routine engineering choices on your own, including adding a runtime dependency, updating check commands, and reorganizing code.
+Make routine choices yourself, including dependencies, check commands and code organization. If an action would still affect the owner after they reject the PR, ask first unless they requested it. Otherwise keep working until you're done or blocked.
 
-Pause to ask the owner only in two cases.
+A few visits to public pages are routine. Ask before an unrequested full sweep because sites may block the owner's connection. The same rule applies to spending search or model API credit, incurring charges beyond normal use of dev tools, uploading private collections or editing live MCP registrations or user settings.
 
-- You cannot continue, for example because of missing credentials or an account out of credit.
-- The next step is an unrequested action that rejecting the PR would not undo. That includes spending paid search or model API credit on live sweeps, uploading private saved corpora to a remote sandbox, modifying live MCP registrations or user config outside the repo, and charges beyond normal use of dev tools.
-
-Keep working when you need to propose an assumption, change `requirements.md` beyond what was asked, edit policy rules in `AGENTS.md`, or settle a major ambiguity in user-visible behavior. Pick the approach that leaves the simplest codebase, and record any choice affecting user-visible behavior in `requirements.md`.
-
-Complete checks and review, put a direct question for each pending decision at the top of the PR description, and hold the merge for approval even under `full-send`.
+Keep working when you need to propose an assumption, change requirements beyond the request, edit policy here or settle a major ambiguity. Choose the simplest design and record user-visible decisions in the requirements. Finish checks and review, put a direct question for each pending decision at the top of the PR description and wait for approval before merging, even under `full-send`.

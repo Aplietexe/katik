@@ -1,21 +1,27 @@
 # Assumptions
 
-We do not write code or tests for cases that can only happen when one of these assumptions is false. Threat models belong here alongside other operating assumptions.
+We don't write code or tests for cases that can arise only outside these conditions.
 
-## Operating assumptions
+## Local callers
 
-<!-- Callers and threat model, e.g. Local callers and processes on this machine are trusted not to tamper with files or state on purpose. They may still make mistakes, send invalid input, disconnect, or run concurrently. Callers expecting a reply keep reading. -->
-<!-- Environment and hardware, e.g. The disk does not run out of space during a run, the OS can schedule the program while awake, and we exclude power loss and host failure. -->
-<!-- Concurrent failures, e.g. While the program recovers from a fault, no unrelated component fails independently. Normal events such as new requests, cancellations, and expiring deadlines can still happen during recovery. -->
+One person controls the machine. Local programs and agents don't deliberately tamper with Katik or its files. They can still pass on hostile URLs, send invalid requests, run concurrently or disconnect. Callers expecting a reply keep reading so they don't block delivery.
+
+## Sites and providers
+
+When judging whether the requested page arrived, assume sites may resist automation but don't study Katik's rules to fool it. An ordinary site can still return a convincing substitute at the right URL.
+
+For safety and privacy, treat all remote input as hostile, including redirects, scripts, downloads and provider replies.
+
+## The computer
+
+There's room on disk, and the operating system can schedule Katik and its callers while the computer is awake. The machine can be busy or low on memory. We exclude power loss and host failure.
+
+Assume independent local faults come one at a time. A browser crash that interrupts several visits counts as one fault. During recovery, sites and providers can still fail together, callers can start or cancel requests and deadlines can expire.
 
 ## Adding or changing assumptions
 
-Propose a new or wider assumption when work or review turns up a failure case under conditions this project should not have to handle. New or wider assumptions must follow these rules.
+If a case falls outside Katik's intended use, propose excluding that class of cases. Revise an existing assumption if possible. The change must describe the environment, callers or threats and leave every [requirement](requirements.md) intact.
 
-1. State a fact about the environment, callers, or threat model. Coding shortcuts do not belong here.
-2. Rule out a whole class of cases.
-3. Do not rule out anything required by [requirements.md](requirements.md).
+Include the proposal in the PR where the case came up and use it for the rest of that review. Get [owner approval](AGENTS.md#when-to-ask-the-owner) for any unrequested change before merging.
 
-Prefer widening an existing assumption over adding a new one. Put the edit in the same PR where the case came up, and list it at the top of the PR description so the owner sees it first. A proposed assumption applies during the remaining review rounds of that PR. Any unrequested edit here needs owner approval before merging.
-
-If a real case breaks an assumption, tell the owner which one broke and what happened. When the owner decides to support that case, narrow or remove the assumption first, then change the program.
+If an assumption proves false in practice, tell the owner which one and what happened. If the owner wants to support that case, bring it into scope here before changing the program.

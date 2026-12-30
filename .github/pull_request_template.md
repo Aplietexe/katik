@@ -1,11 +1,11 @@
 ## Owner decisions
 
-<!-- Ask any pending questions here. List changes to requirements.md, assumptions.md, or AGENTS.md policy, marking which ones the owner already requested and which need approval before merging. Write "None" if there is nothing to ask or list. -->
+<!-- Ask any pending questions. List changes to requirements.md, assumptions.md or AGENTS.md policy. Mark which the owner requested and which need approval. Write "None" if there's nothing to list or ask. -->
 
 ## Summary
 
-<!-- User-visible behavior before and after the change. -->
+<!-- What changes for the caller? -->
 
 ## Verification
 
-<!-- Checks run, results on real inputs, known limits, and the review summary if a multi-model review ran. -->
+<!-- Describe the checks, results on real inputs and remaining uncertainties. Note skipped or inconclusive checks and summarize any multi-model review. -->
