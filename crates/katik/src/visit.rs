@@ -182,7 +182,9 @@ impl Visitor {
                 };
                 let (who, document) = (method.identity, document.clone());
                 self.browser.render(&self.http, who, document, cookies, until, enough).await.map(|page| {
-                    let (finding, reading) = latest.filter(|_| !page.is_late).unwrap_or_else(|| look(&page));
+                    // Since the last look, time may have run out, or the site may have refused the page its data.
+                    let accepted = latest.filter(|(finding, _)| matches!(finding, Finding::Readable { .. }));
+                    let (finding, reading) = accepted.unwrap_or_else(|| look(&page));
                     (finding, Arrived { document: page.document, reading, rendered: Some(page.html) })
                 })
             }

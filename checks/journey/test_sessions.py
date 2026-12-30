@@ -178,6 +178,8 @@ def test_a_page_that_gets_no_turn_in_the_browser(web: Web, start: Callable[..., 
     raw = katik.open(page.reference, format="raw")
     assert raw.text == SHELL
     assert not raw.notes, "No script has changed this page."
+    web["https://late.example.org/"] = answer(article("Late", "The browser has time again."))
+    assert "The browser has time again." in katik.open("https://late.example.org/").text
 
 
 def test_work_that_outlasts_the_call(web: Web, start: Callable[..., Katik], tmp_path: Path) -> None:

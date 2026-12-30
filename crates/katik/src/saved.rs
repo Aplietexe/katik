@@ -100,7 +100,10 @@ impl Saved {
 
     pub fn ending(&self) -> Ending {
         match (&self.original, &self.failure) {
-            (Some(Original { ended_early: true, .. }), _) => Ending::Partial,
+            (Some(Original { ended_early: true, .. }), _)
+            | (_, Some(Failure::Katik(_) | Failure::Site { reason: Reason::Timeout | Reason::Cut, .. })) => {
+                Ending::Partial
+            }
             (_, Some(_)) => Ending::Failed,
             (_, None) => Ending::Readable,
         }

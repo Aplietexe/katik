@@ -43,6 +43,20 @@ def test_a_page_that_needs_its_scripts(web: Web, katik: Katik) -> None:
     assert "Scripts changed this page after it loaded. auto shows the result." in raw.notes
 
 
+def test_a_page_that_is_refused_its_data(web: Web, katik: Katik) -> None:
+    data = Gate()
+    web["https://spa.example.org/"] = answer(SHELL)
+    web["https://spa.example.org/app.js"] = answer(APP, kind=kind("text/javascript"))
+    web["https://spa.example.org/api/level"] = answer("Slow down.", 429, before_status=data)
+    call = katik.begin("web_open", sources=["https://spa.example.org/"])
+    data.reached()
+    assert call.still_waits_after(2), "The program replied before the page had its data."
+    data.release()
+    page = call.entry()
+    assert page.failure["reason"] == "rate_limit"
+    assert page.failure["stage"] == "rendered page"
+
+
 @pytest.mark.parametrize("text", ["", "<p>Two volunteers read the gauges at nine this morning.</p>"])
 def test_a_login_that_replaces_the_page(web: Web, katik: Katik, text: str) -> None:
     sent = SHELL.replace("></div>", f">{text}</div>")
