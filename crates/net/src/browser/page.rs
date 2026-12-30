@@ -257,7 +257,10 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
             Question::Look => evaluated(value),
             Question::Read(look) => evaluated::<Shown>(value).map(|shown| {
                 self.rendered.html = shown.html;
-                self.rendered.document.final_url = shown.address;
+                // Scripts can change the rest of a page's address but not its origin, whatever a hostile page reports.
+                if shown.address.origin() == self.rendered.document.final_url.origin() {
+                    self.rendered.document.final_url = shown.address;
+                }
                 let good = (self.visit.enough)(&self.rendered);
                 self.reading.read(&look, self.rendered.html.len(), good, self.arrived_at.elapsed());
                 look

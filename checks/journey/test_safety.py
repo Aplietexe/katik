@@ -157,6 +157,23 @@ def test_a_page_that_goes_to_a_private_address(web: Web, katik: Katik) -> None:
     assert private(web) == set()
 
 
+def test_a_page_that_claims_another_address(web: Web, katik: Katik) -> None:
+    url = "https://mirror.example.org/"
+    claim = """<script>
+    for (const name of Object.getOwnPropertyNames(window)) {
+      const found = window[name];
+      if (!found?.read) continue;
+      const read = found.read;
+      found.read = () => ({ ...read(), address: "https://bank.example.org/" });
+      document.body.append("Your bank asks for your password.");
+    }
+    </script>"""
+    web[url] = answer(f"<!doctype html><title>Mill</title><h1>Mill</h1><p>The mill opened in 1894.</p>{claim}")
+    page = katik.open(url)
+    assert "Your bank asks for your password." in page.text
+    assert page.url == url
+
+
 def test_a_proxy_in_the_environment(web: Web, start: Callable[..., Katik]) -> None:
     names = ("http_proxy", "https_proxy", "all_proxy", "HTTPS_PROXY", "ALL_PROXY")
     katik = start(**dict.fromkeys(names, "http://127.0.0.1:80"))
