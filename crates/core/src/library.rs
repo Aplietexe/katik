@@ -9,7 +9,7 @@ use std::{collections::HashMap, time::Duration};
 pub type Now = Duration;
 
 /// How long a complete response answers opens after its last open by URL.
-pub const WINDOW: Duration = Duration::from_secs(15 * 60);
+const WINDOW: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -121,26 +121,21 @@ impl<T> Library<T> {
         self.copies.get(&copy).map(|entry| &entry.content)
     }
 
-    /// Makes room for the files of a copy. Call it after adding one.
+    /// Makes room for the files of a copy. Call it after adding one. The least recently used copies go first, but never
+    /// this one, even if it's over the limit alone.
     pub fn grow(&mut self, copy: CopyId) {
         self.touch(copy);
-        self.make_room();
+        let bytes = |entry: &Entry<T>| (self.bytes)(&entry.content);
+        while self.copies.len() > 1 && self.copies.values().map(bytes).sum::<u64>() > self.limit {
+            let oldest = self.copies.iter().min_by_key(|(_, entry)| entry.used).map(|(copy, _)| *copy);
+            oldest.and_then(|copy| self.copies.remove(&copy));
+        }
     }
 
     fn touch(&mut self, copy: CopyId) {
         self.uses += 1;
         if let Some(entry) = self.copies.get_mut(&copy) {
             entry.used = self.uses;
-        }
-    }
-
-    /// Removes the least recently used copies, but never the last one used, even if it's over the limit alone.
-    fn make_room(&mut self) {
-        while self.copies.len() > 1
-            && self.copies.values().map(|entry| (self.bytes)(&entry.content)).sum::<u64>() > self.limit
-        {
-            let oldest = self.copies.iter().min_by_key(|(_, entry)| entry.used).map(|(copy, _)| *copy);
-            oldest.and_then(|copy| self.copies.remove(&copy));
         }
     }
 }
