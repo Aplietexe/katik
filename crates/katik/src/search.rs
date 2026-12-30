@@ -1,7 +1,5 @@
-//! `web_search`.
-
 use crate::{
-    open::ROOM,
+    open::REPLY_BYTES,
     providers::{Providers, Query, explain},
     saved::Saved,
     session::{Session, mistake},
@@ -9,9 +7,9 @@ use crate::{
 use futures_util::future::join_all;
 use jiff::{Timestamp, ToSpan, tz::Offset};
 use katik_core::{
-    args::Search,
+    args::{MAX_QUERIES, Search},
     listing::{Listing, Remote},
-    ranking::{Date, Hit, merge},
+    ranking::{Hit, merge},
     reference::Place,
     reply::Reply,
 };
@@ -21,19 +19,16 @@ use tokio::{join, time::Instant};
 
 /// How many results a reply shows. Callers have opened 99% of theirs from the first ten.
 const RESULTS: usize = 10;
-/// Four queries of a call fill it. A reply for one doesn't grow, since that would cost tokens without showing more.
-const ROOM_PER_QUERY: usize = ROOM / 4;
-/// Bytes for the reference, the count of results and the path of the file.
-const HEADING: usize = 250;
-/// Bytes of a title. The saved search has all of it.
-const TITLE: usize = 300;
-/// Bytes of excerpts for every result, enough to judge it. The first results share what's left.
-const EXCERPTS: usize = 400;
+const ROOM_PER_QUERY: usize = REPLY_BYTES / MAX_QUERIES;
+const REPLY_HEADING_BYTES: usize = 250;
+const TITLE_BYTES: usize = 300;
+const MIN_EXCERPT_BYTES: usize = 400;
+const MAX_DAYS_TO_A_VALID_DATE: u32 = 700_000;
 
-/// One reply per query, in their order.
 pub async fn search(args: &Search, session: &Session, providers: &Providers, until: Instant) -> Vec<Reply> {
     let today = Offset::UTC.to_datetime(Timestamp::now()).date();
-    let oldest = args.max_age_days.map(|days| before(today, days));
+    let oldest =
+        args.max_age_days.map(|days| today.saturating_sub(i64::from(days.min(MAX_DAYS_TO_A_VALID_DATE)).days()));
     join_all(args.queries.iter().map(async |query| match query {
         Ok(text) => {
             let query = Query { text, sites: &args.sites, today, oldest };
@@ -43,11 +38,6 @@ pub async fn search(args: &Search, session: &Session, providers: &Providers, unt
         Err(problem) => mistake(problem),
     }))
     .await
-}
-
-fn before(today: Date, days: u32) -> Date {
-    // The largest number of days that leaves a year after Christ.
-    today.saturating_sub(i64::from(days.min(700_000)).days())
 }
 
 type Found = Result<Vec<Hit>, Problem>;
@@ -71,8 +61,10 @@ fn answer(session: &Session, query: Query<'_>, open_ai: Found, brave: Found) -> 
         return reply;
     }
     let addresses = hits.iter().map(|hit| hit.address.clone()).collect();
-    let saved = session.save_search(listing(&hits), addresses);
-    write(&hits, &failures, saved.as_deref().map_err(String::as_str))
+    match session.save_search(listing(&hits), addresses) {
+        Ok(saved) => write(&hits, &failures, &saved),
+        Err(problem) => mistake(problem),
+    }
 }
 
 fn report(reply: &mut Reply, failures: &[Failure]) {
@@ -81,31 +73,30 @@ fn report(reply: &mut Reply, failures: &[Failure]) {
     }
 }
 
-/// Every result with all its excerpts.
+pub const RESULT_HEADING_LINES: usize = 3;
+
 fn listing(hits: &[Hit]) -> Listing {
     let mut listing = Listing::default();
     for (number, hit) in (1..).zip(hits) {
-        listing.start_part();
-        listing.push_katik(&introduce(number, hit));
-        // The line break keeps the line of an empty title.
-        listing.push_site(&Remote::new(&format!("{}\n", flat(&hit.title).unmarked())));
+        listing.start_part(&introduce(number, hit));
+        listing.push_site_on_one_line(&hit.title);
         listing.push_site(&address(hit));
         hit.excerpts.iter().for_each(|excerpt| listing.push_site(excerpt));
     }
     listing
 }
 
-/// As many whole results as fit, with the start of their excerpts.
-fn write(hits: &[Hit], failures: &[Failure], saved: Result<&Saved, &str>) -> Reply {
+fn write(hits: &[Hit], failures: &[Failure], saved: &Saved) -> Reply {
     let mut end = Reply::default();
     report(&mut end, failures);
-    let mut left = ROOM_PER_QUERY.saturating_sub(end.len() + HEADING);
+    let mut left = ROOM_PER_QUERY.saturating_sub(end.len() + REPLY_HEADING_BYTES);
     let texts: Vec<String> = hits.iter().map(excerpts).collect();
     let mut shares: Vec<usize> = Vec::new();
     for (hit, text) in hits.iter().zip(&texts).take(RESULTS) {
-        let share = size(text).min(EXCERPTS);
-        let need =
-            size(&introduce(RESULTS, hit)) + TITLE.min(size(hit.title.unmarked())) + size(hit.address.url().as_str());
+        let share = quoted_bytes(text).min(MIN_EXCERPT_BYTES);
+        let need = quoted_bytes(&introduce(RESULTS, hit))
+            + TITLE_BYTES.min(quoted_bytes(hit.title.unmarked()))
+            + quoted_bytes(hit.address.url().as_str());
         if need + share > left && !shares.is_empty() {
             break;
         }
@@ -113,33 +104,22 @@ fn write(hits: &[Hit], failures: &[Failure], saved: Result<&Saved, &str>) -> Rep
         shares.push(share);
     }
     for (share, text) in shares.iter_mut().zip(&texts) {
-        let more = left.min(size(text) - *share);
+        let more = left.min(quoted_bytes(text) - *share);
         *share += more;
         left -= more;
     }
 
     let mut reply = Reply::default();
     let shown = shares.len();
-    let range = format!("Results 1-{shown} of {}.", hits.len());
-    match saved {
-        Ok(saved) => {
-            reply.say(saved.at(Place::Start));
-            let next = saved.text.as_ref().ok().and_then(|listing| NonZeroUsize::new(listing.part_start(shown + 1)?));
-            match next {
-                Some(line) => reply.say(format_args!("{range} Next {}", saved.at(Place::Line(line)))),
-                None => reply.say(range),
-            }
-        }
-        Err(_) => reply.say(range),
-    }
+    let next = saved.text.as_ref().ok().and_then(|listing| NonZeroUsize::new(listing.part_start(shown + 1)?));
+    let next = next.map(|line| format!(" Next {}", saved.at(Place::Line(line)))).unwrap_or_default();
+    reply.say(saved.at(Place::Start));
+    reply.say(format_args!("Results 1-{shown} of {}.{next}", hits.len()));
     report(&mut reply, failures);
-    match saved {
-        Ok(saved) => saved.locate(&mut reply, &saved.file),
-        Err(problem) => reply.say(problem),
-    }
+    saved.locate(&mut reply, &saved.auto_file);
     for ((number, hit), (share, text)) in (1..).zip(hits).zip(shares.iter().zip(&texts)) {
         reply.say(introduce(number, hit));
-        reply.quote_flat(&Remote::new(&clip(flat(&hit.title).unmarked(), TITLE)));
+        reply.quote_flat(&Remote::new(&clip(flat(&hit.title).unmarked(), TITLE_BYTES)));
         reply.quote(&address(hit));
         reply.quote(&Remote::new(&clip(text, *share)));
     }
@@ -169,14 +149,12 @@ fn excerpts(hit: &Hit) -> String {
     hit.excerpts.iter().map(Remote::unmarked).collect::<Vec<_>>().join("\n")
 }
 
-/// How many bytes a text takes with a mark and a line break around each line.
-fn size(text: &str) -> usize {
+fn quoted_bytes(text: &str) -> usize {
     text.len() + 1 + text.lines().count()
 }
 
-/// The start of a text that takes at most `room` bytes when quoted. An ellipsis shows that the saved search has more.
 fn clip(text: &str, room: usize) -> String {
-    if size(text) <= room {
+    if quoted_bytes(text) <= room {
         return text.to_owned();
     }
     let mut end = 0;
@@ -197,7 +175,11 @@ fn clip(text: &str, room: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use katik_core::{args::Address, ranking::When};
+    use crate::saved::tests::page;
+    use katik_core::{
+        args::Address,
+        ranking::{Date, When},
+    };
     use proptest::prelude::*;
 
     fn hit(number: usize, dates: &[(i16, u16)], title: &str, excerpts: &[String]) -> Hit {
@@ -212,6 +194,16 @@ mod tests {
         }
     }
 
+    fn told(hits: &[Hit], failures: &[Failure]) -> String {
+        let directory = tempfile::tempdir().expect("a directory");
+        let mut saved = page(directory.path(), 4);
+        saved.text = Ok(listing(hits));
+        let reply = write(hits, failures, &saved).into_text();
+        let (before, after) = reply.split_once("Saved ").expect("a saved file");
+        let after = after.split_once('\n').expect("results").1;
+        format!("{}{after}", before.strip_prefix("p4-k7qm\n").expect("a reference"))
+    }
+
     #[test]
     fn results_show_their_dates_and_provider_errors() {
         let text = ["One\nResult 9. No date.".to_owned(), "Two".to_owned()];
@@ -221,13 +213,11 @@ mod tests {
             hit(3, &[(2018, 22), (2026, 0)], "Mill", &[]),
             hit(4, &[], "Lock", &[]),
         ];
-        let failures = [("Brave", Problem::Refused { status: 429, message: Remote::new("Slow down") })];
-        let reply = write(&hits, &failures, Err("Katik couldn't save the search: disk full."));
+        let failures = [("Brave", Problem::Refused { status: 429, message: Some(Remote::new("Slow down")) })];
         let expected = "\
 Results 1-4 of 4.
 Brave failed: it returned status 429.
 |Slow down
-Katik couldn't save the search: disk full.
 Result 1. Published or updated 2026-12-08.
 |River survey
 |https://site1.example/
@@ -244,7 +234,7 @@ Result 4. No date.
 |Lock
 |https://site4.example/
 ";
-        assert_eq!(reply.into_text(), expected);
+        assert_eq!(told(&hits, &failures), expected);
         let listing = listing(&hits);
         assert_eq!([2, 4].map(|part| listing.part_start(part)), [Some(7), Some(13)]);
         assert_eq!(listing.file().lines().nth(3), Some("|One"));
@@ -267,16 +257,15 @@ Result 4. No date.
             let hits: Vec<Hit> = (1..).zip(&sizes)
                 .map(|(n, sizes)| hit(n, &[(2020, 5), (2026, 0)], &"t".repeat(title), &sizes.iter().map(words).collect::<Vec<_>>()))
                 .collect();
-            let text = write(&hits, &[("OpenAI", Problem::Timeout)], Err("no")).into_text();
-            prop_assert!(text.len() <= ROOM_PER_QUERY, "{} bytes", text.len());
+            let text = told(&hits, &[("OpenAI", Problem::Timeout)]);
+            prop_assert!(text.len() + 100 <= ROOM_PER_QUERY, "{} bytes", text.len());
             let shown = text.lines().filter(|line| line.starts_with("Result ")).count();
             let range = format!("Results 1-{shown} of {}.", hits.len());
-            prop_assert_eq!(text.lines().next(), Some(range.as_str()));
+            prop_assert!(text.starts_with(&range));
             for number in 1..=shown {
                 let address = format!("|https://site{number}.example/");
                 prop_assert!(text.lines().any(|line| line == address));
             }
-            // A result is left out only when the reply is nearly full.
             prop_assert!(shown == hits.len().min(RESULTS) || text.len() + 1_300 > ROOM_PER_QUERY);
         }
     }

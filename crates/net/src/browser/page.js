@@ -1,6 +1,6 @@
 // Runs in front of every document's own scripts. Tells Katik what the page is still up to, and answers questions about
 // the browser like the identity that makes its requests.
-((name, identity) => {
+((unguessableGlobal, navigatorProperties) => {
   const { apply } = Reflect;
   const setTimeout = window.setTimeout.bind(window);
   // A proxy looks like the function behind it, except in text.
@@ -48,11 +48,9 @@
   replace(window, "requestIdleCallback", (original, self, [callback]) => apply(original, self, [callback, { timeout: 1 }]));
 
   const timers = new Map();
-  // A timer or connection that a timer starts carries on its work. `ran` is what that timer has seen of the news.
   let running = null;
-  const carry = ran => {
-    const task = (running = { ran });
-    // After this task and its promises.
+  const passOn = newsSeen => {
+    const task = (running = { newsSeen });
     setTimeout(() => {
       if (running === task) running = null;
     });
@@ -62,14 +60,14 @@
       const [callback, ...rest] = args;
       if (typeof callback !== "function") return apply(original, self, args);
       const wait = delay(rest[0]);
-      const timer = { due: performance.now() + wait, ran: running ? running.ran : -1 };
+      const timer = { due: performance.now() + wait, newsSeen: running ? running.newsSeen : -1 };
       const id = apply(original, self, [
         function (...values) {
           if (repeats) timer.due = performance.now() + wait;
           else timers.delete(id);
-          if (timer.ran < 0) lately = performance.now();
-          timer.ran = news;
-          carry(news);
+          if (timer.newsSeen < 0) lately = performance.now();
+          timer.newsSeen = news;
+          passOn(news);
           return apply(callback, this, values);
         },
         ...rest,
@@ -88,19 +86,18 @@
   watch("requestAnimationFrame", "cancelAnimationFrame", () => 0, false);
   watch("requestIdleCallback", "cancelIdleCallback", () => 0, false);
 
-  // Workers that haven't answered yet, and connections that haven't failed yet. How long they take is anyone's guess.
   const silent = new Set();
   const follow = (kind, answers) => {
     window[kind] = cover(window[kind], {
       construct(original, args, target) {
         const other = Reflect.construct(original, args, target);
-        const ran = running ? running.ran : -1;
+        const newsSeen = running ? running.newsSeen : -1;
         silent.add(other);
         for (const answer of answers) {
           other.addEventListener(answer, () => {
             silent.delete(other);
             // Connections always fail, and pages that dial again never stop.
-            if (kind === "WebSocket") carry(ran);
+            if (kind === "WebSocket") passOn(newsSeen);
             else progress();
           });
         }
@@ -148,7 +145,7 @@
     note(observer.takeRecords());
     const now = performance.now();
     const waits = [...timers.values()]
-      .filter(timer => timer.ran !== news || (!good && timer.due < lately + 1000))
+      .filter(timer => timer.newsSeen !== news || (!good && timer.due < lately + 1000))
       .map(timer => Math.max(0, Math.ceil(timer.due - now)));
     if (silent.size) waits.push(100);
     return { changes, waits };
@@ -158,14 +155,12 @@
   const escape = text => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const read = () => {
     const shadow = host => host.shadowRoot || shadows.get(host);
-    // Every element with a shadow tree, a slot or a noscript somewhere below it. The browser can write out the others.
-    const special = new Set();
+    const writtenByHand = new Set();
     const mark = node => {
-      for (; node && !special.has(node); node = node.parentNode || node.host) special.add(node);
+      for (; node && !writtenByHand.has(node); node = node.parentNode || node.host) writtenByHand.add(node);
     };
     const search = root => {
       for (const element of root.querySelectorAll("*")) {
-        // Scripts did run.
         if (element.localName === "noscript") mark(element);
         const inside = shadow(element);
         if (inside) {
@@ -179,7 +174,7 @@
     const write = node => {
       if (node.nodeType === Node.TEXT_NODE) return escape(node.data);
       if (node.nodeType !== Node.ELEMENT_NODE) return "";
-      if (!special.has(node)) return node.outerHTML;
+      if (!writtenByHand.has(node)) return node.outerHTML;
       if (node.localName === "noscript") return "";
       let children = (shadow(node) || node).childNodes;
       if (node.localName === "slot") {
@@ -193,13 +188,13 @@
     const root = document.documentElement;
     return { html: root ? "<!DOCTYPE html>" + write(root) : "", address: location.href };
   };
-  Object.defineProperty(window, name, { value: { look, read } });
+  Object.defineProperty(window, unguessableGlobal, { value: { look, read } });
 
   const tell = (object, key, value) => {
     const { get, ...rest } = Object.getOwnPropertyDescriptor(object, key);
     Object.defineProperty(object, key, { ...rest, get: cover(get, { apply: () => value }) });
   };
-  const { brands, versions, ...plain } = identity;
+  const { brands, versions, ...plain } = navigatorProperties;
   for (const key in plain) tell(Navigator.prototype, key, plain[key]);
   if (!brands) return tell(Navigator.prototype, "userAgentData", undefined);
   const data = Object.getPrototypeOf(navigator.userAgentData);

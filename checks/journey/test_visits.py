@@ -1,5 +1,3 @@
-"""How Katik gets a page that a plain request doesn't give."""
-
 import hashlib
 import json
 import re
@@ -30,10 +28,10 @@ def test_a_page_that_needs_its_scripts(web: Web, katik: Katik) -> None:
     level = json.dumps({"text": "".join(f"<p>{p}</p>" for p in ("The gauge read 41 metres.", *PROSE))})
     web["https://spa.example.org/"] = lambda _: answer(SHELL.replace("VISIT", f"visit-{next(visits)}"))
     web["https://spa.example.org/app.js"] = answer(APP, kind=kind("text/javascript"))
-    web["https://spa.example.org/api/level"] = answer(level, kind="application/json", before=data)
+    web["https://spa.example.org/api/level"] = answer(level, kind="application/json", before_status=data)
     call = katik.begin("web_open", sources=["https://spa.example.org/"])
     data.reached()
-    assert call.waits(3), "The program replied before the page had its data."
+    assert call.still_waits_after(3), "The program replied before the page had its data."
     data.release()
     page = call.entry()
     assert "The gauge read 41 metres." in page.text
@@ -81,8 +79,6 @@ for (let nonce = 0; ; nonce++) {
 
 
 def guarded(web: Web, host: str, value: str, for_katik: Answer | None = None) -> None:
-    """A site that lets a visitor in after a calculation in its browser. It can answer Katik's own name differently."""
-
     def pages(request: Request) -> Answer:
         if for_katik and request.agent == "Katik":
             return for_katik
@@ -110,7 +106,6 @@ def test_a_check_that_clears_by_itself(web: Web, start: Callable[[], Katik]) -> 
     assert "Welcome to https://git.example.org/notes/1" in page.text
     assert page.url == "https://git.example.org/notes/1"
 
-    # The pass opens the next page of the same host at once, and only in this session.
     assert "notes/2" in first.open("https://git.example.org/notes/2").text
     assert ["secret-pass-1" in r.headers.get("cookie", "") for r in web.seen("https://git.example.org/notes/2")] == [
         True
@@ -160,11 +155,7 @@ def agents(web: Web, url: str) -> list[str]:
     return [request.agent for request in web.seen(url)]
 
 
-def learns(web: Web, katik: Katik, site: str, agent: str) -> bool:
-    """Whether later pages of the site start with this identity.
-
-    Katik notes what worked just after it answers, so the very next page can come too early.
-    """
+def eventually_starts_with(web: Web, katik: Katik, site: str, agent: str) -> bool:
     for _ in range(5):
         url = f"{site}/later/{len(web.requests)}"
         web[url] = only_for(agent)
@@ -181,18 +172,16 @@ def test_a_site_that_accepts_one_identity(web: Web, start: Callable[[], Katik]) 
     first, second = start(), start()
     assert "Bread costs 3 euros" in first.open(f"{shop}/0").text
     assert agents(web, f"{shop}/0") == ["Chrome", "Katik"]
-    # Another host says nothing about this one.
     assert "Bread costs 3 euros" in first.open(f"{market}/0").text
     assert agents(web, f"{market}/0") == ["Chrome", "Katik"]
-    assert learns(web, first, shop, "Katik")
+    assert eventually_starts_with(web, first, shop, "Katik")
     web[f"{shop}/1"] = only_for("Katik")
     assert "Bread costs 3 euros" in second.open(f"{shop}/1").text
     assert agents(web, f"{shop}/1") == ["Katik"], "Another session starts with what worked."
-    # The site changes its mind.
     web[f"{shop}/2"] = only_for("Chrome")
     assert "Bread costs 3 euros" in second.open(f"{shop}/2").text
     assert agents(web, f"{shop}/2") == ["Katik", "Chrome"]
-    assert learns(web, second, shop, "Chrome")
+    assert eventually_starts_with(web, second, shop, "Chrome")
 
 
 def test_a_site_that_refuses_everybody(web: Web, katik: Katik) -> None:

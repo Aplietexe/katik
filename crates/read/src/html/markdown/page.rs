@@ -1,220 +1,177 @@
-//! Puts blocks on lines.
-
 use super::inline::{self, Inline};
-use super::outline::{Kind, Outline, RUNNING, Step, Walk};
+use super::outline::{Kind, MIN_RUNNING_CHARACTERS, Outline, Step, Walk};
 use super::{sentences, table};
 use std::borrow::Cow;
 
-/// Lists and quotes nested deeper look like the last of these levels.
-const DEEPEST: usize = 16;
-/// Text that merged cells may repeat on a page, in bytes.
-const REPEATS: usize = 1 << 20;
-/// Cells up to this length share a line when their table is only layout.
-const SHORT_CELL: usize = 200;
+const DEEPEST_CONTEXT: usize = 16;
+const SHORT_CELL_CHARACTERS: usize = 200;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Gap {
-    /// The next line.
-    Line,
-    /// The next line, or an empty line if one side is running text.
-    Block,
-    /// An empty line, except between two links.
-    Paragraph,
-    /// An empty line.
-    Section,
+    #[default]
+    NextLine,
+    EmptyLineIfRunningText,
+    EmptyLineExceptBetweenLinks,
+    EmptyLine,
 }
 
 enum Context {
     Quote,
-    /// The marker is still unwritten if it's set. Later lines get spaces.
-    Indent {
-        marker: Option<String>,
-        width: usize,
-    },
+    Indent { unwritten_marker: Option<String>, width: usize },
 }
 
-/// A link around blocks goes on their heading, or on their first line if they have none.
 struct BlockLink {
     address: String,
     on_heading: bool,
 }
 
+#[derive(Default)]
 pub struct Page {
-    text: String,
+    pub text: String,
     line: Inline,
     contexts: Vec<Context>,
-    /// Contexts deeper than `DEEPEST`.
-    buried: usize,
-    /// Contexts that have lasted since the last line.
-    lasting: usize,
+    unbroken_contexts: usize,
     gap: Gap,
-    /// How much of the last lines was outside links.
-    last_prose: usize,
+    last_characters_outside_links: usize,
     after_heading: bool,
-    /// Text of a term that its definition may join.
-    term: bool,
-    /// Length of the line that the next block continues, after a term.
-    joined: Option<usize>,
-    link: Option<BlockLink>,
-    repeats: usize,
+    definition_may_join: bool,
+    joined_at: Option<usize>,
+    unwritten_link: Option<BlockLink>,
 }
 
 impl Page {
-    pub fn new() -> Self {
-        Self {
-            text: String::new(),
-            line: Inline::default(),
-            contexts: Vec::new(),
-            buried: 0,
-            lasting: 0,
-            gap: Gap::Line,
-            last_prose: 0,
-            after_heading: false,
-            term: false,
-            joined: None,
-            link: None,
-            repeats: REPEATS,
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.text.is_empty()
-    }
-
-    pub fn into_text(self) -> String {
-        self.text
-    }
-
-    /// Adds nodes, except those in `leave_out`, which is in ascending order.
     pub fn add(&mut self, outline: &Outline, nodes: std::ops::Range<usize>, leave_out: &[usize]) {
         let mut walk = Walk::new(outline, nodes);
         while let Some(step) = walk.next() {
             if let Step::Enter(node) = step
                 && leave_out.binary_search(&node).is_ok()
             {
-                self.end_line(Gap::Paragraph);
-                walk.pass();
-            } else if !inline::write(&mut self.line, outline, &mut walk, &step) {
+                self.end_line(Gap::EmptyLineExceptBetweenLinks);
+                walk.skip_subtree();
+            } else if !inline::write_if_inline(&mut self.line, outline, &mut walk, &step) {
                 match step {
                     Step::Enter(node) => self.enter(outline, node, &mut walk),
                     Step::Leave(node) => self.leave(outline, node),
                 }
             }
         }
-        self.end_line(Gap::Paragraph);
+        self.end_line(Gap::EmptyLineExceptBetweenLinks);
     }
 
     pub fn rule(&mut self) {
-        const RULE: &str = "---";
-        self.end_line(Gap::Section);
-        if !self.is_empty() && self.text.lines().next_back() != Some(RULE) {
-            self.put([RULE], 0);
-            self.gap = Gap::Section;
+        self.end_line(Gap::EmptyLine);
+        if !self.text.is_empty() && !self.text.ends_with("\n---\n") {
+            self.put(["---"], 0);
+            self.gap = Gap::EmptyLine;
         }
     }
 
     fn enter(&mut self, outline: &Outline, node: usize, walk: &mut Walk<'_>) {
         match &outline.nodes[node].kind {
-            Kind::LineBreak if self.line.so_far().ends_with('\n') => self.end_line(Gap::Paragraph),
+            Kind::LineBreak if self.line.so_far().ends_with('\n') => self.end_line(Gap::EmptyLineExceptBetweenLinks),
             Kind::LineBreak => self.line.line_break(),
             Kind::Rule => self.rule(),
             Kind::Heading(level) => {
-                self.end_line(Gap::Section);
+                self.end_line(Gap::EmptyLine);
                 self.heading(*level, inline::one_line(outline, node, " "));
-                walk.pass();
+                walk.skip_subtree();
             }
             Kind::Preformatted { language, text, links } => {
-                self.end_line(Gap::Section);
+                self.end_line(Gap::EmptyLine);
                 self.preformatted(language, text, links);
-                walk.pass();
+                walk.skip_subtree();
             }
             Kind::Quote => {
-                self.end_line(Gap::Section);
+                self.end_line(Gap::EmptyLine);
                 self.push(Context::Quote);
             }
-            Kind::List => self.end_line(Gap::Paragraph),
+            Kind::List => self.end_line(Gap::EmptyLineExceptBetweenLinks),
             Kind::Item(marker) => {
-                self.end_line(Gap::Line);
-                self.push(Context::Indent { marker: Some(marker.clone()), width: marker.len() });
+                self.end_line(Gap::NextLine);
+                self.push(Context::Indent { unwritten_marker: Some(marker.clone()), width: marker.len() });
             }
-            Kind::Term => self.end_line(Gap::Line),
+            Kind::Term => self.end_line(Gap::NextLine),
             Kind::Definition => {
-                if std::mem::take(&mut self.term) {
+                let joins = std::mem::take(&mut self.definition_may_join);
+                if joins {
                     self.line.attach(if self.line.so_far().ends_with([':', '：']) { " " } else { ": " });
-                    self.joined = Some(self.line.so_far().len());
-                    self.push(Context::Indent { marker: Some(String::new()), width: 2 });
+                    self.joined_at = Some(self.line.so_far().len());
                 } else {
-                    self.end_line(Gap::Line);
-                    self.push(Context::Indent { marker: None, width: 2 });
+                    self.end_line(Gap::NextLine);
                 }
+                self.push(Context::Indent { unwritten_marker: joins.then(String::new), width: 2 });
             }
-            Kind::Table { .. } => {
-                self.end_line(if outline.is_data_table(node) { Gap::Section } else { Gap::Paragraph });
-                if outline.is_data_table(node) {
-                    self.table(outline, node);
-                    walk.pass();
+            Kind::Table { .. } if table::is_data(outline, node) => {
+                self.end_line(Gap::EmptyLine);
+                let lines = table::lines(outline, node);
+                if !lines.is_empty() {
+                    self.put(lines, 0);
                 }
+                self.gap = Gap::EmptyLine;
+                walk.skip_subtree();
             }
+            Kind::Table { .. } => self.end_line(Gap::EmptyLineExceptBetweenLinks),
             Kind::Row { .. } => {
-                self.end_line(Gap::Line);
+                self.end_line(Gap::NextLine);
                 if let Some(line) = short_row(outline, node) {
                     self.put([line], 0);
-                    walk.pass();
+                    walk.skip_subtree();
                 }
             }
-            Kind::Paragraph => self.start_block(Gap::Paragraph),
+            Kind::Paragraph => self.start_block(Gap::EmptyLineExceptBetweenLinks),
             Kind::LinkedBlocks(address) => {
-                self.start_block(Gap::Block);
-                self.link = Some(BlockLink { address: address.clone(), on_heading: outline.has_heading(node) });
+                self.start_block(Gap::EmptyLineIfRunningText);
+                self.unwritten_link = Some(BlockLink {
+                    address: address.clone(),
+                    on_heading: outline.heading_levels(node).next().is_some(),
+                });
             }
-            _ => self.start_block(Gap::Block),
+            _ => self.start_block(Gap::EmptyLineIfRunningText),
         }
     }
 
     fn leave(&mut self, outline: &Outline, node: usize) {
         match &outline.nodes[node].kind {
             Kind::LineBreak | Kind::Rule | Kind::Heading(_) | Kind::Preformatted { .. } => {}
-            Kind::Term => self.term = !self.line.so_far().is_empty(),
+            Kind::Term => self.definition_may_join = !self.line.so_far().is_empty(),
             Kind::Quote => {
-                self.end_line(Gap::Section);
+                self.end_line(Gap::EmptyLine);
                 self.pop();
             }
             Kind::Item(_) | Kind::Definition => {
-                self.end_line(Gap::Line);
+                self.end_line(Gap::NextLine);
                 self.pop();
             }
-            Kind::Row { .. } => self.end_line(Gap::Line),
-            Kind::List | Kind::Table { .. } => self.end_line(Gap::Paragraph),
-            Kind::Paragraph => self.end_block(Gap::Paragraph),
+            Kind::Row { .. } => self.end_line(Gap::NextLine),
+            Kind::List | Kind::Table { .. } => self.end_line(Gap::EmptyLineExceptBetweenLinks),
+            Kind::Paragraph => self.end_line_unless_marker(Gap::EmptyLineExceptBetweenLinks),
             Kind::LinkedBlocks(_) => {
-                self.end_line(Gap::Block);
-                if let Some(link) = self.link.take() {
+                self.end_line(Gap::EmptyLineIfRunningText);
+                if let Some(link) = self.unwritten_link.take() {
                     self.put([format!("<{}>", link.address)], 0);
                 }
             }
-            _ => self.end_block(Gap::Block),
+            _ => self.end_line_unless_marker(Gap::EmptyLineIfRunningText),
         }
     }
 
-    /// Ends the line before a block, unless the block is the definition that the line waits for.
     fn start_block(&mut self, gap: Gap) {
-        if self.joined != Some(self.line.so_far().len()) {
-            self.end_block(gap);
+        if self.joined_at != Some(self.line.so_far().len()) {
+            self.end_line_unless_marker(gap);
         }
     }
 
-    /// Ends the line, unless it's only a number or a bullet for the next block.
-    fn end_block(&mut self, gap: Gap) {
+    fn end_line_unless_marker(&mut self, gap: Gap) {
         let text = self.line.so_far();
         if !is_marker(text) {
             self.end_line(gap);
             return;
         }
-        let written = self.contexts.iter().rev().find_map(|context| match context {
-            Context::Indent { marker, .. } => marker.as_deref(),
+        let marker_of_item = self.contexts.iter().rev().find_map(|context| match context {
+            Context::Indent { unwritten_marker, .. } => unwritten_marker.as_deref(),
             Context::Quote => None,
         });
-        if written.is_some_and(|marker| marker.trim_end() == text || marker == "- " && is_bullet(text)) {
+        if marker_of_item.is_some_and(|marker| marker.trim_end() == text || marker == "- " && is_bullet(text)) {
             self.line.take();
         } else {
             self.line.text(" ");
@@ -222,16 +179,16 @@ impl Page {
     }
 
     fn end_line(&mut self, gap: Gap) {
-        (self.term, self.joined) = (false, None);
+        (self.definition_may_join, self.joined_at) = (false, None);
         if let Some(paragraph) = self.line.take() {
             let mut lines: Vec<Cow<'_, str>> = sentences::lines(&paragraph).into_iter().map(Cow::Borrowed).collect();
-            if let Some(link) = self.link.take_if(|link| !link.on_heading) {
+            if let Some(link) = self.unwritten_link.take_if(|link| !link.on_heading) {
                 lines[0] = inline::link(&lines[0], &link.address).into();
             }
-            for line in lines.iter_mut().filter(|line| changes_meaning(line)) {
+            for line in lines.iter_mut().filter(|line| reads_as_heading_or_fence(line)) {
                 line.to_mut().insert(0, '\\');
             }
-            self.put(&lines, paragraph.prose);
+            self.put(&lines, paragraph.characters_outside_links);
         }
         self.gap = self.gap.max(gap);
     }
@@ -240,7 +197,7 @@ impl Page {
         if text.is_empty() {
             return;
         }
-        let text = match self.link.take() {
+        let text = match self.unwritten_link.take() {
             Some(link) => inline::link(&text, &link.address),
             None => text,
         };
@@ -249,50 +206,28 @@ impl Page {
     }
 
     fn preformatted(&mut self, language: &str, text: &str, links: &[(String, String)]) {
-        let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-        let fence = "`".repeat(longest.max(2) + 1);
+        let fence = crate::fence(text, 3);
         self.put([format!("{fence}{language}").as_str()].into_iter().chain(text.lines()).chain([fence.as_str()]), 0);
         for (text, address) in links {
             self.put([format!("- {}", inline::link(text, address))], 0);
         }
-        self.gap = Gap::Section;
+        self.gap = Gap::EmptyLine;
     }
 
-    fn table(&mut self, outline: &Outline, table: usize) {
-        for node in table + 1..outline.nodes[table].end {
-            match outline.nodes[node].kind {
-                Kind::Caption => {
-                    let caption = inline::one_line(outline, node, " ");
-                    if !caption.is_empty() {
-                        self.put([caption], 0);
-                    }
-                }
-                Kind::Row { .. } => break,
-                _ => {}
-            }
-        }
-        let lines = table::lines(outline, table, &mut self.repeats);
-        if !lines.is_empty() {
-            self.put(lines, 0);
-        }
-        self.gap = Gap::Section;
-    }
-
-    /// Adds lines after the gap that the blocks around them asked for. `prose` is how much of them is outside links.
-    fn put(&mut self, lines: impl IntoIterator<Item = impl AsRef<str>>, prose: usize) {
-        let starts_item = self
-            .contexts
-            .iter()
-            .any(|context| matches!(context, Context::Indent { marker: Some(marker), .. } if !marker.is_empty()));
-        let apart = match self.gap {
-            Gap::Line => false,
-            Gap::Block => prose.max(self.last_prose) >= RUNNING,
-            Gap::Paragraph => prose.max(self.last_prose) > 0,
-            Gap::Section => true,
+    fn put(&mut self, lines: impl IntoIterator<Item = impl AsRef<str>>, characters_outside_links: usize) {
+        let starts_item = self.contexts.iter().any(
+            |context| matches!(context, Context::Indent { unwritten_marker: Some(marker), .. } if !marker.is_empty()),
+        );
+        let most_characters_outside_links = characters_outside_links.max(self.last_characters_outside_links);
+        let needs_empty_line = match self.gap {
+            Gap::NextLine => false,
+            Gap::EmptyLineIfRunningText => most_characters_outside_links >= MIN_RUNNING_CHARACTERS,
+            Gap::EmptyLineExceptBetweenLinks => most_characters_outside_links > 0,
+            Gap::EmptyLine => true,
         };
-        if apart && !starts_item && !self.after_heading && !self.text.is_empty() {
+        if needs_empty_line && !starts_item && !self.after_heading && !self.text.is_empty() {
             let end = self.text.len();
-            for context in &self.contexts[..self.lasting] {
+            for context in &self.contexts[..self.unbroken_contexts] {
                 context.indent(&mut self.text);
             }
             self.text.truncate(end + self.text[end..].trim_end().len());
@@ -301,8 +236,8 @@ impl Page {
         for line in lines {
             for context in &mut self.contexts {
                 match context {
-                    Context::Indent { marker, .. } if marker.is_some() => {
-                        self.text.push_str(&marker.take().unwrap_or_default());
+                    Context::Indent { unwritten_marker, .. } if unwritten_marker.is_some() => {
+                        self.text.push_str(&unwritten_marker.take().unwrap_or_default());
                     }
                     context => context.indent(&mut self.text),
                 }
@@ -310,27 +245,20 @@ impl Page {
             self.text.push_str(line.as_ref());
             self.text.push('\n');
         }
-        self.gap = Gap::Line;
-        self.last_prose = prose;
+        self.gap = Gap::NextLine;
+        self.last_characters_outside_links = characters_outside_links;
         self.after_heading = false;
-        self.lasting = self.contexts.len();
+        self.unbroken_contexts = self.contexts.len();
     }
 
     fn push(&mut self, context: Context) {
-        if self.contexts.len() < DEEPEST {
-            self.contexts.push(context);
-        } else {
-            self.buried += 1;
-        }
+        let too_deep = self.contexts.len() >= DEEPEST_CONTEXT;
+        self.contexts.push(if too_deep { Context::Indent { unwritten_marker: None, width: 0 } } else { context });
     }
 
     fn pop(&mut self) {
-        if self.buried > 0 {
-            self.buried -= 1;
-        } else {
-            self.contexts.pop();
-            self.lasting = self.lasting.min(self.contexts.len());
-        }
+        self.contexts.pop();
+        self.unbroken_contexts = self.unbroken_contexts.min(self.contexts.len());
     }
 }
 
@@ -343,7 +271,6 @@ impl Context {
     }
 }
 
-/// `•`, `1.`, `(a)`, `iv)` or `[3]`.
 fn is_marker(text: &str) -> bool {
     const LONGEST: usize = 8;
     let inner = text.trim_start_matches(['(', '[']).trim_end_matches(['.', ')', ']']);
@@ -358,29 +285,16 @@ fn is_bullet(text: &str) -> bool {
     matches!(text, "•" | "◦" | "▪" | "‣" | "·" | "●" | "○" | "■" | "–" | "-" | "*")
 }
 
-/// Text that would look like a heading or turn everything after it into code.
-fn changes_meaning(line: &str) -> bool {
+fn reads_as_heading_or_fence(line: &str) -> bool {
     line.starts_with('#') && line.trim_start_matches('#').starts_with(' ') || line.starts_with("```")
 }
 
-/// A row of a layout table stays on one line if its cells are short. It may be a label with its value.
 fn short_row(outline: &Outline, row: usize) -> Option<String> {
-    let mut cells = Vec::new();
-    let mut at = row + 1;
-    while at < outline.nodes[row].end {
-        if matches!(outline.nodes[at].kind, Kind::Cell { .. }) {
-            if outline.is_heavy(at) || outline.text(at) > SHORT_CELL {
-                return None;
-            }
-            if outline.text(at) > 0 {
-                cells.push(at);
-            }
-            at = outline.nodes[at].end;
-        } else {
-            at += 1;
-        }
+    let cells: Vec<usize> = outline.outermost(row, |kind| matches!(kind, Kind::Cell { .. })).collect();
+    if cells.iter().any(|cell| outline.overflows_a_cell(*cell) || outline.characters(*cell) > SHORT_CELL_CHARACTERS) {
+        return None;
     }
-    let texts: Vec<String> =
-        cells.iter().map(|cell| inline::cell(outline, *cell)).filter(|text| !text.is_empty()).collect();
+    let texts = cells.into_iter().filter(|cell| outline.characters(*cell) > 0).map(|cell| inline::cell(outline, cell));
+    let texts: Vec<String> = texts.filter(|text| !text.is_empty()).collect();
     (texts.len() > 1).then(|| texts.join(" | "))
 }

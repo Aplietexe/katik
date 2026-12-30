@@ -1,12 +1,8 @@
-//! Tool inputs, validated before anything is contacted.
-//!
 //! `Err` from a `parse` rejects the whole call. An error inside `sources` or `queries` concerns that item alone.
 
 use crate::reference::Reference;
-use std::num::NonZeroUsize;
 use url::Url;
 
-/// An HTTP or HTTPS address with a host and without a user name or password.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Address(Url);
 
@@ -37,6 +33,8 @@ impl Address {
     }
 }
 
+pub const MAX_SOURCES: usize = 4;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
     Address(Address),
@@ -52,9 +50,8 @@ impl Source {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
-    #[default]
     Auto,
     Raw,
     Image,
@@ -69,36 +66,28 @@ pub struct Open {
 }
 
 impl Open {
-    pub fn parse(
-        sources: &[String],
-        max_lines: Option<i64>,
-        format: Option<Format>,
-        refresh: Option<bool>,
-    ) -> Result<Self, String> {
+    pub fn parse(sources: &[String], max_lines: Option<i64>, format: Format, refresh: bool) -> Result<Self, String> {
         Ok(Self {
             sources: parse_sources(sources)?,
             max_lines: match max_lines {
                 None => 200,
-                Some(n) => usize::try_from(n)
-                    .ok()
-                    .and_then(NonZeroUsize::new)
-                    .ok_or("max_lines must be a positive integer.")?
-                    .get(),
+                Some(n) => usize::try_from(n).ok().filter(|n| *n > 0).ok_or("max_lines must be a positive integer.")?,
             },
-            format: format.unwrap_or_default(),
-            refresh: refresh.unwrap_or(false),
+            format,
+            refresh,
         })
     }
 }
 
 /// Lower-case host names. A name covers its subdomains.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sites {
-    #[default]
     All,
     Only(Vec<String>),
     Except(Vec<String>),
 }
+
+pub const MAX_QUERIES: usize = 4;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Search {
@@ -114,7 +103,7 @@ impl Search {
         exclude_domains: Option<Vec<String>>,
         max_age_days: Option<i64>,
     ) -> Result<Self, String> {
-        count(queries, 4, "queries")?;
+        count(queries, MAX_QUERIES, "queries")?;
         Ok(Self {
             queries: queries.iter().map(|q| parse_query(q)).collect(),
             sites: match (domains.filter(|d| !d.is_empty()), exclude_domains.filter(|d| !d.is_empty())) {
@@ -132,6 +121,8 @@ impl Search {
     }
 }
 
+pub const MAX_PATTERNS: usize = 8;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum What {
     Patterns(Vec<String>),
@@ -148,7 +139,7 @@ impl Find {
     pub fn parse(sources: &[String], patterns: Option<Vec<String>>, question: Option<String>) -> Result<Self, String> {
         let what = match (patterns, question) {
             (Some(patterns), None) => {
-                count(&patterns, 8, "patterns")?;
+                count(&patterns, MAX_PATTERNS, "patterns")?;
                 if patterns.iter().any(|p| p.trim().is_empty()) {
                     return Err("Patterns can't be empty.".into());
                 }
@@ -163,7 +154,7 @@ impl Find {
 }
 
 fn parse_sources(sources: &[String]) -> Result<Vec<Result<Source, String>>, String> {
-    count(sources, 4, "sources")?;
+    count(sources, MAX_SOURCES, "sources")?;
     Ok(sources.iter().map(|s| Source::parse(s)).collect())
 }
 

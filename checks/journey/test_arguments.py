@@ -1,5 +1,3 @@
-"""Wrong input is refused before anything is contacted, and one bad source doesn't spoil the others."""
-
 import pytest
 from providers import Providers
 from samples import article

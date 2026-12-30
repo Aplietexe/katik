@@ -1,15 +1,12 @@
-//! Follows one page until it's done.
-
 use super::{
     Rendered,
-    channel::{Commands, Paused, Resource, Said, parse},
-    cookies::{from_browser, into_browser},
-    identity,
+    channel::{CommandId, Commands, Paused, Resource, Said, parse},
+    navigator_properties,
     patience::{Look, MOMENT, Next, Reading},
 };
 use crate::{
     cookies::Cookies,
-    document::Document,
+    document::{Document, NoDocument},
     http::{Http, NoResponse, Purpose, Request, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -24,6 +21,7 @@ use std::{
     collections::HashSet,
     hash::{BuildHasher, Hasher, RandomState},
     mem::take,
+    ops::ControlFlow,
     pin::Pin,
 };
 use tokio::time::{Instant, sleep_until, timeout_at};
@@ -43,10 +41,8 @@ pub struct Visit<'a, F> {
     pub enough: F,
 }
 
-type Failure = (Url, NoResponse);
-type Answer<'a> = Pin<Box<dyn Future<Output = (Paused, Result<Response, NoResponse>)> + Send + 'a>>;
+type Answer<'a> = Pin<Box<dyn Future<Output = (Paused, Url, Result<Response, NoResponse>)> + Send + 'a>>;
 
-/// What Katik has asked the browser and waits for.
 #[derive(Debug)]
 enum Question {
     Look,
@@ -62,59 +58,49 @@ struct Shown {
 
 struct Page<'a, F> {
     commands: Commands,
-    /// What page.js goes by in the page. A page can't guess it.
-    name: String,
-    /// What the browser calls the page.
+    unguessable_global: String,
     frame: String,
-    /// What it calls the page's workers. The first request of each is for its own file.
     workers: HashSet<String>,
     visit: Visit<'a, F>,
     rendered: Rendered,
-    /// When the document arrived.
-    since: Instant,
+    arrived_at: Instant,
     reading: Reading,
     answers: FuturesUnordered<Answer<'a>>,
-    /// How many of the requests in flight are for another document.
-    leaving: usize,
-    /// The last of those was answered with a redirect.
+    documents_in_flight: usize,
     redirected: bool,
-    /// How often this visit has left for another document, apart from redirects.
     departures: usize,
-    /// How many requests have been answered.
     answered: u64,
-    asked: Option<(u32, Question)>,
+    asked: Option<(CommandId, Question)>,
     look_at: Option<Instant>,
 }
 
-/// Ends with the page as it was last read.
 pub async fn run<F: FnMut(&Rendered) -> bool>(
     mut commands: Commands,
     mut said: impl Stream<Item = tungstenite::Result<Message>> + Unpin,
     document: Document,
     visit: Visit<'_, F>,
-) -> Result<Rendered, Failure> {
-    let (address, until) = (document.address.clone(), visit.until);
+) -> Result<Rendered, NoDocument> {
+    let (final_url, until) = (document.final_url.clone(), visit.until);
     let stopped = || {
         let why = "The browser stopped while it ran the page's scripts. Open the page again to retry.";
-        (address.clone(), NoResponse::Katik(why.into()))
+        NoDocument { final_url: final_url.clone(), why: NoResponse::Katik(why.into()) }
     };
-    // A page can't guess it.
-    let name = format!("_{:x}", RandomState::new().build_hasher().finish());
-    let opened = open(&mut commands, &mut said, &document, &visit, &name);
+    let unguessable_global = format!("_{:x}", RandomState::new().build_hasher().finish());
+    let opened = open(&mut commands, &mut said, &document, &visit, &unguessable_global);
     let frame = timeout_at(until, opened).await.ok().flatten().ok_or_else(stopped)?;
 
     let now = Instant::now();
     let mut page = Page {
         commands,
-        name,
+        unguessable_global,
         frame,
         workers: HashSet::new(),
         visit,
         rendered: Rendered { document, html: String::new(), scripts: Scripts::default() },
-        since: now,
+        arrived_at: now,
         reading: Reading::default(),
         answers: FuturesUnordered::new(),
-        leaving: 0,
+        documents_in_flight: 0,
         redirected: false,
         departures: 0,
         answered: 1,
@@ -127,45 +113,46 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
             message = next(&mut said) => match message.ok_or_else(stopped)? {
                 Said::Paused(paused) => page.wants(paused),
                 Said::Reply(id, value) => {
-                    if page.hears(id, value) {
+                    if page.hears(id, value).is_break() {
                         return Ok(page.rendered);
                     }
                 }
                 Said::Other => {}
             },
-            Some((paused, response)) = page.answers.next() => page.answers(&paused, response)?,
+            Some((paused, address, response)) = page.answers.next() => page.answers(&paused, address, response)?,
             () = sleep_until(look_at.unwrap_or(until)), if look_at.is_some() => page.look(),
             () = sleep_until(until) => {
-                let silent = NoResponse::Site(Silence::Timeout { connected: true });
-                let read = !page.reading.is_empty();
-                return if read { Ok(page.rendered) } else { Err((page.rendered.document.address, silent)) };
+                if !page.reading.is_empty() {
+                    return Ok(page.rendered);
+                }
+                let why = NoResponse::Site(Silence::Timeout);
+                return Err(NoDocument { final_url: page.rendered.document.final_url, why });
             }
         }
     }
 }
 
-/// Opens a page on the document and returns what the browser calls it. None if the browser stopped.
 async fn open<F>(
     commands: &mut Commands,
     said: &mut (impl Stream<Item = tungstenite::Result<Message>> + Unpin),
     document: &Document,
     visit: &Visit<'_, F>,
-    name: &str,
+    unguessable_global: &str,
 ) -> Option<String> {
     let target = commands.send("Target.createTarget", json!({ "url": "about:blank" }));
     let target = reply(said, target, "targetId").await?;
     let session = commands.send("Target.attachToTarget", json!({ "targetId": target, "flatten": true }));
     commands.attach(reply(said, session, "sessionId").await?);
 
-    let source = format!("{}({}, {})", SCRIPT.trim(), json!(name), identity(visit.who));
+    let source = format!("{}({}, {})", SCRIPT.trim(), json!(unguessable_global), navigator_properties(visit.who));
     commands.send("Page.addScriptToEvaluateOnNewDocument", json!({ "source": source }));
     // Bodies of any length.
     commands.send("Network.enable", json!({ "maxPostDataSize": 0 }));
-    for cookie in visit.cookies.all() {
-        commands.send("Network.setCookie", into_browser(cookie));
+    for cookie in visit.cookies.each() {
+        commands.send("Network.setCookie", json!(cookie));
     }
     commands.send("Fetch.enable", json!({ "patterns": [{ "urlPattern": "*" }] }));
-    commands.send("Page.navigate", json!({ "url": document.address.as_str() }));
+    commands.send("Page.navigate", json!({ "url": document.final_url.as_str() }));
     loop {
         if let Said::Paused(first) = next(said).await? {
             commands.send("Fetch.fulfillRequest", answer(&first, &document.response));
@@ -176,21 +163,25 @@ async fn open<F>(
 
 impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
     fn wants(&mut self, paused: Paused) {
+        let mut starts_worker = || paused.frame_id != self.frame && self.workers.insert(paused.frame_id.clone());
+        let purpose = match paused.resource {
+            Resource::Document if take(&mut self.redirected) => Purpose::Redirected,
+            Resource::Document => Purpose::Document,
+            Resource::Script if starts_worker() => Purpose::WorkerScript,
+            Resource::Script => Purpose::Script,
+            Resource::Data => Purpose::Data,
+        };
         let navigates = paused.resource == Resource::Document;
-        let redirected = navigates && take(&mut self.redirected);
-        let starts_worker = paused.frame_id != self.frame && self.workers.insert(paused.frame_id.clone());
-        let request = request(&paused, &self.rendered.document.address, starts_worker);
-        if navigates && !redirected && request.is_some() {
+        let request = request(&paused, &self.rendered.document.final_url, purpose);
+        if purpose == Purpose::Document && request.is_some() {
             self.departures += 1;
         }
         match request {
-            Some(mut request) if !navigates || self.departures <= DEPARTURES => {
-                if redirected {
-                    request.purpose = Purpose::Redirected;
-                }
+            Some(request) if !navigates || self.departures <= DEPARTURES => {
                 let Visit { http, who, until, .. } = self.visit;
-                self.leaving += usize::from(navigates);
-                self.answers.push(Box::pin(async move { (paused, http.send(who, request, until).await) }));
+                self.documents_in_flight += usize::from(navigates);
+                let address = request.url.clone();
+                self.answers.push(Box::pin(async move { (paused, address, http.send(who, request, until).await) }));
             }
             // Without an answer, the browser stays on the page. So does Chrome if it doesn't know the scheme.
             _ if navigates => {}
@@ -198,25 +189,28 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
         }
     }
 
-    fn answers(&mut self, paused: &Paused, response: Result<Response, NoResponse>) -> Result<(), Failure> {
-        let address = Url::parse(&format!("{}{}", paused.request.url, paused.request.url_fragment));
+    fn answers(
+        &mut self,
+        paused: &Paused,
+        address: Url,
+        response: Result<Response, NoResponse>,
+    ) -> Result<(), NoDocument> {
         if paused.resource == Resource::Document {
-            self.leaving -= 1;
-            let address = address.unwrap_or_else(|_| self.rendered.document.address.clone());
-            let response = response.map_err(|problem| (address.clone(), problem))?;
+            self.documents_in_flight -= 1;
+            let response = response.map_err(|why| NoDocument { final_url: address.clone(), why })?;
             if !stays(&response) {
                 self.commands.send("Fetch.fulfillRequest", answer(paused, &response));
                 self.answered += 1;
-                self.redirected = redirects(&response);
+                self.redirected = response.redirect().is_some();
                 if !self.redirected {
-                    self.arrives(Document { address, response });
+                    self.arrives(Document { final_url: address, response });
                 }
             }
         } else {
             match response {
                 Ok(response) if response.end == End::Complete => {
                     if paused.resource == Resource::Data && matches!(response.status, 401 | 403 | 429 | 451) {
-                        self.rendered.scripts.refused.extend(address.ok().map(|address| (address, response.status)));
+                        self.rendered.scripts.refused.push((address, response.status));
                     }
                     self.commands.send("Fetch.fulfillRequest", answer(paused, &response));
                     self.answered += 1;
@@ -234,13 +228,12 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
         self.answered += 1;
     }
 
-    /// The page is another one from now on.
     fn arrives(&mut self, document: Document) {
         self.rendered = Rendered { document, html: String::new(), scripts: Scripts::default() };
-        self.since = Instant::now();
+        self.arrived_at = Instant::now();
         self.reading = Reading::default();
         self.answers.clear();
-        self.leaving = 0;
+        self.documents_in_flight = 0;
         self.asked = None;
     }
 
@@ -250,53 +243,49 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
     }
 
     fn evaluate(&mut self, call: &str, question: Question) {
-        let expression = format!("{}.{call}", self.name);
+        let expression = format!("{}.{call}", self.unguessable_global);
         let parameters = json!({ "expression": expression, "awaitPromise": true, "returnByValue": true });
         self.asked = Some((self.commands.send("Runtime.evaluate", parameters), question));
     }
 
-    /// Returns whether the page is done.
-    fn hears(&mut self, id: u32, value: Option<Value>) -> bool {
-        let Some((_, question)) = self.asked.take_if(|(asked, _)| *asked == id) else { return false };
+    fn hears(&mut self, id: CommandId, value: Option<Value>) -> ControlFlow<()> {
+        let Some((_, question)) = self.asked.take_if(|(asked, _)| *asked == id) else {
+            return ControlFlow::Continue(());
+        };
         let look = match question {
             Question::Look => evaluated(value),
             Question::Read(look) => evaluated::<Shown>(value).map(|shown| {
                 self.rendered.html = shown.html;
-                self.rendered.document.address = shown.address;
+                self.rendered.document.final_url = shown.address;
                 let good = (self.visit.enough)(&self.rendered);
-                self.reading.read(&look, self.rendered.html.len(), good, self.since.elapsed());
+                self.reading.read(&look, self.rendered.html.len(), good, self.arrived_at.elapsed());
                 look
             }),
             Question::Cookies => {
-                if let Some(cookies) = value.and_then(from_browser) {
+                if let Some(cookies) = value.and_then(|mut answer| Cookies::from_browser(answer["cookies"].take())) {
                     *self.visit.cookies = cookies;
                 }
-                return true;
+                return ControlFlow::Break(());
             }
         };
-        let now = self.since.elapsed();
-        let next = match &look {
-            // The page was leaving.
-            None => Next::Wait(MOMENT),
-            // Something arrived in the meantime, or another document is about to.
-            Some(_) if self.look_at.is_some() || self.leaving > 0 => Next::Wait(MOMENT),
-            Some(look) => self.reading.next(look, !self.answers.is_empty(), now, self.visit.until - self.since),
+        let nothing_arrived_since_asking = self.look_at.is_none();
+        let is_settled = nothing_arrived_since_asking && self.documents_in_flight == 0;
+        let Some(look) = look.filter(|_| is_settled) else {
+            self.look_at.get_or_insert(Instant::now() + MOMENT);
+            return ControlFlow::Continue(());
         };
-        match (next, look) {
-            (Next::Read, Some(look)) => self.evaluate("read()", Question::Read(look)),
-            (Next::End, _) => {
+        let loading = !self.answers.is_empty();
+        match self.reading.next(&look, loading, self.arrived_at.elapsed(), self.visit.until - self.arrived_at) {
+            Next::Read => self.evaluate("read()", Question::Read(look)),
+            Next::End => {
                 self.asked = Some((self.commands.send("Network.getAllCookies", json!({})), Question::Cookies));
             }
-            (Next::Wait(time), _) => {
-                self.look_at.get_or_insert(Instant::now() + time);
-            }
-            (Next::Read, None) => {}
+            Next::Wait(time) => self.look_at = Some(Instant::now() + time),
         }
-        false
+        ControlFlow::Continue(())
     }
 }
 
-/// None once the browser is gone.
 async fn next(said: &mut (impl Stream<Item = tungstenite::Result<Message>> + Unpin)) -> Option<Said> {
     loop {
         if let Message::Text(text) = said.next().await?.ok()? {
@@ -305,10 +294,9 @@ async fn next(said: &mut (impl Stream<Item = tungstenite::Result<Message>> + Unp
     }
 }
 
-/// None if the browser refused the command.
 async fn reply(
     said: &mut (impl Stream<Item = tungstenite::Result<Message>> + Unpin),
-    id: u32,
+    id: CommandId,
     field: &str,
 ) -> Option<String> {
     loop {
@@ -320,13 +308,8 @@ async fn reply(
     }
 }
 
-/// None if the page left before it was done.
 fn evaluated<T: DeserializeOwned>(value: Option<Value>) -> Option<T> {
     serde_json::from_value(value?["result"]["value"].take()).ok()
-}
-
-fn redirects(response: &Response) -> bool {
-    matches!(response.status, 301..=303 | 307 | 308) && response.headers.get("location").is_some()
 }
 
 /// Chrome keeps the page that asked for such a document.
@@ -335,35 +318,31 @@ fn stays(response: &Response) -> bool {
     matches!(response.status, 204 | 205) || disposition.trim_start().to_ascii_lowercase().starts_with("attachment")
 }
 
-/// The page's own request, or None if its address isn't one of the web.
-fn request(paused: &Paused, page: &Url, starts_worker: bool) -> Option<Request> {
+fn request(paused: &Paused, page: &Url, purpose: Purpose) -> Option<Request> {
     let wanted = &paused.request;
-    let url = Url::parse(&wanted.url).ok().filter(|url| matches!(url.scheme(), "http" | "https"))?;
+    let url = Url::parse(&format!("{}{}", wanted.url, wanted.url_fragment)).ok();
+    let url = url.filter(|url| matches!(url.scheme(), "http" | "https"))?;
     let mut page = page.clone();
     page.set_fragment(None);
+    let client_writes = |name: &str| match name {
+        "user-agent" | "accept-language" | "accept-encoding" => true,
+        "accept" => paused.resource == Resource::Document,
+        _ => name.starts_with("sec-ch-ua"),
+    };
     let mut referrer = None;
     let mut headers = Vec::new();
     for (name, value) in &wanted.headers {
         let value = value.as_str()?;
         match name.to_ascii_lowercase().as_str() {
-            // The client writes these itself.
-            "user-agent" | "accept-language" | "accept-encoding" => {}
-            "accept" if paused.resource == Resource::Document => {}
-            name if name.starts_with("sec-ch-ua") => {}
+            name if client_writes(name) => {}
             "referer" => referrer = Some(value.to_owned()),
             _ => headers.push((name.clone(), value.to_owned())),
         }
     }
-    let purpose = match paused.resource {
-        Resource::Document => Purpose::Document,
-        Resource::Script if starts_worker => Purpose::Worker,
-        Resource::Script => Purpose::Script,
-        Resource::Data => Purpose::Data,
-    };
     // Unlike Chrome, the browser names none for a worker's own file and for an `XMLHttpRequest` to another origin. The
     // second has an `Origin` that says as much.
     let referrer = referrer.or_else(|| match purpose {
-        Purpose::Worker => Some(page.to_string()),
+        Purpose::WorkerScript => Some(page.to_string()),
         Purpose::Data if page.origin() != url.origin() => Some(page.origin().ascii_serialization() + "/"),
         _ => None,
     });
@@ -376,7 +355,7 @@ fn request(paused: &Paused, page: &Url, starts_worker: bool) -> Option<Request> 
     for part in &wanted.post_data_entries {
         body.extend(STANDARD.decode(&part.bytes).ok()?);
     }
-    Some(Request { method: wanted.method.clone(), url, purpose, page: Some(page), headers, body })
+    Some(Request { method: wanted.method.parse().ok()?, url, purpose, page: Some(page), headers, body })
 }
 
 fn answer(paused: &Paused, response: &Response) -> Value {

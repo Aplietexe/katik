@@ -1,5 +1,3 @@
-//! Three MCP tools to search the web, open sources and find passages.
-
 mod clients;
 mod directory;
 mod doctor;
@@ -18,7 +16,11 @@ mod setup;
 mod visit;
 
 use katik_net::{browser::Browser, http::Http};
-use std::{process::ExitCode, time::Duration};
+use std::{
+    process::ExitCode,
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
 const USAGE: &str = "\
 katik                   serve MCP over standard input and output
@@ -54,9 +56,8 @@ fn main() -> ExitCode {
 
 fn serve(windows: bool) -> Result<(), String> {
     let installed = paths::Installed::here()?;
-    let shown = if windows { paths::Shown::windows()? } else { paths::Shown::here() };
+    let caller_paths = if windows { paths::CallerPaths::windows()? } else { paths::CallerPaths::here() };
     let notes = notes::Notes::open(&paths::data()?).inspect_err(|problem| eprintln!("katik: {problem}")).ok();
-    // Outlives everything that writes into it.
     let directory = directory::Directory::claim(&paths::sessions()?)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -65,11 +66,15 @@ fn serve(windows: bool) -> Result<(), String> {
         .map_err(|e| format!("Katik can't start: {e}."))?;
     let served = runtime.block_on(async {
         let browser = Browser::new(installed.browser(), directory.path.clone());
-        let visitor =
-            visit::Visitor::new(directory.session, directory.path.clone(), shown, Http::new()?, browser, notes);
+        let visitor = visit::Visitor::new(&directory, caller_paths, Http::new()?, browser, notes);
         mcp::serve(session::Session::new(visitor), keys::Keys::load()).await
     });
     // Whatever still runs has no caller left. A note about the last visit gets a moment to reach the disk.
     runtime.shutdown_timeout(Duration::from_secs(1));
+    drop(directory);
     served
+}
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }

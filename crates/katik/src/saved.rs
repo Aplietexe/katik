@@ -1,8 +1,7 @@
-//! A saved page or search, with everything needed to show it again without the network.
-
-use crate::paths::Shown;
+use crate::{lock, paths::CallerPaths};
 use katik_core::{
     args::Address,
+    library::Ending,
     listing::{Listing, Remote},
     reference::{CopyId, Place, Reference, Session},
     reply::Reply,
@@ -10,9 +9,11 @@ use katik_core::{
 };
 use katik_read::kind::Type;
 use std::{
+    collections::HashMap,
     fs, io,
+    ops::RangeInclusive,
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::Mutex,
     time::Duration,
 };
 use tokio::time::Instant;
@@ -24,21 +25,16 @@ pub struct Saved {
     pub session: Session,
     pub copy: CopyId,
     pub title: Option<Remote>,
-    /// The final URL. None for a search.
-    pub address: Option<Url>,
-    /// None for a search.
-    pub status: Option<u16>,
-    pub outcome: Outcome,
-    /// The `auto` text, or in Katik's words why there's nothing to search. After a failed visit, only a free preview.
-    pub text: Result<Listing, String>,
-    /// Katik's words about the text, such as menus that moved to the end.
-    pub notes: Vec<String>,
-    pub fetched: Instant,
-    /// What the `Saved` line names with `auto`.
-    pub file: PathBuf,
     /// None for a search.
     pub original: Option<Original>,
-    /// What a search found, in order.
+    pub failure: Option<Failure>,
+    /// The page that the browser judged, if the visit failed.
+    pub rendered: Option<PathBuf>,
+    /// The `auto` text, or in Katik's words why there's nothing to search. After a failed visit, only a free preview.
+    pub text: Result<Listing, String>,
+    pub notes: Vec<String>,
+    pub fetched: Instant,
+    pub auto_file: PathBuf,
     pub results: Vec<Address>,
     pub files: Files,
 }
@@ -46,88 +42,68 @@ pub struct Saved {
 /// The response as the site sent it, decompressed.
 #[derive(Debug)]
 pub struct Original {
+    pub final_url: Url,
+    pub status: u16,
     pub file: PathBuf,
     pub bytes: u64,
     pub kind: Type,
     pub content_type: Option<String>,
-    /// The connection ended early.
-    pub cut: bool,
-    /// Scripts changed the page afterwards.
-    pub scripts: bool,
+    pub ended_early: bool,
+    pub ran_scripts: bool,
 }
 
-#[derive(Debug)]
-pub enum Outcome {
-    Complete,
-    /// The transfer stopped partway through the content.
-    Incomplete,
-    Failed(Box<Failed>),
-}
-
-/// A failed visit, with or without a saved response.
-#[derive(Debug)]
-pub struct Failed {
-    pub failure: Failure,
-    /// 1 for HTTP, 2 for the browser.
-    pub tier: Option<u8>,
-    pub status: Option<u16>,
-    pub address: Option<Url>,
-    /// The page that the browser judged.
-    pub rendered: Option<PathBuf>,
-}
-
-/// The longest title that a reply shows in full.
-const TITLE: usize = 500;
+const TITLE_CHARS: usize = 500;
 
 impl Saved {
-    /// Everything that comes before the text or the passages, except the range of lines.
-    pub fn heading(&self, reply: &mut Reply, reused: bool, warning: Option<&str>) {
-        self.introduce(reply, reused);
-        for note in self.notes.iter().map(String::as_str).chain(warning) {
-            reply.say(note);
-        }
-        self.locate(reply, &self.file);
-    }
-
-    /// Which copy this is and how its visit ended.
     pub fn introduce(&self, reply: &mut Reply, reused: bool) {
-        if matches!(self.outcome, Outcome::Incomplete) {
+        if self.is_incomplete() {
             reply.say("Incomplete");
         }
         reply.say(self.at(Place::Start));
         if let Some(title) = &self.title {
             let title = title.unmarked();
-            match title.char_indices().nth(TITLE) {
-                None => reply.quote_flat(&Remote::new(title)),
-                Some((end, _)) => {
-                    reply.quote_flat(&Remote::new(&title[..end]));
-                    reply.say(format_args!("The title has {} more characters.", title[end..].chars().count()));
-                }
+            let (shown, rest) =
+                title.split_at(title.char_indices().nth(TITLE_CHARS).map_or(title.len(), |(end, _)| end));
+            reply.quote_flat(&Remote::new(shown));
+            if !rest.is_empty() {
+                reply.say(format_args!("The title has {} more characters.", rest.chars().count()));
             }
         }
-        if let Outcome::Failed(failed) = &self.outcome {
-            failed.explain(reply);
-        } else {
-            if let Some(address) = &self.address {
-                reply.quote_flat(&Remote::new(address.as_str()));
+        match (&self.original, &self.failure) {
+            (Some(original), Some(failure)) => {
+                let tier = Tier::of(original.ran_scripts);
+                reply.append(explain(failure, Some(tier), Some(original.status), Some(&original.final_url)));
             }
-            if let Some(status) = self.status.filter(|status| *status != 200) {
-                reply.say(format_args!("Status {status}"));
+            (Some(original), None) => {
+                reply.quote_flat(&Remote::new(original.final_url.as_str()));
+                if original.status != 200 {
+                    reply.say(format_args!("Status {}", original.status));
+                }
             }
+            (None, _) => {}
         }
         if reused {
             reply.say(format_args!("Fetched {} ago. Set refresh to fetch it again.", age(self.fetched.elapsed())));
         }
     }
 
-    /// Where the files are. `file` is what this reply shows.
-    pub fn locate(&self, reply: &mut Reply, file: &Path) {
-        if let Outcome::Failed(failed) = &self.outcome
-            && let Some(rendered) = &failed.rendered
-        {
-            reply.say(format_args!("Rendered {}", self.files.shown.path(rendered)));
+    pub fn locate(&self, reply: &mut Reply, shown_file: &Path) {
+        if let Some(rendered) = &self.rendered {
+            reply.say(format_args!("Rendered {}", self.files.caller_paths.of(rendered)));
         }
-        reply.say(format_args!("Saved {}", self.files.shown.path(file)));
+        reply.say(format_args!("Saved {}", self.files.caller_paths.of(shown_file)));
+    }
+
+    pub fn is_incomplete(&self) -> bool {
+        self.ending() == Ending::Partial && self.failure.is_none()
+    }
+
+    pub fn ending(&self) -> Ending {
+        match (&self.original, &self.failure) {
+            (Some(Original { ended_early: true, .. }), _) => Ending::Partial,
+            (_, Some(_)) => Ending::Failed,
+            (_, None) => Ending::Readable,
+        }
     }
 
     pub fn at(&self, place: Place) -> Reference {
@@ -135,48 +111,59 @@ impl Saved {
     }
 }
 
-impl Failed {
-    /// The failure fields.
-    pub fn explain(&self, reply: &mut Reply) {
-        match &self.failure {
-            Failure::Site { reason, cause, evidence, by, .. } => {
-                reply.say(format_args!("reason: {}", reason_word(*reason)));
-                reply.say(format_args!("cause: {}", cause_word(*cause)));
-                reply.say(format_args!("evidence: {} ({})", evidence.finding, stage_word(evidence.stage)));
-                if let Some(quote) = &evidence.quote {
-                    reply.quote(quote);
-                }
-                if let Some(by) = by {
-                    reply.say(format_args!("by: {by}"));
-                }
+#[derive(Clone, Copy, Debug)]
+pub enum Tier {
+    Http = 1,
+    Browser = 2,
+}
+
+impl Tier {
+    pub fn of(in_browser: bool) -> Self {
+        if in_browser { Self::Browser } else { Self::Http }
+    }
+}
+
+pub fn explain(failure: &Failure, tier: Option<Tier>, status: Option<u16>, final_url: Option<&Url>) -> Reply {
+    let mut reply = Reply::default();
+    match failure {
+        Failure::Site { reason, cause, evidence, by, .. } => {
+            reply.say(format_args!("reason: {}", reason_word(*reason)));
+            reply.say(format_args!("cause: {}", cause_word(*cause)));
+            reply.say(format_args!("evidence: {} ({})", evidence.finding, stage_word(evidence.stage)));
+            if let Some(quote) = &evidence.quote {
+                reply.quote(quote);
             }
-            Failure::Katik(problem) => {
-                reply.say("reason: katik");
-                reply.say(format_args!("evidence: {problem}"));
+            if let Some(by) = by {
+                reply.say(format_args!("by: {by}"));
             }
         }
-        if let Some(tier) = self.tier {
-            reply.say(format_args!("tier: {tier}"));
-        }
-        if let Some(status) = self.status {
-            reply.say(format_args!("status: {status}"));
-        }
-        let mut field = |name: &str, value: &Remote| {
-            reply.say(format_args!("{name}:"));
-            reply.quote_flat(value);
-        };
-        if let Some(address) = &self.address {
-            field("final_url", &Remote::new(address.as_str()));
-        }
-        if let Failure::Site { retry_after, open_from, .. } = &self.failure {
-            if let Some(retry_after) = retry_after {
-                field("retry_after", retry_after);
-            }
-            if let Some(open_from) = open_from {
-                field("open_from", open_from);
-            }
+        Failure::Katik(problem) => {
+            reply.say("reason: katik");
+            reply.say(format_args!("evidence: {problem}"));
         }
     }
+    if let Some(tier) = tier {
+        reply.say(format_args!("tier: {}", tier as u8));
+    }
+    if let Some(status) = status {
+        reply.say(format_args!("status: {status}"));
+    }
+    let mut field = |name: &str, value: &Remote| {
+        reply.say(format_args!("{name}:"));
+        reply.quote_flat(value);
+    };
+    if let Some(final_url) = final_url {
+        field("final_url", &Remote::new(final_url.as_str()));
+    }
+    if let Failure::Site { retry_after, open_from, .. } = failure {
+        if let Some(retry_after) = retry_after {
+            field("retry_after", retry_after);
+        }
+        if let Some(open_from) = open_from {
+            field("open_from", open_from);
+        }
+    }
+    reply
 }
 
 fn reason_word(reason: Reason) -> &'static str {
@@ -222,8 +209,7 @@ fn age(time: Duration) -> String {
     format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
 }
 
-/// 48211 as "48,211".
-pub fn grouped(number: u64) -> String {
+pub fn with_thousands_separators(number: u64) -> String {
     let digits = number.to_string();
     let mut grouped = String::new();
     for (at, digit) in digits.char_indices() {
@@ -235,39 +221,54 @@ pub fn grouped(number: u64) -> String {
     grouped
 }
 
-/// The files of one copy, named after it. Dropping this deletes them.
+pub fn name_ranges(noun: &str, ranges: &[RangeInclusive<usize>]) -> String {
+    let is_one = |range: &RangeInclusive<usize>| range.start() == range.end();
+    let word = |range: &RangeInclusive<usize>| {
+        if is_one(range) { range.start().to_string() } else { format!("{} to {}", range.start(), range.end()) }
+    };
+    let words: Vec<String> = ranges.iter().map(word).collect();
+    let numbers = match words.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => words.concat(),
+    };
+    let ending = if ranges.len() == 1 && is_one(&ranges[0]) { "" } else { "s" };
+    format!("{noun}{ending} {numbers}")
+}
+
 #[derive(Debug)]
 pub struct Files {
     directory: PathBuf,
     copy: CopyId,
-    pub shown: Shown,
-    written: Mutex<Vec<PathBuf>>,
+    pub caller_paths: CallerPaths,
+    written: Mutex<HashMap<PathBuf, u64>>,
 }
 
 impl Files {
-    pub fn new(directory: PathBuf, copy: CopyId, shown: Shown) -> Self {
-        Self { directory, copy, shown, written: Mutex::default() }
+    pub fn new(directory: PathBuf, copy: CopyId, caller_paths: CallerPaths) -> Self {
+        Self { directory, copy, caller_paths, written: Mutex::default() }
     }
 
     pub fn path(&self, ending: &str) -> PathBuf {
         self.directory.join(format!("{}.{ending}", self.copy))
     }
 
-    /// Readers see the whole file or none.
     pub fn write(&self, ending: &str, content: &[u8]) -> io::Result<PathBuf> {
         let path = self.path(ending);
-        self.written.lock().unwrap_or_else(PoisonError::into_inner).push(path.clone());
+        lock(&self.written).insert(path.clone(), content.len() as u64);
         let mut file = tempfile::NamedTempFile::new_in(&self.directory)?;
         io::Write::write_all(&mut file, content)?;
         file.persist(&path)?;
         Ok(path)
     }
+
+    pub fn bytes(&self) -> u64 {
+        lock(&self.written).values().sum()
+    }
 }
 
 impl Drop for Files {
     fn drop(&mut self) {
-        for path in self.written.get_mut().unwrap_or_else(PoisonError::into_inner) {
-            // A file whose writing failed isn't there. Whatever else stays behind goes with the session's directory.
+        for path in lock(&self.written).keys() {
             let _ = fs::remove_file(path);
         }
     }
@@ -278,61 +279,58 @@ pub mod tests {
     use super::*;
     use katik_core::{reference::Kind, verdict::Evidence};
 
-    /// A page of two lines, titled "River survey", whose files are in `directory`.
     pub fn page(directory: &Path, number: u32) -> Saved {
         let copy = CopyId { kind: Kind::Page, number };
-        let files = Files::new(directory.to_owned(), copy, Shown::here());
+        let files = Files::new(directory.to_owned(), copy, CallerPaths::here());
         let file = files.write("md", b"one\ntwo\n").expect("a writable directory");
         Saved {
             session: "p1-k7qm".parse::<Reference>().expect("a reference").session,
             copy,
             title: Some(Remote::new("River\n survey")),
-            address: Url::parse("https://example.org/survey").ok(),
-            status: Some(200),
-            outcome: Outcome::Complete,
+            original: Some(Original {
+                final_url: Url::parse("https://example.org/survey").expect("a URL"),
+                status: 200,
+                file: file.clone(),
+                bytes: 8,
+                kind: Type { kind: katik_read::kind::Kind::Html, name: "HTML page", extension: "html".into() },
+                content_type: None,
+                ended_early: false,
+                ran_scripts: false,
+            }),
+            failure: None,
+            rendered: None,
             text: Ok(Listing::site(&Remote::new("one\ntwo"))),
             notes: Vec::new(),
             fetched: Instant::now(),
-            file,
-            original: None,
+            auto_file: file,
             results: Vec::new(),
             files,
         }
     }
 
-    fn heading(saved: &Saved, reused: bool) -> String {
+    fn told(saved: &Saved, reused: bool) -> String {
         let mut reply = Reply::default();
-        saved.heading(&mut reply, reused, None);
+        saved.introduce(&mut reply, reused);
+        saved.locate(&mut reply, &saved.auto_file);
         reply.into_text().replace(&*saved.files.directory.to_string_lossy(), "DIR")
-    }
-
-    fn failed(failure: Failure) -> Outcome {
-        Outcome::Failed(Box::new(Failed {
-            failure,
-            tier: Some(2),
-            status: Some(403),
-            address: Url::parse("https://example.org/a").ok(),
-            rendered: Some(PathBuf::from("/tmp/p4.rendered.html")),
-        }))
     }
 
     #[test]
     fn a_page_introduces_itself() {
         let directory = tempfile::tempdir().expect("a directory");
         let mut saved = page(directory.path(), 4);
-        assert_eq!(heading(&saved, false), "p4-k7qm\n|River survey\n|https://example.org/survey\nSaved DIR/p4.md\n");
-        saved.outcome = Outcome::Incomplete;
-        saved.status = Some(404);
-        saved.notes = vec!["Menus are at the end.".into()];
+        assert_eq!(told(&saved, false), "p4-k7qm\n|River survey\n|https://example.org/survey\nSaved DIR/p4.md\n");
+        saved.original = saved.original.map(|original| Original { status: 404, ended_early: true, ..original });
         saved.fetched = Instant::now() - Duration::from_secs(299);
         assert_eq!(
-            heading(&saved, true),
+            told(&saved, true),
             "Incomplete\np4-k7qm\n|River survey\n|https://example.org/survey\nStatus 404\n\
-             Fetched 4 minutes ago. Set refresh to fetch it again.\nMenus are at the end.\nSaved DIR/p4.md\n"
+             Fetched 4 minutes ago. Set refresh to fetch it again.\nSaved DIR/p4.md\n"
         );
-        saved.title = Some(Remote::new(&"é".repeat(TITLE + 7)));
+        saved.title = Some(Remote::new(&"é".repeat(TITLE_CHARS + 7)));
         assert!(
-            heading(&saved, false).contains(&format!("\n|{}\nThe title has 7 more characters.\n", "é".repeat(TITLE)))
+            told(&saved, false)
+                .contains(&format!("\n|{}\nThe title has 7 more characters.\n", "é".repeat(TITLE_CHARS)))
         );
     }
 
@@ -340,7 +338,9 @@ pub mod tests {
     fn a_failed_visit_explains_itself() {
         let directory = tempfile::tempdir().expect("a directory");
         let mut saved = page(directory.path(), 5);
-        saved.outcome = failed(Failure::Site {
+        saved.original = saved.original.map(|original| Original { status: 403, ran_scripts: true, ..original });
+        saved.rendered = Some("/tmp/p5.rendered.html".into());
+        saved.failure = Some(Failure::Site {
             reason: Reason::RateLimit,
             cause: Cause::Client,
             evidence: Evidence {
@@ -353,23 +353,24 @@ pub mod tests {
             open_from: Some(Remote::new("United States")),
         });
         assert_eq!(
-            heading(&saved, false),
+            told(&saved, false),
             "p5-k7qm\n|River survey\nreason: rate_limit\ncause: client\n\
              evidence: The page asks to slow down. (rendered page)\n|Too many\n|tier: 1\nby: Cloudflare\ntier: 2\n\
-             status: 403\nfinal_url:\n|https://example.org/a\nretry_after:\n|60 status: 200\nopen_from:\n\
-             |United States\nRendered /tmp/p4.rendered.html\nSaved DIR/p5.md\n"
+             status: 403\nfinal_url:\n|https://example.org/survey\nretry_after:\n|60 status: 200\nopen_from:\n\
+             |United States\nRendered /tmp/p5.rendered.html\nSaved DIR/p5.md\n"
         );
-        saved.outcome = failed(Failure::Katik("The browser stopped.".into()));
-        assert_eq!(
-            heading(&saved, false),
-            "p5-k7qm\n|River survey\nreason: katik\nevidence: The browser stopped.\ntier: 2\nstatus: 403\n\
-             final_url:\n|https://example.org/a\nRendered /tmp/p4.rendered.html\nSaved DIR/p5.md\n"
-        );
+        let unanswered = explain(&Failure::Katik("The browser stopped.".into()), None, None, None);
+        assert_eq!(unanswered.into_text(), "reason: katik\nevidence: The browser stopped.\n");
     }
 
     #[test]
     fn numbers_and_ages_read_naturally() {
-        assert_eq!([7, 999, 1000, 48211, 1234567].map(grouped), ["7", "999", "1,000", "48,211", "1,234,567"]);
+        assert_eq!(name_ranges("Page", &[1..=2, 9..=9]), "Pages 1 to 2 and 9");
+        assert_eq!(name_ranges("Line", &[2..=3, 5..=5, 7..=90]), "Lines 2 to 3, 5 and 7 to 90");
+        assert_eq!(
+            [7, 999, 1000, 48211, 1234567].map(with_thousands_separators),
+            ["7", "999", "1,000", "48,211", "1,234,567"]
+        );
         let ages = [0, 1, 59, 60, 119, 120, 899].map(|seconds| age(Duration::from_secs(seconds)));
         assert_eq!(ages, ["0 seconds", "1 second", "59 seconds", "1 minute", "1 minute", "2 minutes", "14 minutes"]);
     }

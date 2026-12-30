@@ -1,5 +1,3 @@
-//! Merges the hits of two providers and reads their dates.
-
 use crate::{
     args::{Address, Sites},
     listing::Remote,
@@ -34,7 +32,7 @@ pub fn merge(first: Vec<Hit>, second: Vec<Hit>, sites: &Sites, oldest: Option<Da
     let mut hits: Vec<Hit> = Vec::new();
     let mut known: HashMap<String, usize> = HashMap::new();
     for hit in alternate(first, second).filter(|hit| allows(sites, &hit.address)) {
-        let at = *known.entry(page(&hit.address.page())).or_insert(hits.len());
+        let at = *known.entry(page_key(&hit.address.page())).or_insert(hits.len());
         match hits.get_mut(at) {
             Some(same) => same.absorb(hit),
             None => hits.push(hit),
@@ -42,7 +40,7 @@ pub fn merge(first: Vec<Hit>, second: Vec<Hit>, sites: &Sites, oldest: Option<Da
     }
     for hit in &mut hits {
         hit.excerpts = distinct(std::mem::take(&mut hit.excerpts));
-        hit.dates = settle(std::mem::take(&mut hit.dates));
+        hit.dates = first_and_last(std::mem::take(&mut hit.dates));
     }
     if let Some(oldest) = oldest {
         hits.retain(|hit| hit.dates.iter().map(When::latest).max().is_none_or(|latest| latest >= oldest));
@@ -69,6 +67,10 @@ impl When {
 
     fn earliest(&self) -> Date {
         self.day.saturating_sub(i32::from(self.margin).days())
+    }
+
+    fn may_equal_later(&self, later: &Self) -> bool {
+        self.latest() >= later.earliest()
     }
 }
 
@@ -98,8 +100,7 @@ fn allows(sites: &Sites, address: &Address) -> bool {
     }
 }
 
-/// The address without what rarely changes the page.
-fn page(url: &Url) -> String {
+fn page_key(url: &Url) -> String {
     let host = url.host_str().unwrap_or_default().trim_end_matches('.');
     let host = host.strip_prefix("www.").unwrap_or(host);
     let path = percent_decode_str(url.path()).decode_utf8_lossy();
@@ -115,7 +116,6 @@ fn page(url: &Url) -> String {
     format!("{host} {:?} {path} {query:?} {:?}", url.port(), url.fragment())
 }
 
-/// Drops excerpts that another one repeats.
 fn distinct(excerpts: Vec<Remote>) -> Vec<Remote> {
     let texts: Vec<_> = excerpts.iter().map(|excerpt| matching::essence(excerpt.unmarked())).collect();
     let repeated = |at: usize| {
@@ -128,20 +128,19 @@ fn distinct(excerpts: Vec<Remote>) -> Vec<Remote> {
     excerpts.into_iter().zip(kept).filter_map(|(excerpt, kept)| kept.then_some(excerpt)).collect()
 }
 
-/// The first and the last of the dates. Two that agree within their margins are one, and the more exact one stays.
-fn settle(mut dates: Vec<When>) -> Vec<When> {
+fn first_and_last(mut dates: Vec<When>) -> Vec<When> {
     dates.sort();
-    let mut settled: Vec<When> = Vec::new();
+    let mut distinct: Vec<When> = Vec::new();
     for date in dates {
-        match settled.last_mut() {
-            Some(last) if last.latest() >= date.earliest() => *last = std::cmp::min_by_key(*last, date, |d| d.margin),
-            _ => settled.push(date),
+        match distinct.last_mut() {
+            Some(last) if last.may_equal_later(&date) => *last = std::cmp::min_by_key(*last, date, |d| d.margin),
+            _ => distinct.push(date),
         }
     }
-    if settled.len() > 2 {
-        settled.drain(1..settled.len() - 1);
+    if distinct.len() > 2 {
+        distinct.drain(1..distinct.len() - 1);
     }
-    settled
+    distinct
 }
 
 /// Splits an excerpt from OpenAI into the page's publication date and its text. It starts with a marker such as
@@ -161,7 +160,6 @@ pub fn split_marker(excerpt: &str, today: Date) -> (Option<When>, &str) {
     (published, rest)
 }
 
-/// Reads an age such as `3.0 years ago` or `last month`.
 fn approximate(words: &str, today: Date) -> Option<When> {
     let words: Vec<&str> = words.split_whitespace().collect();
     let (number, unit) = match words[..] {
@@ -315,11 +313,25 @@ mod tests {
         ("example.org.evil.test", &["https://example.org.evil.test/", "https://example.org.evil.test?gclid=z"]),
     ];
 
-    /// A page, one of its addresses, and the days since its date and their margin.
-    type Found = (usize, usize, Option<(i32, u16)>);
+    #[derive(Clone, Copy, Debug)]
+    struct Found {
+        page: usize,
+        spelling: usize,
+        age: Option<Age>,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    struct Age {
+        days: i32,
+        margin: u16,
+    }
+
+    const WIDEST_MARGIN: u16 = 20;
 
     fn found() -> impl Strategy<Value = Vec<Found>> {
-        prop::collection::vec((0..PAGES.len(), 0..4usize, option::of((0..90i32, select(vec![0u16, 5, 20])))), 0..12)
+        let age = (0..90i32, select(vec![0, 5, WIDEST_MARGIN])).prop_map(|(days, margin)| Age { days, margin });
+        let found = (0..PAGES.len(), 0..4usize, option::of(age));
+        prop::collection::vec(found.prop_map(|(page, spelling, age)| Found { page, spelling, age }), 0..12)
     }
 
     proptest! {
@@ -335,14 +347,14 @@ mod tests {
         ) {
             let today = day("2026-12-30");
             let [first, second] = lists.clone().map(|list| {
-                list.iter().enumerate().map(|(at, (page, way, date))| {
-                    let dates: Vec<_> = date.iter().map(|(age, margin)| When { day: today.saturating_sub(age.days()), margin: *margin }).collect();
-                    hit(PAGES[*page].1[way % PAGES[*page].1.len()], "title", &dates, &[&format!("p{page} n{at} m{}", dates.len())])
+                list.iter().enumerate().map(|(at, Found { page, spelling, age })| {
+                    let dates: Vec<_> = age.iter().map(|age| When { day: today.saturating_sub(age.days.days()), margin: age.margin }).collect();
+                    let (_, spellings) = PAGES[*page];
+                    hit(spellings[spelling % spellings.len()], "title", &dates, &[&format!("p{page} n{at} m{}", dates.len())])
                 }).collect::<Vec<_>>()
             });
             let merged = merge(first, second, &sites, limit.map(|limit| today.saturating_sub(limit.days())));
 
-            // Worked out from the ages: which pages may appear, in the order in which they were first found.
             let host_allowed = |page: usize| match (&sites, page) {
                 (Sites::All, _) => true,
                 (Sites::Only(_), page) => page <= 2,
@@ -350,18 +362,19 @@ mod tests {
             };
             let mut order = Vec::new();
             for at in 0..12 {
-                order.extend(lists.iter().filter_map(|list| list.get(at)).map(|(page, ..)| *page));
+                order.extend(lists.iter().filter_map(|list| list.get(at)).map(|found| found.page));
             }
             let mut seen = BTreeSet::new();
             order.retain(|page| host_allowed(*page) && seen.insert(*page));
             let youngest = |page: &usize| {
-                lists.iter().flatten().filter(|(p, ..)| p == page).filter_map(|(.., date)| *date).map(|(age, margin)| age - i32::from(margin)).min()
+                lists.iter().flatten().filter(|found| found.page == *page).filter_map(|found| found.age).map(|age| age.days - i32::from(age.margin)).min()
             };
             let dated = |page: &usize| youngest(page).is_some();
             if let Some(limit) = limit {
-                // An exact date can settle a vague one, so a page near the limit may go either way.
                 let shown: Vec<usize> = merged.iter().map(page_of).collect();
-                prop_assert!(order.iter().all(|page| shown.contains(page) || youngest(page).is_some_and(|age| age > limit - 40)));
+                let correction_by_an_exact_date = 2 * i32::from(WIDEST_MARGIN);
+                let may_be_too_old = |page| youngest(page).is_some_and(|age| age > limit - correction_by_an_exact_date);
+                prop_assert!(order.iter().all(|page| shown.contains(page) || may_be_too_old(page)));
                 prop_assert!(shown.iter().all(|page| youngest(page).is_none_or(|age| age <= limit)));
                 order.retain(|page| shown.contains(page));
                 order.sort_by_key(|page| !dated(page));
@@ -370,8 +383,8 @@ mod tests {
             for hit in &merged {
                 let page = page_of(hit);
                 let texts: BTreeSet<_> = hit.excerpts.iter().map(|e| e.unmarked().to_owned()).collect();
-                let given: BTreeSet<_> = lists.iter().flat_map(|list| list.iter().enumerate()).filter(|(_, (p, ..))| *p == page)
-                    .map(|(at, (_, _, date))| format!("p{page} n{at} m{}", usize::from(date.is_some()))).collect();
+                let given: BTreeSet<_> = lists.iter().flat_map(|list| list.iter().enumerate()).filter(|(_, found)| found.page == page)
+                    .map(|(at, found)| format!("p{page} n{at} m{}", usize::from(found.age.is_some()))).collect();
                 prop_assert_eq!(hit.excerpts.len(), texts.len());
                 prop_assert_eq!(texts, given);
                 prop_assert_eq!(hit.dates.is_empty(), !dated(&page));
@@ -381,7 +394,7 @@ mod tests {
 
     fn page_of(hit: &Hit) -> usize {
         let address = hit.address.url().as_str();
-        let same = |ways: &&str| Address::parse(ways).is_ok_and(|way| way.url().as_str() == address);
-        PAGES.iter().position(|(_, ways)| ways.iter().any(same)).expect("a known page")
+        let same = |spelling: &&str| Address::parse(spelling).is_ok_and(|parsed| parsed.url().as_str() == address);
+        PAGES.iter().position(|(_, spellings)| spellings.iter().any(same)).expect("a known page")
     }
 }

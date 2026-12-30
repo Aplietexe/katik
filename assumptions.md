@@ -4,7 +4,7 @@ We don't write code or tests for cases that can arise only outside these conditi
 
 ## Local callers
 
-One person controls the machine. Local programs and agents don't deliberately tamper with Katik or its files. They read saved files without changing them. They can still pass on hostile URLs, send invalid requests, run concurrently or disconnect. Callers expecting a reply keep reading so they don't block delivery.
+One person controls the machine. Local programs and agents don't deliberately tamper with Katik or its files. They read saved files without changing them. They can still pass on hostile URLs, send invalid requests, run concurrently or disconnect. Callers expecting a reply keep reading so they don't block delivery. Plain numbers are good enough for them in lists that a page numbers with letters or Roman numerals.
 
 ## Sites and providers
 

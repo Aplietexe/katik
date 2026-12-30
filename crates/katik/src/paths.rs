@@ -1,5 +1,3 @@
-//! Where Katik keeps things, and how the caller's shell names those places.
-
 use std::{
     env,
     ffi::OsString,
@@ -10,17 +8,14 @@ use std::{
     process::Command,
 };
 
-/// `~/.local/share/katik`.
 pub fn data() -> Result<PathBuf, String> {
     Ok(home()?.join(".local/share/katik"))
 }
 
-/// `~/.config/katik/keys.env`.
 pub fn keys() -> Result<PathBuf, String> {
     Ok(home()?.join(".config/katik/keys.env"))
 }
 
-/// `~/.local/bin/katik`, which clients start.
 pub fn command() -> Result<PathBuf, String> {
     Ok(home()?.join(".local/bin/katik"))
 }
@@ -44,7 +39,6 @@ pub fn programs() -> OsString {
     env::join_paths(folders).unwrap_or_default()
 }
 
-/// `/tmp/katik-UID`, which holds one directory per session. Created if missing, and private to this user.
 pub fn sessions() -> Result<PathBuf, String> {
     let user = rustix::process::getuid().as_raw();
     let path = PathBuf::from(format!("/tmp/katik-{user}"));
@@ -60,7 +54,6 @@ pub fn sessions() -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Creates a directory that only this user can enter, and any missing parents.
 pub fn make_private(directory: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(directory)
 }
@@ -90,7 +83,6 @@ impl Installed {
         find().map_err(|e: io::Error| format!("Katik can't find its own program: {e}."))
     }
 
-    /// Lightpanda, which setup puts beside Katik.
     pub fn browser(&self) -> PathBuf {
         self.directory.join("lightpanda")
     }
@@ -102,19 +94,16 @@ fn windows_root() -> Option<String> {
     Some(String::from_utf8(answer.stdout).ok()?.trim().trim_end_matches('\\').to_owned())
 }
 
-/// The name of this WSL system. None outside WSL.
 pub fn wsl_name() -> Option<String> {
     windows_root()?.rsplit('\\').next().map(str::to_owned)
 }
 
-/// How a caller opens a file. Windows callers of a Katik that runs in WSL get a `\\wsl.localhost\` path.
 #[derive(Clone, Debug)]
-pub struct Shown {
-    /// What Windows calls the root directory of this WSL system, without a final backslash.
+pub struct CallerPaths {
     windows_root: Option<String>,
 }
 
-impl Shown {
+impl CallerPaths {
     pub fn here() -> Self {
         Self { windows_root: None }
     }
@@ -126,7 +115,7 @@ impl Shown {
     }
 
     /// `file` is absolute.
-    pub fn path(&self, file: &Path) -> String {
+    pub fn of(&self, file: &Path) -> String {
         let file = file.display().to_string();
         match &self.windows_root {
             None => file,

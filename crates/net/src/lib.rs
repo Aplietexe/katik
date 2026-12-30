@@ -4,5 +4,5 @@ pub mod browser;
 pub mod cookies;
 pub mod document;
 pub mod http;
-pub mod policy;
+mod policy;
 pub mod provider;

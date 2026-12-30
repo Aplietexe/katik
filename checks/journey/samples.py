@@ -1,5 +1,3 @@
-"""Documents that the sites serve."""
-
 import io
 import json
 import zipfile
@@ -18,7 +16,6 @@ PROSE = (
 
 
 def article(title: str, *paragraphs: str, head: str = "") -> str:
-    """An ordinary page with enough prose to be one."""
     text = "".join(f"<p>{p}</p>\n" for p in (*paragraphs, *PROSE))
     return (
         f'<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>{title}</title>{head}</head>\n'
@@ -27,7 +24,6 @@ def article(title: str, *paragraphs: str, head: str = "") -> str:
 
 
 def survey_pdf() -> bytes:
-    """Three pages: a table, a paragraph and a red rectangle."""
     file = io.BytesIO()
     canvas = Canvas(file, pagesize=(600, 800), invariant=True)
     canvas.drawString(50, 750, "River survey")
@@ -48,8 +44,7 @@ def survey_pdf() -> bytes:
     return file.getvalue()
 
 
-def picture(kind: str, width: int, height: int) -> bytes:
-    """Red on the left, blue on the right."""
+def red_left_blue_right(kind: str, width: int, height: int) -> bytes:
     image = Image.new("RGB", (width, height), (220, 20, 20))
     image.paste((20, 20, 220), (width // 2, 0, width, height))
     file = io.BytesIO()

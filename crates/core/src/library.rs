@@ -1,15 +1,10 @@
-//! Saved copies: which one answers an open, what a refresh replaces and what goes when space runs out.
-//!
-//! A download is named by the copy it will become, so a higher number always means a later start.
-
 use crate::reference::{CopyId, Kind};
 use std::{collections::HashMap, time::Duration};
 
 /// Time since the session started.
 pub type Now = Duration;
 
-/// How long a complete response answers opens after its last open by URL.
-pub const WINDOW: Duration = Duration::from_secs(15 * 60);
+const REUSE_WINDOW: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -18,145 +13,117 @@ pub enum Answer {
     Start(CopyId),
 }
 
-/// How a download that saved something ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ending {
     Readable,
     /// The whole response arrived, but it isn't the requested content.
     Failed,
-    /// The transfer stopped early.
     Partial,
 }
 
 /// Dropping a `T` must delete its files.
 #[derive(Debug)]
 pub struct Library<T> {
-    limit: u64,
+    most_bytes: u64,
+    bytes_of: fn(&T) -> u64,
     copies: HashMap<CopyId, Entry<T>>,
-    /// The copy that answers opens by URL, by that URL. It stays here after its files are gone, so that no older copy
-    /// takes its place.
-    current: HashMap<String, Current>,
-    /// Downloads in progress and their URLs.
-    running: HashMap<CopyId, String>,
-    numbers: u32,
+    current_by_url: HashMap<String, Current>,
+    running_urls: HashMap<CopyId, String>,
+    last_number: u32,
     uses: u64,
 }
 
 #[derive(Debug)]
 struct Entry<T> {
     content: T,
-    bytes: u64,
-    /// Higher means used more recently.
-    used: u64,
+    last_use: u64,
 }
 
-/// A complete response.
 #[derive(Debug)]
 struct Current {
     copy: CopyId,
     readable: bool,
-    /// Its last open by URL.
-    opened: Now,
+    last_opened: Now,
 }
 
 impl<T> Library<T> {
-    /// `limit` is how many bytes of saved files to keep.
-    pub fn new(limit: u64) -> Self {
-        let (copies, current, running) = (HashMap::new(), HashMap::new(), HashMap::new());
-        Self { limit, copies, current, running, numbers: 0, uses: 0 }
+    pub fn new(most_bytes: u64, bytes_of: fn(&T) -> u64) -> Self {
+        let (copies, current_by_url, running_urls) = (HashMap::new(), HashMap::new(), HashMap::new());
+        Self { most_bytes, bytes_of, copies, current_by_url, running_urls, last_number: 0, uses: 0 }
     }
 
-    /// Opens by URL. A refresh always starts its own download.
     pub fn open(&mut self, url: &str, refresh: bool, now: Now) -> Answer {
         if !refresh {
-            if let Some(current) = self.current.get_mut(url).filter(|current| current.answers(&self.copies, now)) {
-                current.opened = now;
+            if let Some(current) = self.current_by_url.get_mut(url).filter(|current| current.answers(&self.copies, now))
+            {
+                current.last_opened = now;
                 let copy = current.copy;
                 self.touch(copy);
                 return Answer::Reuse(copy);
             }
-            let newest = self.running.iter().filter(|(_, other)| *other == url).max_by_key(|(copy, _)| copy.number);
+            let newest =
+                self.running_urls.iter().filter(|(_, other)| *other == url).max_by_key(|(copy, _)| copy.number);
             if let Some((copy, _)) = newest {
                 return Answer::Join(*copy);
             }
         }
-        let copy = self.number(Kind::Page);
-        self.running.insert(copy, url.to_owned());
+        let copy = self.next_id(Kind::Page);
+        self.running_urls.insert(copy, url.to_owned());
         Answer::Start(copy)
     }
 
-    /// Saves what a download brought.
-    pub fn finish(&mut self, copy: CopyId, ending: Ending, content: T, bytes: u64, now: Now) {
-        if let Some(url) = self.running.remove(&copy).filter(|_| ending != Ending::Partial) {
+    pub fn finish(&mut self, copy: CopyId, ending: Ending, content: T, now: Now) {
+        if let Some(url) = self.running_urls.remove(&copy).filter(|_| ending != Ending::Partial) {
             let readable = ending == Ending::Readable;
-            // A download that started earlier can end later.
-            let is_better = |old: &Current| old.readable && (!readable || old.copy.number > copy.number);
-            if !self.current.get(&url).is_some_and(|old| is_better(old) && old.answers(&self.copies, now)) {
-                self.current.insert(url, Current { copy, readable, opened: now });
+            let is_better = |old: &Current| old.readable && (!readable || old.copy.started_after(copy));
+            if !self.current_by_url.get(&url).is_some_and(|old| is_better(old) && old.answers(&self.copies, now)) {
+                self.current_by_url.insert(url, Current { copy, readable, last_opened: now });
             }
         }
-        self.add(copy, Entry { content, bytes, used: 0 });
+        self.add(copy, content);
     }
 
-    /// Ends a download that saved nothing.
     pub fn abandon(&mut self, copy: CopyId) {
-        self.running.remove(&copy);
+        self.running_urls.remove(&copy);
     }
 
-    /// The copy that the next search will become.
-    pub fn number_search(&mut self) -> CopyId {
-        self.number(Kind::Search)
+    pub fn next_id(&mut self, kind: Kind) -> CopyId {
+        self.last_number += 1;
+        CopyId { kind, number: self.last_number }
     }
 
-    pub fn save_search(&mut self, copy: CopyId, content: T, bytes: u64) {
-        self.add(copy, Entry { content, bytes, used: 0 });
+    pub fn add(&mut self, copy: CopyId, content: T) {
+        self.copies.insert(copy, Entry { content, last_use: 0 });
+        self.grow(copy);
     }
 
-    /// Opens a copy by reference, which counts as a use.
     pub fn get(&mut self, copy: CopyId) -> Option<&T> {
         self.touch(copy);
         self.copies.get(&copy).map(|entry| &entry.content)
     }
 
-    /// Counts another file that belongs to a copy.
-    pub fn grow(&mut self, copy: CopyId, bytes: u64) {
-        if let Some(entry) = self.copies.get_mut(&copy) {
-            entry.bytes += bytes;
-            self.touch(copy);
-            self.make_room();
-        }
-    }
-
-    fn number(&mut self, kind: Kind) -> CopyId {
-        self.numbers += 1;
-        CopyId { kind, number: self.numbers }
-    }
-
-    fn add(&mut self, copy: CopyId, entry: Entry<T>) {
-        self.copies.insert(copy, entry);
+    /// Makes room for the files of a copy. Call it after adding one. The least recently used copies go first, but never
+    /// this one, even if it's over the limit alone.
+    pub fn grow(&mut self, copy: CopyId) {
         self.touch(copy);
-        self.make_room();
+        let bytes = |entry: &Entry<T>| (self.bytes_of)(&entry.content);
+        while self.copies.len() > 1 && self.copies.values().map(bytes).sum::<u64>() > self.most_bytes {
+            let oldest = self.copies.iter().min_by_key(|(_, entry)| entry.last_use).map(|(copy, _)| *copy);
+            oldest.and_then(|copy| self.copies.remove(&copy));
+        }
     }
 
     fn touch(&mut self, copy: CopyId) {
         self.uses += 1;
         if let Some(entry) = self.copies.get_mut(&copy) {
-            entry.used = self.uses;
-        }
-    }
-
-    /// Removes the least recently used copies, but never the last one used, even if it's over the limit alone.
-    fn make_room(&mut self) {
-        while self.copies.len() > 1 && self.copies.values().map(|entry| entry.bytes).sum::<u64>() > self.limit {
-            let oldest = self.copies.iter().min_by_key(|(_, entry)| entry.used).map(|(copy, _)| *copy);
-            oldest.and_then(|copy| self.copies.remove(&copy));
+            entry.last_use = self.uses;
         }
     }
 }
 
 impl Current {
     fn answers<T>(&self, copies: &HashMap<CopyId, Entry<T>>, now: Now) -> bool {
-        now < self.opened + WINDOW && copies.contains_key(&self.copy)
+        now < self.last_opened + REUSE_WINDOW && copies.contains_key(&self.copy)
     }
 }
 
@@ -164,7 +131,10 @@ impl Current {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-    use std::collections::{HashMap, HashSet};
+    use std::{
+        cell::Cell,
+        collections::{HashMap, HashSet},
+    };
 
     #[derive(Clone, Debug)]
     enum Act {
@@ -187,7 +157,6 @@ mod tests {
         prop::collection::vec(act, 1..60)
     }
 
-    /// What callers have seen: every finished download in order, and every open by URL that a copy answered.
     #[derive(Default)]
     struct History {
         finished: Vec<(usize, CopyId, Ending, Now)>,
@@ -195,14 +164,12 @@ mod tests {
     }
 
     impl History {
-        /// Whether a copy still answers opens by URL, going by its last open alone.
         fn unexpired(&self, copy: CopyId, now: Now) -> bool {
             let finished = self.finished.iter().filter(|(_, c, ..)| *c == copy).map(|(.., at)| *at);
             let reused = self.reused.iter().filter(|(c, _)| *c == copy).map(|(_, at)| *at);
             finished.chain(reused).max().is_some_and(|last| now - last < Duration::from_secs(900))
         }
 
-        /// The newest readable copy of a URL, or the last failure if no visit ever succeeded.
         fn best(&self, url: usize) -> Option<CopyId> {
             let of_url = |ending| self.finished.iter().filter(move |(u, _, e, _)| *u == url && *e == ending);
             let readable = of_url(Ending::Readable).max_by_key(|(_, copy, ..)| copy.number);
@@ -213,7 +180,7 @@ mod tests {
     proptest! {
         #[test]
         fn references_and_reuse_keep_their_promises(acts in acts()) {
-            let mut library = Library::<String>::new(100);
+            let mut library = Library::<(String, u64)>::new(100, |(_, bytes)| *bytes);
             let mut now = Now::ZERO;
             let mut running: Vec<(usize, CopyId)> = Vec::new();
             let mut history = History::default();
@@ -232,9 +199,8 @@ mod tests {
                                 let mut finished = history.finished.iter().skip_while(|(_, c, ..)| *c != copy);
                                 let (u, _, ending, _) = finished.next().expect("a finished download");
                                 prop_assert!(*u == url && *ending != Ending::Partial);
-                                // A copy that a newer one replaced doesn't come back, even if the newer one is gone.
                                 let is_replaced = finished.any(|(u, later, ending, _)| {
-                                    *u == url && *ending == Ending::Readable && later.number > copy.number
+                                    *u == url && *ending == Ending::Readable && later.started_after(copy)
                                 });
                                 prop_assert!(!is_replaced);
                                 history.reused.push((copy, now));
@@ -253,9 +219,9 @@ mod tests {
                     }
                     Act::Finish { which, ending, bytes } if !running.is_empty() => {
                         let (url, copy) = running.remove(which % running.len());
-                        let fact = format!("what {copy} brought");
-                        library.finish(copy, ending, fact.clone(), bytes, now);
-                        facts.insert(copy, (fact, bytes));
+                        let fact = (format!("what {copy} brought"), bytes);
+                        library.finish(copy, ending, fact.clone(), now);
+                        facts.insert(copy, fact);
                         history.finished.push((url, copy, ending, now));
                         prop_assert!(library.get(copy).is_some(), "the newest copy is never evicted");
                     }
@@ -267,7 +233,7 @@ mod tests {
                         match library.get(copy) {
                             Some(content) => {
                                 prop_assert!(!gone.contains(&copy), "an evicted copy came back");
-                                prop_assert_eq!(content, &facts[&copy].0);
+                                prop_assert_eq!(content, &facts[&copy]);
                             }
                             None if facts.contains_key(&copy) => {
                                 gone.insert(copy);
@@ -286,14 +252,13 @@ mod tests {
 
     const URL: &str = "https://example.org/";
 
-    fn start(library: &mut Library<&'static str>, refresh: bool, now: Now) -> CopyId {
+    fn start(library: &mut Library<u64>, refresh: bool, now: Now) -> CopyId {
         match library.open(URL, refresh, now) {
             Answer::Start(copy) => copy,
             other => panic!("expected a download, got {other:?}"),
         }
     }
 
-    /// The table in the requirements, row by row, with an unexpired and an expired readable copy.
     #[test]
     fn a_refresh_follows_the_table() {
         for (ending, expired, reuses_new) in [
@@ -303,12 +268,12 @@ mod tests {
             (Ending::Failed, true, true),
             (Ending::Partial, false, false),
         ] {
-            let mut library = Library::new(1000);
+            let mut library = Library::new(1000, |bytes| *bytes);
             let first = start(&mut library, false, Now::ZERO);
-            library.finish(first, Ending::Readable, "first", 1, Now::ZERO);
-            let now = if expired { WINDOW } else { WINDOW / 2 };
+            library.finish(first, Ending::Readable, 1, Now::ZERO);
+            let now = if expired { REUSE_WINDOW } else { REUSE_WINDOW / 2 };
             let second = start(&mut library, true, now);
-            library.finish(second, ending, "second", 1, now);
+            library.finish(second, ending, 1, now);
             let expected = if reuses_new { second } else { first };
             assert_eq!(library.open(URL, false, now), Answer::Reuse(expected), "{ending:?}, expired: {expired}");
         }
@@ -316,14 +281,15 @@ mod tests {
 
     #[test]
     fn the_least_recently_used_copy_goes_first() {
-        let mut library = Library::new(10);
-        let copies = [(); 3].map(|()| library.number_search());
-        library.save_search(copies[0], "first", 4);
-        library.save_search(copies[1], "second", 4);
+        let mut library = Library::new(10, Cell::get);
+        let copies = [(); 3].map(|()| library.next_id(Kind::Search));
+        library.add(copies[0], Cell::new(4));
+        library.add(copies[1], Cell::new(4));
         library.get(copies[0]);
-        library.save_search(copies[2], "third", 4);
+        library.add(copies[2], Cell::new(4));
         assert_eq!(copies.map(|copy| library.get(copy).is_some()), [true, false, true]);
-        library.grow(copies[2], 3);
+        library.get(copies[2]).expect("the last copy").set(7);
+        library.grow(copies[2]);
         assert_eq!(copies.map(|copy| library.get(copy).is_some()), [false, false, true]);
     }
 }

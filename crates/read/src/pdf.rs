@@ -2,13 +2,12 @@
 
 use crate::image::{LONGEST_SIDE, MOST_BYTES};
 use katik_core::listing::Remote;
-use std::{ffi::OsStr, io::ErrorKind, path::Path, process::Stdio};
+use std::{io::ErrorKind, path::Path, process::Stdio};
 use tokio::process::Command;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pdf {
     pub title: Option<Remote>,
-    /// The text of each page.
     pub pages: Vec<Remote>,
 }
 
@@ -22,12 +21,9 @@ impl Pdf {
 
 /// The error is Katik's own words.
 pub async fn text(file: &Path) -> Result<Pdf, String> {
-    let file = file.as_os_str();
-    let text = ["-layout", "-enc", "UTF-8"].map(OsStr::new);
-    let info = ["-enc", "UTF-8"].map(OsStr::new);
     let (text, info) = tokio::try_join!(
-        poppler("pdftotext", text.into_iter().chain([file, OsStr::new("-")])),
-        poppler("pdfinfo", info.into_iter().chain([file])),
+        poppler("pdftotext", |command| command.args(["-layout", "-enc", "UTF-8"]).arg(file).arg("-")),
+        poppler("pdfinfo", |command| command.args(["-enc", "UTF-8"]).arg(file)),
     )?;
     let mut pages: Vec<_> = String::from_utf8_lossy(&text).split('\u{c}').map(Remote::new).collect();
     // Every page ends with a form feed.
@@ -44,7 +40,7 @@ pub async fn draw(file: &Path, page: usize) -> Result<Vec<u8>, String> {
     loop {
         let scale = side.to_string();
         let options = ["-png", "-singlefile", "-cropbox", "-f", &page, "-l", &page, "-scale-to", &scale];
-        let png = poppler("pdftoppm", options.map(OsStr::new).into_iter().chain([file.as_os_str()])).await?;
+        let png = poppler("pdftoppm", |command| command.args(options).arg(file)).await?;
         if png.len() <= MOST_BYTES {
             return Ok(png);
         }
@@ -52,12 +48,10 @@ pub async fn draw(file: &Path, page: usize) -> Result<Vec<u8>, String> {
     }
 }
 
-/// What the program wrote.
-async fn poppler(program: &str, arguments: impl Iterator<Item = &OsStr>) -> Result<Vec<u8>, String> {
+async fn poppler(program: &str, arguments: impl FnOnce(&mut Command) -> &mut Command) -> Result<Vec<u8>, String> {
     // Programs started from the Dock on macOS don't see Homebrew.
     let path = std::env::var("PATH").unwrap_or("/bin".into()) + ":/usr/bin:/opt/homebrew/bin:/usr/local/bin";
-    let output = Command::new(program)
-        .args(arguments)
+    let output = arguments(&mut Command::new(program))
         .env_clear()
         .env("PATH", path)
         .stdin(Stdio::null())
@@ -84,7 +78,6 @@ async fn poppler(program: &str, arguments: impl Iterator<Item = &OsStr>) -> Resu
 mod tests {
     use super::*;
 
-    /// Two pages, 200 by 100 points. The first has a small table and the second only a line.
     const TWO_PAGES: &str = "%PDF-1.4
 1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj
 2 0 obj <</Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 200 100]>> endobj

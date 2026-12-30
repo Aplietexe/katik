@@ -1,6 +1,3 @@
-//! The coding agents that can start Katik, on this computer and on the Windows side of WSL. Their own commands read
-//! and change their settings.
-
 use crate::paths;
 use std::{
     env, fmt,
@@ -18,9 +15,7 @@ struct Kind {
     program: &'static str,
     /// Deletes an older entry, for a client that won't replace it.
     remove: Option<&'static str>,
-    /// Goes before the command that starts Katik.
     add: &'static str,
-    /// Prints the entry.
     show: &'static str,
 }
 
@@ -44,7 +39,6 @@ const KINDS: [Kind; 4] = [
     Kind { name: "Antigravity", program: "agy", remove: None, add: "mcp add katik --", show: "mcp list" },
 ];
 
-/// An installed client.
 #[derive(Debug)]
 pub struct Client {
     kind: Kind,
@@ -53,14 +47,10 @@ pub struct Client {
 
 #[derive(Clone, Debug)]
 enum Side {
-    /// The folder of its program.
-    Here(PathBuf),
-    /// The WSL system to start Katik in.
-    Windows(String),
+    Here { folder: PathBuf },
+    Windows { wsl_system: String },
 }
 
-/// Asks all installed clients at once, because each takes a second or so to answer. Also names those that aren't
-/// installed.
 pub fn ask_all<T: Send>(ask: impl Fn(&Client) -> T + Sync) -> (Vec<T>, Vec<String>) {
     let windows = paths::wsl_name().filter(|_| Path::new(WINDOWS_SHELL).exists());
     let ask = &ask;
@@ -86,30 +76,28 @@ pub fn ask_all<T: Send>(ask: impl Fn(&Client) -> T + Sync) -> (Vec<T>, Vec<Strin
 
 fn find_here(kind: Kind) -> Option<Client> {
     let folder = env::split_paths(&paths::programs()).find(|folder| folder.join(kind.program).is_file())?;
-    Some(Client { kind, side: Side::Here(folder) })
+    Some(Client { kind, side: Side::Here { folder } })
 }
 
-fn find_on_windows(kind: Kind, system: &str) -> Option<Client> {
+fn find_on_windows(kind: Kind, wsl_system: &str) -> Option<Client> {
     run(windows_command(&["where", kind.program])).ok()?;
-    Some(Client { kind, side: Side::Windows(system.to_owned()) })
+    Some(Client { kind, side: Side::Windows { wsl_system: wsl_system.to_owned() } })
 }
 
 impl fmt::Display for Client {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.side {
-            Side::Here(_) => write!(f, "{}", self.kind.name),
-            Side::Windows(_) => write!(f, "{} on Windows", self.kind.name),
+            Side::Here { .. } => write!(f, "{}", self.kind.name),
+            Side::Windows { .. } => write!(f, "{} on Windows", self.kind.name),
         }
     }
 }
 
 impl Client {
-    /// Whether it starts `katik`, which is `~/.local/bin/katik`.
-    pub fn knows(&self, katik: &Path) -> bool {
+    pub fn starts(&self, katik: &Path) -> bool {
         self.ask(self.kind.show, &[]).is_ok_and(|entry| entry.contains(&*katik.to_string_lossy()))
     }
 
-    /// Adds Katik, in place of any other entry with its name. The error is what the client said.
     pub fn register(&self, katik: &Path) -> Result<(), String> {
         if let Some(remove) = self.kind.remove {
             // It complains if there's nothing to remove.
@@ -117,15 +105,15 @@ impl Client {
         }
         let katik = katik.to_string_lossy();
         let start = match &self.side {
-            Side::Here(_) => vec![&*katik],
-            Side::Windows(system) => vec!["wsl.exe", "-d", system, "-e", &*katik, "--windows-paths"],
+            Side::Here { .. } => vec![&*katik],
+            Side::Windows { wsl_system } => vec!["wsl.exe", "-d", wsl_system, "-e", &*katik, "--windows-paths"],
         };
         self.ask(self.kind.add, &start).map(drop)
     }
 
     fn ask(&self, request: &str, more: &[&str]) -> Result<String, String> {
         let mut command = match &self.side {
-            Side::Here(folder) => {
+            Side::Here { folder } => {
                 // A client written for Node needs the one it was installed with.
                 let mut path = folder.clone().into_os_string();
                 path.push(":");
@@ -138,7 +126,7 @@ impl Client {
                 }
                 command
             }
-            Side::Windows(_) => windows_command(&[self.kind.program]),
+            Side::Windows { .. } => windows_command(&[self.kind.program]),
         };
         command.args(request.split(' ')).args(more);
         run(command)

@@ -1,8 +1,3 @@
-"""What Katik's client makes of redirects and of answers that are compressed, slow, cut or missing.
-
-It has one way to connect as Chrome and another under its own name.
-"""
-
 import gzip
 import socket
 import ssl
@@ -24,8 +19,7 @@ from conftest import Send
 BOTH = pytest.mark.parametrize("who", ["chrome", "katik"])
 TEXT = "".join(f"Line {n}: the river station opened in March {1000 + n * 7919 % 1000}.\n" for n in range(60))
 BODY = TEXT.encode()
-# Long and varied enough that every compression sends it in several pieces.
-LONG = b"".join(b"%x\n" % (n * 0x9E3779B97F4A7C15 % 2**64) for n in range(40_000))
+HARD_TO_COMPRESS = b"".join(b"%x\n" % (n * 0x9E3779B97F4A7C15 % 2**64) for n in range(40_000))
 
 
 def raw_deflate(data: bytes) -> bytes:
@@ -77,13 +71,11 @@ def test_a_cut_body_keeps_what_arrived(site: Site, send: Send, who: str) -> None
     def chunked(body: bytes) -> list[bytes]:
         return [head(200, [("Transfer-Encoding", "chunked")]), f"{len(body):x}\r\n".encode() + body + b"\r\n"]
 
-    def packed(name: str, *, noticeable: bool) -> Callable[[bytes], list[bytes]]:
-        """Send half of what the headers promise, or promise only half, as a cache may do after a failure."""
-
+    def packed_half(name: str, *, promised_whole: bool) -> Callable[[bytes], list[bytes]]:
         def parts(body: bytes) -> list[bytes]:
             data = PACKED[name](body)
             half = data[: len(data) // 2]
-            length = str(len(data if noticeable else half))
+            length = str(len(data if promised_whole else half))
             return [head(200, [("Content-Length", length), ("Content-Encoding", name)]), half]
 
         return parts
@@ -91,9 +83,9 @@ def test_a_cut_body_keeps_what_arrived(site: Site, send: Send, who: str) -> None
     site.answers["/cut/counted"] = cut(counted, BODY)
     site.answers["/cut/chunked"] = cut(chunked, BODY)
     for name in PACKED:
-        site.answers[f"/cut/{name}"] = cut(packed(name, noticeable=True), LONG)
-        site.answers[f"/cut/quietly/{name}"] = cut(packed(name, noticeable=False), LONG)
-    two_parts = gzip.compress(BODY) + gzip.compress(LONG)[:1000]
+        site.answers[f"/cut/{name}"] = cut(packed_half(name, promised_whole=True), HARD_TO_COMPRESS)
+        site.answers[f"/cut/quietly/{name}"] = cut(packed_half(name, promised_whole=False), HARD_TO_COMPRESS)
+    two_parts = gzip.compress(BODY) + gzip.compress(HARD_TO_COMPRESS)[:1000]
     site.answers["/cut/second-part"] = Answer(two_parts, [("Content-Encoding", "gzip")])
     bases = ("http://site.example", "https://site.example:8443")
     for base in bases:
@@ -102,8 +94,8 @@ def test_a_cut_body_keeps_what_arrived(site: Site, send: Send, who: str) -> None
         paths = [f"{folder}/{name}" for folder in ("cut", "cut/quietly") for name in PACKED]
         for result in send(*({"who": who, "url": f"{base}/{path}"} for path in paths)):
             assert (result["status"], result["end"]) == (200, "Cut"), result["address"]
-            assert result["start"].encode() == LONG[:4096], result["address"]
-            assert 0.3 < result["length"] / len(LONG) < 0.6, result["address"]
+            assert result["start"].encode() == HARD_TO_COMPRESS[:4096], result["address"]
+            assert 0.3 < result["length"] / len(HARD_TO_COMPRESS) < 0.6, result["address"]
         [result] = send({"who": who, "url": f"{base}/cut/second-part"})
         assert (result["end"], result["start"][: len(TEXT)]) == ("Cut", TEXT)
 
@@ -151,9 +143,7 @@ def test_time_runs_out(site: Site, send: Send, who: str) -> None:
     pages = [f"{base}/start", f"{base}/headers", f"{base}/body", f"{base}/packed", "http://silent.example/"]
     results = send(*({"who": who, "url": page, "within": 700} for page in pages))
     release.set()
-    assert [result.get("silence") for result in results] == [
-        "Timeout { connected: true }", "Timeout { connected: true }", None, None, "Timeout { connected: false }",
-    ]  # fmt: skip
+    assert [result.get("silence") for result in results] == ["Timeout", "Timeout", None, None, "Timeout"]
     for result in results[2:4]:
         assert (result["start"], result["end"]) == (TEXT, "Late"), result["address"]
     assert all(700 <= result["ms"] < 1100 for result in results), [result["ms"] for result in results]
@@ -162,7 +152,6 @@ def test_time_runs_out(site: Site, send: Send, who: str) -> None:
 @BOTH
 def test_sites_that_do_not_answer(site: Site, send: Send, who: str) -> None:
     def greet(client: socket.socket, connection: Connection) -> bool:
-        """Port 443 of one address hangs up in different ways, one after the other."""
         if connection.to != OTHER:
             return False
         if connection.port == SECURE:
@@ -248,7 +237,6 @@ def test_dropped_transfers_stop_and_the_rest_go_on(site: Site, send: Send, who: 
     results: list[dict] = []
     client = threading.Thread(target=lambda: results.extend(send(*orders)))
     client.start()
-    # Half of them end at the site while the other half still runs.
     assert {started.get(timeout=5) for _ in range(20)} == set(range(20))
     assert {closed.get(timeout=2) for _ in range(10)} == set(range(1, 20, 2))
     release.set()
@@ -261,10 +249,9 @@ def test_dropped_transfers_stop_and_the_rest_go_on(site: Site, send: Send, who: 
 
 
 def test_a_dropped_transfer_leaves_the_others_on_its_connection_alone(site: Site, send: Send) -> None:
-    """Chrome's identity shares one HTTP/2 connection between all requests to a host."""
     known = len(site.connections)
     site.answers |= {"/quick": Answer(b"quick"), "/rest": Answer(b"rest")}
-    site.answers |= {f"/half/{n}": Answer(LONG, until="/rest") for n in range(20)}
+    site.answers |= {f"/half/{n}": Answer(HARD_TO_COMPRESS, finish_after_path="/rest") for n in range(20)}
     base = "https://site.example"
     results = send(
         {"url": f"{base}/quick"},
@@ -272,9 +259,15 @@ def test_a_dropped_transfer_leaves_the_others_on_its_connection_alone(site: Site
         {"url": f"{base}/rest", "after": 900},
     )
     [connection] = site.connections[known:]
-    assert sorted(connection.dropped) == sorted(f"/half/{n}" for n in range(1, 20, 2))
+    assert sorted(connection.reset_paths) == sorted(f"/half/{n}" for n in range(1, 20, 2))
     for n, result in enumerate(results[1:-1]):
-        assert result.get("dropped") if n % 2 else (result["length"], result["end"]) == (len(LONG), "Complete"), n
+        assert (
+            result.get("dropped") if n % 2 else (result["length"], result["end"]) == (len(HARD_TO_COMPRESS), "Complete")
+        ), n
+
+
+def utf8_bytes_as_latin1(text: str) -> str:
+    return text.encode().decode("latin-1")
 
 
 def redirect(to: str, status: int = 302, *cookies: str) -> Answer:
@@ -283,12 +276,13 @@ def redirect(to: str, status: int = 302, *cookies: str) -> Answer:
 
 @BOTH
 def test_redirects_lead_to_the_document(site: Site, send: Send, who: str) -> None:
+    secret = utf8_bytes_as_latin1("pass=s\u00ed")
+
     def gate(exchange: Exchange) -> None:
-        """Send visitors in a circle until they bring the cookie back."""
-        if "pass=1" in (exchange.request.get("cookie") or ""):
+        if secret in (exchange.request.get("cookie") or ""):
             exchange.reply(b"inside")
         else:
-            exchange.reply(headers=[("Location", "/gate"), ("Set-Cookie", "pass=1; Path=/gate")], status=302)
+            exchange.reply(headers=[("Location", "/gate"), ("Set-Cookie", f"{secret}; Path=/gate")], status=302)
 
     site.answers |= {
         "/start": redirect("next?a=b#part", 301, "seen=1; Path=/", "elsewhere=1; Domain=other.example"),
@@ -315,7 +309,6 @@ def test_redirects_lead_to_the_document(site: Site, send: Send, who: str) -> Non
         "gate": ("http://site.example/gate", 200, "inside"),
         "circle": ("http://site.example/circle", 302, "moved"),
         "app": ("http://site.example/app", 302, "moved"),
-        # Latin-1 bytes reach the site as they were.
         "odd-bytes": ("http://site.example/caf%E9?q=%E9", 404, ""),
         "broken": ("http://site.example/broken", 302, "moved"),
         "nowhere": ("http://site.example/nowhere", 302, "where to?"),
@@ -327,7 +320,6 @@ def test_redirects_lead_to_the_document(site: Site, send: Send, who: str) -> Non
 
 
 def test_a_body_over_the_limit_as_katik(site: Site, send: Send) -> None:
-    """A caller can't tell this one apart, since another attempt explains the failure."""
     packer = zlib.compressobj(level=9, wbits=31)
     bomb = b"".join(packer.compress(bytes(1 << 20)) for _ in range(257)) + packer.flush()
     site.answers["/bomb"] = Answer(bomb, [("Content-Encoding", "gzip")])

@@ -1,18 +1,14 @@
-//! Which attempt comes next in a visit.
-
 use crate::{
-    judge::{Finding, Hope},
+    judge::Finding,
     verdict::{Failure, Reason},
 };
 
-/// Who a request says it comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Identity {
     Chrome,
     Katik,
 }
 
-/// One way to open a page. Each is tried at most once in a visit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Method {
     pub identity: Identity,
@@ -20,73 +16,38 @@ pub struct Method {
     pub browser: bool,
 }
 
-/// How a visit starts unless something else worked before.
 pub const USUAL: Method = Method { identity: Identity::Chrome, browser: false };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Step {
-    Try(Method),
-    /// Report the attempt made with this method.
-    Finish(Method),
+/// The next attempt after those in `tried`, or None if nothing could still help. A visit starts by fetching the page as
+/// the identity in `known`, which is what opened this URL or host before.
+pub fn next(known: Method, tried: &[(Method, &Finding)]) -> Option<Method> {
+    let (last, Finding::Failed(_, hope)) = tried.last()? else { return None };
+    let could_help = |method: &Method| {
+        let needs_scripts = |(tried, finding): &(Method, &Finding)| {
+            tried.identity == method.identity && matches!(finding, Finding::Failed(_, hope) if hope.scripts)
+        };
+        let is_new = tried.iter().all(|(tried, _)| tried != method);
+        is_new && if method.browser { tried.iter().any(needs_scripts) } else { hope.other_identity }
+    };
+    let other = match last.identity {
+        Identity::Chrome => Identity::Katik,
+        Identity::Katik => Identity::Chrome,
+    };
+    let scripts = |identity| Method { identity, browser: true };
+    let cheaper_fetch = Method { identity: other, browser: false };
+    [known, cheaper_fetch, scripts(Identity::Chrome), scripts(Identity::Katik)].into_iter().find(could_help)
 }
 
-#[derive(Debug)]
-pub struct Route {
-    /// What opened this URL or host before.
-    known: Method,
-    now: Method,
-    failed: Vec<(Method, u8, Hope)>,
+/// The attempt to report, counting from zero. If all of them failed, it's the one that tells the caller most, and the
+/// later one of two that say the same.
+pub fn most_telling(tried: &[(Method, &Finding)]) -> usize {
+    (0..tried.len()).max_by_key(|at| how_telling(tried[*at].1)).unwrap_or_default()
 }
 
-impl Route {
-    /// Starts with a fetch. `passed` means the session holds cookies from a check it passed as Chrome.
-    pub fn start(known: Option<Method>, passed: bool) -> (Self, Method) {
-        let known = known.filter(|_| !passed).unwrap_or(USUAL);
-        let first = Method { identity: known.identity, browser: false };
-        (Self { known, now: first, failed: Vec::new() }, first)
-    }
-
-    /// Takes what the last attempt found. Nothing more starts once time is up.
-    pub fn next(&mut self, finding: &Finding, time_is_up: bool) -> Step {
-        let Finding::Failed(failure, hope) = finding else {
-            return Step::Finish(self.now);
-        };
-        self.failed.push((self.now, weight(failure), *hope));
-        match self.another(*hope).filter(|_| !time_is_up) {
-            Some(method) => {
-                self.now = method;
-                Step::Try(method)
-            }
-            None => {
-                let telling = self.failed.iter().max_by_key(|(_, weight, _)| weight);
-                Step::Finish(telling.map_or(self.now, |(method, ..)| *method))
-            }
-        }
-    }
-
-    fn another(&self, hope: Hope) -> Option<Method> {
-        let new = |method: &Method| self.failed.iter().all(|(tried, ..)| tried != method);
-        let scripts = |identity| {
-            let hopeful = |(tried, _, hope): &(Method, u8, Hope)| tried.identity == identity && hope.scripts;
-            Some(Method { identity, browser: true }).filter(|method| self.failed.iter().any(hopeful) && new(method))
-        };
-        let other = match self.now.identity {
-            Identity::Chrome => Identity::Katik,
-            Identity::Katik => Identity::Chrome,
-        };
-        // Go straight to the scripts if they helped before.
-        scripts(self.known.identity)
-            .filter(|method| *method == self.known)
-            .or_else(|| Some(Method { identity: other, browser: false }).filter(|m| hope.other_identity && new(m)))
-            .or_else(|| scripts(Identity::Chrome))
-            .or_else(|| scripts(Identity::Katik))
-    }
-}
-
-/// When every attempt failed, the heaviest failure tells the caller most. The later one wins a tie.
-fn weight(failure: &Failure) -> u8 {
-    match failure {
-        Failure::Site { reason, .. } => match reason {
+fn how_telling(finding: &Finding) -> u8 {
+    match finding {
+        Finding::Readable { .. } => 8,
+        Finding::Failed(Failure::Site { reason, .. }, _) => match reason {
             Reason::Unreachable | Reason::Timeout | Reason::Cut => 0,
             Reason::Empty => 1,
             Reason::SiteError => 3,
@@ -95,14 +56,17 @@ fn weight(failure: &Failure) -> u8 {
             Reason::Check => 6,
             Reason::Login | Reason::Payment | Reason::Country => 7,
         },
-        Failure::Katik(_) => 2,
+        Finding::Failed(Failure::Katik(_), _) => 2,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::verdict::{Cause, Evidence, Stage};
+    use crate::{
+        judge::Hope,
+        verdict::{Cause, Evidence, Stage},
+    };
     use proptest::prelude::*;
 
     const CHROME: Method = USUAL;
@@ -117,17 +81,15 @@ mod tests {
         Finding::Failed(failure, Hope { other_identity, scripts })
     }
 
-    /// Follows a visit in which every attempt fails as listed, and returns the attempts and the one reported.
-    fn follow(known: Option<Method>, passed: bool, findings: &[&Finding]) -> (Vec<Method>, Method) {
-        let (mut route, first) = Route::start(known, passed);
-        let mut tried = vec![first];
+    fn follow(known: Method, findings: &[&Finding]) -> (Vec<Method>, Method) {
+        let mut tried = Vec::new();
+        let mut method = Some(Method { browser: false, ..known });
         for finding in findings {
-            match route.next(finding, false) {
-                Step::Try(method) => tried.push(method),
-                Step::Finish(method) => return (tried, method),
-            }
+            tried.push((method.expect("another attempt"), *finding));
+            method = next(known, &tried);
         }
-        panic!("the visit went on after {tried:?}");
+        assert_eq!(method, None, "The visit goes on after {tried:?}.");
+        (tried.iter().map(|(method, _)| *method).collect(), tried[most_telling(&tried)].0)
     }
 
     #[test]
@@ -139,56 +101,65 @@ mod tests {
         let login = failed(Reason::Login, false, false);
         let error = failed(Reason::SiteError, false, false);
 
-        assert_eq!(follow(None, false, &[&readable]), (vec![CHROME], CHROME));
-        assert_eq!(follow(None, false, &[&shell, &readable]), (vec![CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS));
-        assert_eq!(follow(None, false, &[&refused, &readable]), (vec![CHROME, KATIK], KATIK));
-        assert_eq!(follow(None, false, &[&login]), (vec![CHROME], CHROME));
-        assert_eq!(follow(None, false, &[&refused, &login]), (vec![CHROME, KATIK], KATIK));
-        // The check may clear, but only after the cheaper second identity failed as well.
-        assert_eq!(
-            follow(None, false, &[&anubis, &refused, &readable]),
-            (vec![CHROME, KATIK, CHROME_SCRIPTS], CHROME_SCRIPTS)
-        );
-        // An error under Katik's own name says nothing about the check that Chrome got.
-        assert_eq!(
-            follow(None, false, &[&anubis, &error, &readable]),
-            (vec![CHROME, KATIK, CHROME_SCRIPTS], CHROME_SCRIPTS)
-        );
-        // The first check says more than the refusal and the silence after it.
-        assert_eq!(
-            follow(None, false, &[&failed(Reason::Check, true, false), &refused]),
-            (vec![CHROME, KATIK], CHROME)
-        );
-        // The page's own data requests were refused as Chrome.
-        assert_eq!(
-            follow(None, false, &[&shell, &refused, &shell, &readable]),
-            (vec![CHROME, CHROME_SCRIPTS, KATIK, KATIK_SCRIPTS], KATIK_SCRIPTS)
-        );
+        let check_that_never_clears = failed(Reason::Check, true, false);
+
+        let cases: [(&str, &[&Finding], &[Method], Method); 9] = [
+            ("the page arrives at once", &[&readable], &[CHROME], CHROME),
+            ("the page needs scripts", &[&shell, &readable], &[CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS),
+            ("the site refuses Chrome alone", &[&refused, &readable], &[CHROME, KATIK], KATIK),
+            ("the site wants an account", &[&login], &[CHROME], CHROME),
+            ("Katik learns more than Chrome", &[&refused, &login], &[CHROME, KATIK], KATIK),
+            (
+                "a check may clear, but the other identity is cheaper to try",
+                &[&anubis, &refused, &readable],
+                &[CHROME, KATIK, CHROME_SCRIPTS],
+                CHROME_SCRIPTS,
+            ),
+            (
+                "an error under Katik's name says nothing about Chrome's check",
+                &[&anubis, &error, &readable],
+                &[CHROME, KATIK, CHROME_SCRIPTS],
+                CHROME_SCRIPTS,
+            ),
+            (
+                "the check says more than the refusal after it",
+                &[&check_that_never_clears, &refused],
+                &[CHROME, KATIK],
+                CHROME,
+            ),
+            (
+                "the page's own requests for data are refused as Chrome",
+                &[&shell, &refused, &shell, &readable],
+                &[CHROME, CHROME_SCRIPTS, KATIK, KATIK_SCRIPTS],
+                KATIK_SCRIPTS,
+            ),
+        ];
+        for (case, findings, attempts, reported) in cases {
+            assert_eq!(follow(USUAL, findings), (attempts.to_vec(), reported), "{case}");
+        }
     }
 
     #[test]
     fn what_worked_before_comes_first() {
         let readable = Finding::Readable { paywall: false };
         let anubis = failed(Reason::Check, true, true);
-        assert_eq!(follow(Some(KATIK), false, &[&readable]), (vec![KATIK], KATIK));
-        assert_eq!(
-            follow(Some(CHROME_SCRIPTS), false, &[&anubis, &readable]),
-            (vec![CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS)
-        );
-        // Cookies from a passed check belong to Chrome.
-        assert_eq!(follow(Some(KATIK), true, &[&readable]), (vec![CHROME], CHROME));
+        assert_eq!(follow(KATIK, &[&readable]), (vec![KATIK], KATIK));
+        assert_eq!(follow(CHROME_SCRIPTS, &[&anubis, &readable]), (vec![CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS));
     }
 
     proptest! {
         #[test]
         fn every_visit_ends_without_repeating_itself(
-            known in prop::option::of(prop::sample::select(vec![CHROME, KATIK, CHROME_SCRIPTS, KATIK_SCRIPTS])),
-            passed: bool,
+            known in prop::sample::select(vec![CHROME, KATIK, CHROME_SCRIPTS, KATIK_SCRIPTS]),
             hopes in prop::collection::vec((any::<bool>(), any::<bool>()), 4),
         ) {
             let findings: Vec<_> = hopes.iter().map(|(other, scripts)| failed(Reason::Check, *other, *scripts)).collect();
-            let (tried, reported) = follow(known, passed, &findings.iter().collect::<Vec<_>>());
-            prop_assert!(tried.contains(&reported));
+            let mut tried = vec![(Method { browser: false, ..known }, &findings[0])];
+            while let Some(method) = next(known, &tried) {
+                prop_assert!(tried.len() < 4, "a fifth attempt");
+                tried.push((method, &findings[tried.len()]));
+            }
+            let tried: Vec<_> = tried.into_iter().map(|(method, _)| method).collect();
             for (at, method) in tried.iter().enumerate() {
                 prop_assert!(!tried[..at].contains(method));
                 let fetch = Method { identity: method.identity, browser: false };

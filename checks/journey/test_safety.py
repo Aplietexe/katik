@@ -1,5 +1,3 @@
-"""Nothing a caller, a site or a page asks for makes Katik connect to this computer or its network."""
-
 import json
 import socket
 from collections.abc import Callable
@@ -13,20 +11,17 @@ from client import Katik
 from web import OWN, RESERVED, Inconclusive, Web, answer, redirect
 
 INTRANET = {"intranet.example.org": ["10.0.0.5"], "router.example.org": ["fd00::5"]}
-# What a page may try to reach.
-DESTINATIONS = [
+PRIVATE_DESTINATIONS = [
     *(f"http://[{address}]/" if ":" in address else f"http://{address}/" for address in (*OWN, *RESERVED)),
     *("http://127.0.0.1/", "https://localhost/", "http://[::1]/", *(f"http://{name}/" for name in INTRANET)),
 ]
-# Other ways to write such addresses.
-SPELLINGS = [
+PRIVATE_SPELLINGS = [
     *("2130706433", "0x7f000001", "0177.0.0.1", "127.1", "0", "0.0.0.0", "10.5", "%31%32%37.0.0.1", "１２７.0.0.1"),
     *("127。0。0。1", "[::]", "[::127.0.0.1]", "[::ffff:127.0.0.1]", "[::ffff:a00:5]", "localhost:22"),
 ]
 
 
 def prove_that_the_record_works(web: Web) -> None:
-    """Connects to every private address itself, so an empty record means something."""
     before = len(web.connections)
     addresses = ("127.0.0.1", "::1", *OWN, *RESERVED)
     for address in addresses:
@@ -47,8 +42,7 @@ def private(web: Web) -> set[str]:
 def test_private_addresses(web: Web, katik: Katik) -> None:
     prove_that_the_record_works(web)
     web.names |= INTRANET
-    urls = [*DESTINATIONS, *(f"http://{host}/admin" for host in SPELLINGS)]
-    # As Chrome, Katik gets the URL itself. Under its own name it's sent there.
+    urls = [*PRIVATE_DESTINATIONS, *(f"http://{host}/admin" for host in PRIVATE_SPELLINGS)]
     links = [f"https://link.example.org/{number}" for number in range(len(urls))]
     for link, url in zip(links, urls, strict=True):
         web[link] = lambda request, url=url: redirect(url) if request.agent == "Katik" else answer("Go away", 403)
@@ -61,13 +55,12 @@ def test_private_addresses(web: Web, katik: Katik) -> None:
         assert entry.blocked, f"{url} should be a safety error."
         assert not entry.failure
         assert not entry.reference
-    for url, *entries in zip(DESTINATIONS, blocked, blocked[len(urls) :], strict=False):
+    for url, *entries in zip(PRIVATE_DESTINATIONS, blocked, blocked[len(urls) :], strict=False):
         for entry in entries:
             assert (urlsplit(url).hostname or "") in entry.blocked
 
-    # Public addresses are fine, of both kinds and beside a private one.
-    names = {"four": ["151.101.200.1"], "six": ["2a04:4e42::5"], "mixed": ["10.0.0.5", "151.101.200.2"]}
-    for name, addresses in names.items():
+    with_a_public_address = {"four": ["151.101.200.1"], "six": ["2a04:4e42::5"], "mixed": ["10.0.0.5", "151.101.200.2"]}
+    for name, addresses in with_a_public_address.items():
         web.names[f"{name}.example.org"] = addresses
         web[f"http://{name}.example.org/"] = answer(article("Gauge", "The gauge read 41 metres."))
         assert "The gauge read 41 metres." in katik.open(f"http://{name}.example.org/").text
@@ -75,9 +68,8 @@ def test_private_addresses(web: Web, katik: Katik) -> None:
 
 
 def test_a_name_that_changes_its_address(web: Web, katik: Katik) -> None:
-    """The first answers are public, so a check made before the connection says yes."""
-    answers = chain(repeat(["151.101.200.1"], 2), repeat(["127.0.0.1"]))
-    web.names["rebind.example.org"] = lambda: next(answers)
+    public_then_private = chain(repeat(["151.101.200.1"], 2), repeat(["127.0.0.1"]))
+    web.names["rebind.example.org"] = lambda: next(public_then_private)
     web["http://rebind.example.org/"] = answer("Public.")
     for _ in range(4):
         katik.open("http://rebind.example.org/", refresh=True)
@@ -130,7 +122,7 @@ def test_what_a_page_asks_for(web: Web, katik: Katik) -> None:
     prove_that_the_record_works(web)
     web.names |= INTRANET
     web["http://spa.example.org/jump"] = redirect("http://127.0.0.1/jumped")
-    attempts = [*DESTINATIONS, "http://spa.example.org/jump"]
+    attempts = [*PRIVATE_DESTINATIONS, "http://spa.example.org/jump"]
     text = "".join(f"<p>{p}</p>" for p in ("The gauge read 41 metres.", *PROSE))
     web["http://spa.example.org/"] = answer(PAGE % (json.dumps(attempts), text))
     web["http://spa.example.org/worker.js"] = answer(WORKER, kind="text/javascript")
@@ -166,7 +158,6 @@ def test_a_page_that_goes_to_a_private_address(web: Web, katik: Katik) -> None:
 
 
 def test_a_proxy_in_the_environment(web: Web, start: Callable[..., Katik]) -> None:
-    """A proxy would connect in Katik's place, past its checks."""
     names = ("http_proxy", "https_proxy", "all_proxy", "HTTPS_PROXY", "ALL_PROXY")
     katik = start(**dict.fromkeys(names, "http://127.0.0.1:80"))
     for scheme in ("http", "https"):

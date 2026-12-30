@@ -1,5 +1,3 @@
-"""A server that answers as a test tells it to and writes down everything a client shows it."""
-
 import socket
 import ssl
 import struct
@@ -13,18 +11,18 @@ import h2.events
 import trustme
 
 SITE, SITE_V6, OTHER = "151.101.0.1", "2a04:4e42::1", "151.101.0.2"
-# Packets to this address leave and nobody answers.
-SILENT = "198.41.0.4"
-NAMES = {
+NEVER_ANSWERS = "198.41.0.4"
+ADDRESSES_BY_NAME = {
     "site.example": [SITE],
     "www.site.example": [SITE],
     "both.example": [SITE, SITE_V6],
     "other.example": [OTHER],
-    "silent.example": [SILENT],
+    "silent.example": [NEVER_ANSWERS],
     "closed.example": [OTHER],
     "untrusted.example": [SITE],
 }
 PLAIN, SECURE, SECURE_HTTP1 = 80, 443, 8443
+TLS_RECORD_HEADER_BYTES = 5
 PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
 Headers = list[tuple[str, str]]
@@ -36,8 +34,7 @@ class Request:
     path: str
     headers: Headers
     body: bytes = b""
-    weight: int | None = None
-    """How urgent the client called it, in HTTP/2's first way of saying that."""
+    http2_weight: int | None = None
 
     def get(self, name: str) -> str | None:
         return next((value for key, value in self.headers if key.lower() == name), None)
@@ -45,22 +42,17 @@ class Request:
 
 @dataclass
 class Connection:
-    """One client as the server saw it."""
-
     to: str
     port: int
     hello: bytes = b""
     protocol: str | None = None
     raw: bytes = b""
     requests: list[Request] = field(default_factory=list)
-    dropped: list[str] = field(default_factory=list)
-    """The paths whose answers the client no longer wanted, over HTTP/2."""
+    reset_paths: list[str] = field(default_factory=list)
 
 
 @dataclass
 class Exchange:
-    """A request over HTTP/1.1 and the socket to answer it with."""
-
     request: Request
     connection: Connection
     socket: socket.socket
@@ -80,18 +72,13 @@ def head(status: int, headers: Headers) -> bytes:
 
 @dataclass
 class Answer:
-    """An answer that works over HTTP/1.1 and HTTP/2."""
-
     body: bytes = b""
     headers: Headers = field(default_factory=list)
     status: int = 200
-    until: str | None = None
-    """Over HTTP/2, hold back the end of the body until the client asks for this path."""
+    finish_after_path: str | None = None
 
 
 class Site:
-    """Listens on every address of this network. `answers` holds one entry per path."""
-
     def __init__(self, certificate: trustme.LeafCert, untrusted: trustme.LeafCert) -> None:
         self.certificate = certificate.cert_chain_pems[0].bytes()
         self.connections: list[Connection] = []
@@ -135,7 +122,7 @@ class Site:
             if self.greet(client, connection):
                 return
             if connection.port in self.contexts:
-                connection.hello = peek_record(client)
+                connection.hello = peek_tls_record(client)
                 client = self.contexts[connection.port].wrap_socket(client, server_side=True)
                 connection.protocol = client.selected_alpn_protocol()
             if connection.protocol == "h2":
@@ -182,7 +169,7 @@ class Site:
         state.initiate_connection()
         client.sendall(state.data_to_send())
         open_requests: dict[int, Request] = {}
-        held: dict[int, tuple[Request, Answer]] = {}
+        unfinished: dict[int, tuple[Request, Answer]] = {}
         while data := client.recv(65536):
             connection.raw += data
             for event in state.receive_data(data):
@@ -190,12 +177,14 @@ class Site:
                     headers = [(str(name), str(value)) for name, value in event.headers]
                     named = dict(headers)
                     weight = event.priority_updated.weight if event.priority_updated else None
-                    open_requests[event.stream_id] = Request(named[":method"], named[":path"], headers, weight=weight)
+                    open_requests[event.stream_id] = Request(
+                        named[":method"], named[":path"], headers, http2_weight=weight
+                    )
                 elif isinstance(event, h2.events.DataReceived):
                     open_requests[event.stream_id].body += event.data
                     state.acknowledge_received_data(event.flow_controlled_length, event.stream_id)
-                elif isinstance(event, h2.events.StreamReset) and event.stream_id in held:
-                    connection.dropped.append(held.pop(event.stream_id)[0].path)
+                elif isinstance(event, h2.events.StreamReset) and event.stream_id in unfinished:
+                    connection.reset_paths.append(unfinished.pop(event.stream_id)[0].path)
                 elif isinstance(event, h2.events.StreamEnded):
                     request = open_requests.pop(event.stream_id)
                     connection.requests.append(request)
@@ -204,14 +193,14 @@ class Site:
                         raise TypeError(request.path)
                     headers = [(name.lower(), value) for name, value in answer.headers]
                     state.send_headers(event.stream_id, [(":status", str(answer.status)), *headers])
-                    if answer.until:
+                    if answer.finish_after_path:
                         state.send_data(event.stream_id, answer.body[:1000])
-                        held[event.stream_id] = (request, answer)
+                        unfinished[event.stream_id] = (request, answer)
                     else:
                         self.finish(state, event.stream_id, answer.body)
-                    for stream, (_, other) in list(held.items()):
-                        if other.until == request.path:
-                            del held[stream]
+                    for stream, (_, other) in list(unfinished.items()):
+                        if other.finish_after_path == request.path:
+                            del unfinished[stream]
                             self.finish(state, stream, other.body[1000:])
             client.sendall(state.data_to_send())
 
@@ -222,13 +211,12 @@ class Site:
         state.end_stream(stream)
 
 
-def peek_record(client: socket.socket) -> bytes:
-    """Read the client's first TLS record and leave it for the TLS library."""
-    length = 5
+def peek_tls_record(client: socket.socket) -> bytes:
+    length = TLS_RECORD_HEADER_BYTES
     while True:
         data = client.recv(length, socket.MSG_PEEK | socket.MSG_WAITALL)
         if len(data) < length:
             return data
-        if length > 5:
+        if length > TLS_RECORD_HEADER_BYTES:
             return data
-        length = 5 + struct.unpack(">H", data[3:5])[0]
+        length = TLS_RECORD_HEADER_BYTES + struct.unpack(">H", data[3:5])[0]

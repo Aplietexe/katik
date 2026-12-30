@@ -1,5 +1,3 @@
-"""The world and Katik's client in it."""
-
 import contextlib
 import json
 import subprocess
@@ -8,9 +6,9 @@ from pathlib import Path
 
 import pytest
 import trustme
-from server import NAMES, SILENT, Site
+from server import ADDRESSES_BY_NAME, NEVER_ANSWERS, Site
 
-from web import furnish
+from web import set_up_network_and_etc
 
 type Send = Callable[..., list[dict]]
 type Render = Callable[..., list[dict]]
@@ -21,16 +19,17 @@ BROWSER = "/usr/local/bin/lightpanda"
 
 @pytest.fixture(scope="session")
 def site() -> Site:
-    """Give this network its addresses and start the server."""
     authority = trustme.CA()
-    furnish(authority, "".join(f"{address} {name}\n" for name, addresses in NAMES.items() for address in addresses))
-    subprocess.run(["ip", "route", "add", SILENT, "dev", "lo"], check=True)
-    return Site(authority.issue_cert(*NAMES), trustme.CA().issue_cert("untrusted.example"))
+    set_up_network_and_etc(
+        authority,
+        "".join(f"{address} {name}\n" for name, addresses in ADDRESSES_BY_NAME.items() for address in addresses),
+    )
+    subprocess.run(["ip", "route", "add", NEVER_ANSWERS, "dev", "lo"], check=True)
+    return Site(authority.issue_cert(*ADDRESSES_BY_NAME), trustme.CA().issue_cert("untrusted.example"))
 
 
 @pytest.fixture(scope="session")
 def send(site: Site) -> Send:
-    """Send requests with one new client of Katik's, all at once. The results come in the same order."""
     assert site
 
     def send(*orders: dict) -> list[dict]:
@@ -43,7 +42,6 @@ def send(site: Site) -> Send:
 
 @pytest.fixture(scope="session")
 def render(site: Site) -> Render:
-    """Open pages in one browser, all at once. The results come in the same order."""
     assert site
 
     def render(*orders: dict) -> list[dict]:

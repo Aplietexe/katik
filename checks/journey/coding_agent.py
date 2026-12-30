@@ -1,5 +1,4 @@
 #!/usr/bin/python3
-"""Stands in for the four coding agents. It's installed under their names and takes the arguments that they take."""
 
 import json
 import sys

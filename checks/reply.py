@@ -1,9 +1,3 @@
-"""Reads Katik's replies the way a caller does.
-
-Every line is either marked as coming from a site or provider, or one of the lines that Katik is known to write.
-Anything else is an error, so remote text without a mark can't pass.
-"""
-
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,16 +15,13 @@ NOTES = (
     r"There is no text\.",
     r"This isn't valid JSON, so here it is as sent\.",
     r"This file has no text to search\.",
-    r"The visit failed, so there's no text to search\.",
     r"The connection ended early, so the text stops there\.",
     r"Scripts changed this page after it loaded\. auto shows the result\.",
     r"Only the part that arrived was searched\.",
     r"Only the free preview was searched\.",
     r"This PDF needs a password\.",
-    r"This image has \d+ x \d+ pixels, too many for Katik to show\.",
     r"[\w .+/-]+, [\d,]+ bytes\.",
     r"[A-Za-z]+ image, \d+ x \d+(?:, shown at \d+ x \d+)?\.",
-    # Something went wrong after the page arrived.
     r"(?:(?:Katik|Poppler) (?:couldn't|didn't|is missing)|An unexpected error|Time ran out while Katik)[\w ,.'()-]+\.",
 )
 
@@ -54,8 +45,6 @@ class Passage:
 
 @dataclass
 class Entry:
-    """The reply for one source or query."""
-
     item: tuple[int, int] = (1, 1)
     incomplete: bool = False
     reference: str = ""
@@ -65,8 +54,7 @@ class Entry:
     notes: list[str] = field(default_factory=list)
     range: tuple[int, int, int] = (0, 0, 0)
     next: str = ""
-    # What Katik adds after that place.
-    next_words: str = ""
+    next_format: str = ""
     saved: Path | None = None
     rendered: Path | None = None
     lines: dict[int, str] = field(default_factory=dict)
@@ -101,7 +89,6 @@ class Entry:
 
     @property
     def quoted(self) -> dict[int, str]:
-        """The lines of all passages."""
         return {number: line for passage in self.passages for number, line in passage.lines.items()}
 
 
@@ -114,8 +101,7 @@ class _Lines:
                 msg = f"A line break inside a line lets a site write its own lines: {line!r}"
                 raise Unmarked(msg)
 
-    def own(self, pattern: str) -> re.Match[str] | None:
-        """The next line, if it is this one of Katik's."""
+    def take_own_line(self, pattern: str) -> re.Match[str] | None:
         found = re.fullmatch(pattern, self.rest[-1]) if self.rest else None
         if found:
             line = self.rest.pop()
@@ -124,8 +110,7 @@ class _Lines:
                 raise Unmarked(msg)
         return found
 
-    def marked(self) -> list[str]:
-        """The site's lines that come next."""
+    def take_marked_lines(self) -> list[str]:
         found = []
         while self.rest and self.rest[-1].startswith("|"):
             found.append(self.rest.pop()[1:])
@@ -134,12 +119,12 @@ class _Lines:
 
 def read(text: str) -> Entry:
     lines, entry = _Lines(text), Entry()
-    if found := lines.own(r"(?:Source|Query) (\d) of (\d)"):
+    if found := lines.take_own_line(r"(?:Source|Query) (\d) of (\d)"):
         entry.item = int(found[1]), int(found[2])
-    if found := lines.own("Error: (.+)"):
+    if found := lines.take_own_line("Error: (.+)"):
         entry.error = found[1]
-    elif found := lines.own(r"(Blocked: Katik connects only to public addresses\.)"):
-        entry.blocked = "\n".join(lines.marked())
+    elif found := lines.take_own_line(r"(Blocked: Katik connects only to public addresses\.)"):
+        entry.blocked = "\n".join(lines.take_marked_lines())
     else:
         _page_or_search(lines, entry)
     if lines.rest:
@@ -149,19 +134,19 @@ def read(text: str) -> Entry:
 
 
 def _page_or_search(lines: _Lines, entry: Entry) -> None:
-    entry.incomplete = bool(lines.own("Incomplete"))
-    if found := lines.own(f"({REFERENCE})"):
+    entry.incomplete = bool(lines.take_own_line("Incomplete"))
+    if found := lines.take_own_line(f"({REFERENCE})"):
         entry.reference = found[1]
     if entry.reference.startswith("s") or lines.rest[-1].startswith(("No results.", "OpenAI failed", "Brave failed")):
         _search(lines, entry)
         return
-    entry.heading = lines.marked()
-    if lines.own(r"The title has \d+ more characters\."):
-        entry.heading += lines.marked()
+    entry.heading = lines.take_marked_lines()
+    if lines.take_own_line(r"The title has \d+ more characters\."):
+        entry.heading += lines.take_marked_lines()
     _failure(lines, entry)
-    if found := lines.own(r"Status (\d{3})"):
+    if found := lines.take_own_line(r"Status (\d{3})"):
         entry.status = int(found[1])
-    if found := lines.own(r"Fetched (.+) ago\. Set refresh to fetch it again\."):
+    if found := lines.take_own_line(r"Fetched (.+) ago\. Set refresh to fetch it again\."):
         entry.age = found[1]
     _notes(lines, entry)
     _range(lines, entry)
@@ -170,96 +155,96 @@ def _page_or_search(lines: _Lines, entry: Entry) -> None:
     _model(lines, entry)
     _passages(lines, entry)
     _numbered(lines, entry)
-    entry.preview_ends = bool(lines.own(r"The free preview ends here\."))
+    entry.preview_ends = bool(lines.take_own_line(r"The free preview ends here\."))
 
 
 def _notes(lines: _Lines, entry: Entry) -> None:
-    while found := lines.own("|".join(NOTES)):
+    while found := lines.take_own_line("|".join(NOTES)):
         entry.notes.append(found[0])
 
 
 def _range(lines: _Lines, entry: Entry, what: str = "Lines") -> None:
-    if found := lines.own(rf"{what} (\d+)-(\d+) of (\d+)\.(?: Next ({PLACE})( with format raw)?)?"):
+    if found := lines.take_own_line(rf"{what} (\d+)-(\d+) of (\d+)\.(?: Next ({PLACE})(?: with format (raw))?)?"):
         entry.range = int(found[1]), int(found[2]), int(found[3])
         entry.next = found[4] or ""
-        entry.next_words = found[5] or ""
+        entry.next_format = found[5] or ""
 
 
 def _saved(lines: _Lines, entry: Entry) -> None:
-    if found := lines.own(r"Rendered (/.+)"):
+    if found := lines.take_own_line(r"Rendered (/.+)"):
         entry.rendered = Path(found[1])
-    if found := lines.own(r"Saved ((?:/|\\\\).+)"):
+    if found := lines.take_own_line(r"Saved ((?:/|\\\\).+)"):
         entry.saved = Path(found[1])
 
 
 def _failure(lines: _Lines, entry: Entry) -> None:
     reasons = "check|refused|rate_limit|cut|timeout|empty|login|payment|country|site_error|unreachable|katik"
-    if not (found := lines.own(f"reason: ({reasons})")):
+    if not (found := lines.take_own_line(f"reason: ({reasons})")):
         return
     entry.failure["reason"] = found[1]
-    if found := lines.own("cause: (client|place|page|unclear)"):
+    if found := lines.take_own_line("cause: (client|place|page|unclear)"):
         entry.failure["cause"] = found[1]
-    if found := lines.own(r"evidence: (.+?)(?: \((connection|headers|redirect|document|rendered page)\))?"):
+    if found := lines.take_own_line(r"evidence: (.+?)(?: \((connection|headers|redirect|document|rendered page)\))?"):
         entry.failure["evidence"] = found[1]
         entry.failure["stage"] = found[2] or ""
-        entry.quote = lines.marked()
+        entry.quote = lines.take_marked_lines()
     for name, value in (("by", ".+"), ("tier", "[12]"), ("status", r"\d{3}")):
-        if found := lines.own(f"{name}: ({value})"):
+        if found := lines.take_own_line(f"{name}: ({value})"):
             entry.failure[name] = found[1]
     for name in ("final_url", "retry_after", "open_from"):
-        if lines.own(f"{name}:"):
-            entry.failure[name] = "\n".join(lines.marked())
+        if lines.take_own_line(f"{name}:"):
+            entry.failure[name] = "\n".join(lines.take_marked_lines())
 
 
 def _numbered(lines: _Lines, entry: Entry) -> None:
     while True:
-        if found := lines.own(r"(\d+)\|(.*)"):
+        if found := lines.take_own_line(r"(\d+)\|(.*)"):
             entry.lines[int(found[1])] = found[2]
-        elif found := lines.own(r"(\d+) (Page \d+|Result \d+\. .+|\d+ outputs?, only in raw)"):
+        elif found := lines.take_own_line(r"(\d+) (Page \d+|Result \d+\. .+|\d+ outputs?, only in raw)"):
             entry.own_lines[int(found[1])] = found[2]
-        elif found := lines.own(r"Line (\d+) has (\d+) more characters in the saved file\."):
+        elif found := lines.take_own_line(r"Line (\d+) has (\d+) more characters in the saved file\."):
             entry.left_out[int(found[1])] = int(found[2])
-        elif found := lines.own(r"Line (\d+) has (\d+) characters before this and (\d+) after it in the saved file\."):
+        elif found := lines.take_own_line(
+            r"Line (\d+) has (\d+) characters before this and (\d+) after it in the saved file\."
+        ):
             entry.left_out[int(found[1])] = int(found[2]) + int(found[3])
         else:
             return
 
 
 def _search(lines: _Lines, entry: Entry) -> None:
-    if not lines.own(r"No results\."):
+    if not lines.take_own_line(r"No results\."):
         _range(lines, entry, "Results")
-    while found := lines.own(r"(OpenAI|Brave) failed: (.+)"):
-        entry.provider_errors[found[1]] = found[2], lines.marked()
+    while found := lines.take_own_line(r"(OpenAI|Brave) failed: (.+)"):
+        entry.provider_errors[found[1]] = found[2], lines.take_marked_lines()
     _range(lines, entry)
     _saved(lines, entry)
     _model(lines, entry)
     _passages(lines, entry)
     _numbered(lines, entry)
-    while found := lines.own(r"Result (\d+)\. (.+)"):
-        entry.hits.append(Hit(int(found[1]), found[2], lines.marked()))
+    while found := lines.take_own_line(r"Result (\d+)\. (.+)"):
+        entry.hits.append(Hit(int(found[1]), found[2], lines.take_marked_lines()))
 
 
 def _model(lines: _Lines, entry: Entry) -> None:
-    if found := lines.own(r"The model selected (\d+) of (\d+) lines\."):
+    if found := lines.take_own_line(r"The model selected (\d+) of (\d+) lines\."):
         entry.selected = int(found[1]), int(found[2])
-    elif found := lines.own(r"The model selected none of the (\d+) lines\. The answer may still be there\."):
+    elif found := lines.take_own_line(r"The model selected none of the (\d+) lines\. The answer may still be there\."):
         entry.selected = 0, int(found[1])
-    elif found := lines.own(r"The model didn't answer: (.+)"):
+    elif found := lines.take_own_line(r"The model didn't answer: (.+)"):
         entry.model_error = found[1]
-        entry.quote = lines.marked()
-    else:
-        lines.own(r"The model wasn't asked\.")
-    if found := lines.own(rf"Lines? ({NUMBERS}) didn't fit in the model's input\."):
+        entry.quote = lines.take_marked_lines()
+    if found := lines.take_own_line(rf"Lines? ({NUMBERS}) didn't fit in the model's input\."):
         entry.not_sent = found[1]
 
 
 def _passages(lines: _Lines, entry: Entry) -> None:
     blank = ", since it has only blanks or Markdown syntax"
-    if found := lines.own(rf"(?:(?:^| )Pattern \d+: \d+ match(?:es)?(?:{blank})?\.)+"):
+    if found := lines.take_own_line(rf"(?:(?:^| )Pattern \d+: \d+ match(?:es)?(?:{blank})?\.)+"):
         entry.counts = {int(n): int(total) for n, total in re.findall(r"Pattern (\d+): (\d+)", found[0])}
-    if found := lines.own(r"Showing (\d+) of (\d+) passages\."):
+    if found := lines.take_own_line(r"Showing (\d+) of (\d+) passages\."):
         entry.passages_shown = int(found[1]), int(found[2])
-    while found := lines.own(rf"({REFERENCE}:[Lp]\d+)"):
+    while found := lines.take_own_line(rf"({REFERENCE}:[Lp]\d+)"):
         part = Entry()
         _numbered(lines, part)
         entry.passages.append(Passage(found[1], part.lines))

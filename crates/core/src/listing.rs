@@ -1,5 +1,3 @@
-//! Text that callers page through by line number.
-
 /// Text from a site or provider. Only `Reply` shows it, and it marks every line.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Remote(String);
@@ -37,7 +35,6 @@ impl std::fmt::Debug for Remote {
     }
 }
 
-/// One line of a listing. Katik's own lines are page numbers in a PDF and headings in a search.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Line<'a> {
     Site(&'a str),
@@ -48,68 +45,65 @@ pub enum Line<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Listing {
     text: String,
-    /// The byte where each line starts.
-    lines: Vec<usize>,
-    /// Numbers of Katik's own lines, ascending. Every other line came from a site or provider.
-    own: Vec<usize>,
-    /// The first line of each PDF page or search result.
-    parts: Vec<usize>,
+    line_starts: Vec<usize>,
+    katik_lines: Vec<usize>,
+    part_starts: Vec<usize>,
 }
 
 impl Listing {
-    /// A listing whose lines all came from a site.
     pub fn site(text: &Remote) -> Self {
         let mut listing = Self::default();
         listing.push_site(text);
         listing
     }
 
-    /// Adds every line of `text`. A final line break doesn't start another line.
     pub fn push_site(&mut self, text: &Remote) {
         for line in text.0.lines() {
             self.push(line);
         }
     }
 
-    pub fn push_katik(&mut self, line: &str) {
-        self.push(line);
-        self.own.push(self.total());
+    pub fn push_site_on_one_line(&mut self, text: &Remote) {
+        self.push(&text.0.split_whitespace().collect::<Vec<_>>().join(" "));
     }
 
-    /// The next line pushed starts another PDF page or search result.
-    pub fn start_part(&mut self) {
-        self.parts.push(self.total() + 1);
+    pub fn push_katik(&mut self, line: &str) {
+        self.push(line);
+        self.katik_lines.push(self.total());
+    }
+
+    /// Starts another PDF page or search result with a line of Katik's.
+    pub fn start_part(&mut self, heading: &str) {
+        self.push_katik(heading);
+        self.part_starts.push(self.total());
     }
 
     pub fn total(&self) -> usize {
-        self.lines.len()
+        self.line_starts.len()
     }
 
     pub fn line(&self, number: usize) -> Option<Line<'_>> {
-        let start = *self.lines.get(number.checked_sub(1)?)?;
-        let end = self.lines.get(number).map_or(self.text.len(), |next| *next);
+        let start = *self.line_starts.get(number.checked_sub(1)?)?;
+        let end = self.line_starts.get(number).map_or(self.text.len(), |next| *next);
         let line = self.text[start..end].trim_end_matches('\n');
-        Some(match self.own.binary_search(&number) {
+        Some(match self.katik_lines.binary_search(&number) {
             Ok(_) => Line::Katik(line),
             Err(_) => Line::Site(line),
         })
     }
 
-    /// The first line of PDF page or search result `part`.
     pub fn part_start(&self, part: usize) -> Option<usize> {
-        let line = *self.parts.get(part.checked_sub(1)?)?;
-        (line <= self.total()).then_some(line)
+        self.part_starts.get(part.checked_sub(1)?).copied()
     }
 
-    /// The PDF page or search result that contains a line.
     pub fn part_of(&self, line: usize) -> Option<usize> {
-        let part = self.parts.partition_point(|start| *start <= line);
+        let part = self.part_starts.partition_point(|start| *start <= line);
         (part > 0 && line <= self.total()).then_some(part)
     }
 
     /// The lines as a file. Remote lines are marked if some lines are Katik's.
     pub fn file(&self) -> String {
-        if self.own.is_empty() {
+        if self.katik_lines.is_empty() {
             return self.text.clone();
         }
         let mut file = String::with_capacity(self.text.len() + self.total());
@@ -124,7 +118,7 @@ impl Listing {
     }
 
     fn push(&mut self, line: &str) {
-        self.lines.push(self.text.len());
+        self.line_starts.push(self.text.len());
         self.text.push_str(line);
         self.text.push('\n');
     }
@@ -142,14 +136,12 @@ mod tests {
     }
 
     #[test]
-    fn parts_and_own_lines_keep_their_numbers() {
+    fn parts_and_katik_lines_keep_their_numbers() {
         let mut listing = Listing::default();
         for page in ["one\ntwo\n", "", "\nfour"] {
-            listing.start_part();
-            listing.push_katik("Page");
+            listing.start_part("Page");
             listing.push_site(&Remote::new(page));
         }
-        // 1 Page, 2 one, 3 two, 4 Page, 5 Page, 6 empty, 7 four
         assert_eq!(listing.total(), 7);
         assert_eq!(listing.line(3), Some(Line::Site("two")));
         assert_eq!(listing.line(5), Some(Line::Katik("Page")));

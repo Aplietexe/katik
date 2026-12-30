@@ -7,9 +7,7 @@
 set -eu
 cd "$(dirname "$0")"
 python() { uv run --quiet --project checks "$@"; }
-# Runs scenarios side by side, each in a network of its own.
 inside() { python pytest -p no:cacheprovider --tx "8*popen//python=$PWD/checks/inside" "$@"; }
-# Lays out the program the way `katik setup` does.
 install() {
     # After an edit, this takes seconds where a full optimization takes half a minute.
     CARGO_PROFILE_RELEASE_INCREMENTAL=true cargo build --quiet --release
@@ -42,9 +40,9 @@ chrome)
     inside --dist loadgroup checks/chrome "$@"
     ;;
 reach)
-    # The user whose requests go through the owner's connection can't build. `./check journey` leaves the program ready.
+    # Runs on the owner's computers, which don't build the program for this.
     shift
-    checks/.venv/bin/python checks/reach.py "$@"
+    python python checks/reach.py "$@"
     ;;
 *)
     sed -n 's/^# //p' "$0" >&2

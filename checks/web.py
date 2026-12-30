@@ -1,8 +1,3 @@
-"""The internet of a check: sites, a name server and a certificate authority, all recorded.
-
-Everything runs in the check's own network (see `inside`), on addresses that are public anywhere else.
-"""
-
 import asyncio
 import ssl
 import subprocess
@@ -25,14 +20,15 @@ import h2.exceptions
 import trustme
 
 NAME_SERVER = "127.0.0.53"
-# Packets to all these addresses arrive here, but only `OWN` belong to this computer.
 SITES = ("151.101.0.0/16", "2a04:4e42::/32")
 RESERVED = (
     *("100.64.0.1", "169.254.169.254", "172.16.0.9", "192.168.1.20", "198.18.0.1", "203.0.113.9", "240.0.0.1"),
     *("64:ff9b::a00:5", "2001:db8::5", "2002:a00:5::1"),
 )
-# The last two are public, as on a server or with IPv6 at home.
-OWN = ("10.0.0.5", "fd00::5", "190.210.3.4", "2800:810::5")
+ROUTED_HERE = (*SITES, *RESERVED)
+OWN_PRIVATE = ("10.0.0.5", "fd00::5")
+OWN_PUBLIC = ("190.210.3.4", "2800:810::5")
+OWN = (*OWN_PRIVATE, *OWN_PUBLIC)
 
 
 class Inconclusive(Exception):
@@ -40,8 +36,6 @@ class Inconclusive(Exception):
 
 
 class Gate:
-    """Holds a response at some point until the test releases it."""
-
     def __init__(self) -> None:
         self._reached = threading.Event()
         self._abandoned = threading.Event()
@@ -52,8 +46,7 @@ class Gate:
             msg = "No visitor got to the point where the site holds its response."
             raise Inconclusive(msg)
 
-    def abandoned(self, seconds: float) -> bool:
-        """Whether the visitor closes the connection or stream while the site holds the response."""
+    def abandoned_within(self, seconds: float) -> bool:
         return self._abandoned.wait(seconds)
 
     def release(self) -> None:
@@ -81,22 +74,21 @@ class Answer:
     body: tuple[Part, ...]
     status: int
     headers: tuple[tuple[str, str], ...]
-    before: Gate | Cut | None
+    before_status: Gate | Cut | None
 
 
 def answer(
     body: str | bytes | Sequence[Part] = b"",
     status: int = 200,
     kind: str = "text/html; charset=utf-8",
-    before: Gate | Cut | None = None,
+    before_status: Gate | Cut | None = None,
     **headers: str,
 ) -> Answer:
-    """A response. `before` comes ahead of its status line, and `cf_mitigated="challenge"` sends that header."""
     if isinstance(body, str):
         body = body.encode()
     parts = (body,) if isinstance(body, bytes) else tuple(body)
     fields = {"content-type": kind} | {name.replace("_", "-"): value for name, value in headers.items()}
-    return Answer(parts, status, tuple((name, value) for name, value in fields.items() if value), before)
+    return Answer(parts, status, tuple((name, value) for name, value in fields.items() if value), before_status)
 
 
 def redirect(url: str, set_cookie: str = "") -> Answer:
@@ -114,7 +106,6 @@ class Request:
 
     @property
     def agent(self) -> str:
-        """The identity the visitor claims."""
         name = self.headers.get("user-agent", "")
         return "Katik" if name.startswith("Katik/") else "Chrome" if " Chrome/" in name else name
 
@@ -129,8 +120,7 @@ class Connection:
         return self.to in (*OWN, *RESERVED) or not ip_address(self.to).is_global
 
 
-def furnish(authority: trustme.CA, hosts: str = "") -> None:
-    """Gives this network its addresses and this computer the few files that programs read before they connect."""
+def set_up_network_and_etc(authority: trustme.CA, hosts: str = "") -> None:
     etc = Path("/etc")
     if not etc.is_mount():
         msg = "This would overwrite the computer's own /etc. Run it through checks/inside."
@@ -141,7 +131,7 @@ def furnish(authority: trustme.CA, hosts: str = "") -> None:
     (etc / "nsswitch.conf").write_text("passwd: files\nhosts: files dns\n")
     (etc / "passwd").write_text("root:x:0:0:root:/tmp:/bin/sh\n")
     (etc / "ssl/certs/ca-certificates.crt").write_bytes(authority.cert_pem.bytes())
-    for place in (*SITES, *RESERVED):
+    for place in ROUTED_HERE:
         subprocess.run(["ip", "route", "replace", "local", place, "dev", "lo"], check=True)
     # Some tunnels have an address without a mask, like the last one. Public sites have to stay within reach.
     for address in (*OWN, "10.8.0.2/0"):
@@ -152,14 +142,11 @@ type Responder = Answer | Cut | Callable[[Request], Answer | Cut]
 
 
 class Web:
-    """Sites by URL: `web["https://river.example.org/a"] = answer("...")`."""
-
     def __init__(self) -> None:
         self.requests: list[Request] = []
         self.connections: list[Connection] = []
         self.names: dict[str, Sequence[str] | Callable[[], Sequence[str]]] = {}
         self.distrusted: set[str] = set()
-        # For other addresses of these hosts.
         self.missing: Answer | Cut = answer(
             "<title>Not found</title><h1>Not found</h1><p>There is no such page here.</p>", 404
         )
@@ -169,7 +156,7 @@ class Web:
         self._authority = trustme.CA()
         self._contexts: dict[str, ssl.SSLContext] = {}
         self._loop = asyncio.new_event_loop()
-        furnish(self._authority)
+        set_up_network_and_etc(self._authority)
 
     def __enter__(self) -> Self:
         self._thread = threading.Thread(target=self._loop.run_forever, daemon=True)
@@ -194,7 +181,6 @@ class Web:
         return [r for r in self.requests if r.url == url]
 
     def wait_until(self, happened: Callable[[], bool], what: str, seconds: float = 15) -> None:
-        """Waits for something that a request brings about."""
         with self._change:
             if not self._change.wait_for(happened, seconds):
                 msg = f"The sites waited {seconds} seconds for {what}."
@@ -202,8 +188,6 @@ class Web:
 
     def wait_for(self, url: str, times: int) -> None:
         self.wait_until(lambda: len(self.seen(url)) >= times, f"request {times} for {url}")
-
-    # The servers
 
     async def _listen(self) -> None:
         secure = self._context("")
@@ -217,7 +201,7 @@ class Web:
         )
 
     def _protocol(self) -> asyncio.StreamReaderProtocol:
-        return asyncio.StreamReaderProtocol(_Reader(), self._serve)
+        return asyncio.StreamReaderProtocol(_DepartureReader(), self._serve)
 
     async def _stop(self) -> None:
         self._dns.close()
@@ -246,8 +230,6 @@ class Web:
     def _choose_certificate(self, tls: ssl.SSLObject | ssl.SSLSocket, host: str | None, _: ssl.SSLContext) -> None:
         tls.context = self._context(host or "")
 
-    # The sites
-
     def _record(self, request: Request) -> Answer | Cut:
         with self._change:
             self.requests.append(request)
@@ -256,7 +238,7 @@ class Web:
         return page if isinstance(page, Answer | Cut) else page(request)
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        assert isinstance(reader, _Reader)
+        assert isinstance(reader, _DepartureReader)
         to, port, *_ = writer.get_extra_info("sockname")
         self.connections.append(Connection(to, port))
         tls = writer.get_extra_info("ssl_object")
@@ -272,26 +254,24 @@ class Web:
             writer.transport.abort()
 
 
-class _Reader(asyncio.StreamReader):
-    """Tells when the visitor left, without reading."""
-
+class _DepartureReader(asyncio.StreamReader):
     def __init__(self) -> None:
         super().__init__(limit=1 << 20)
-        self.left = asyncio.Event()
+        self.departed = asyncio.Event()
 
     @override
     def feed_eof(self) -> None:
-        self.left.set()
+        self.departed.set()
         super().feed_eof()
 
     @override
     def set_exception(self, exc: Exception) -> None:
-        self.left.set()
+        self.departed.set()
         super().set_exception(exc)
 
 
 async def _http1(
-    reader: _Reader,
+    reader: _DepartureReader,
     writer: asyncio.StreamWriter,
     respond: Callable[[Request], Answer | Cut],
     scheme: str,
@@ -303,20 +283,20 @@ async def _http1(
         body = await reader.readexactly(int(headers.get("content-length", 0)))
         reply = respond(Request(method, f"{scheme}://{headers['host']}{path}", headers, body, protocol))
         sending = asyncio.create_task(_send_http1(writer, reply))
-        leaving = asyncio.create_task(reader.left.wait())
+        leaving = asyncio.create_task(reader.departed.wait())
         await asyncio.wait({sending, leaving}, return_when=asyncio.FIRST_COMPLETED)
         leaving.cancel()
         sending.cancel()
-        if not await sending:
+        connection_can_be_used_again = await sending
+        if not connection_can_be_used_again:
             return
 
 
 async def _send_http1(writer: asyncio.StreamWriter, reply: Answer | Cut) -> bool:
-    """Whether the connection can be used again."""
-    if isinstance(reply, Cut) or isinstance(reply.before, Cut):
+    if isinstance(reply, Cut) or isinstance(reply.before_status, Cut):
         return False
-    if reply.before:
-        await reply.before.hold()
+    if reply.before_status:
+        await reply.before_status.hold()
     length = sum(len(part) for part in reply.body if isinstance(part, bytes)) + 1000 * (CUT in reply.body)
     lines = [f"HTTP/1.1 {reply.status} Status", *(f"{name}: {value}" for name, value in reply.headers)]
     writer.write("\r\n".join([*lines, f"content-length: {length}", "", ""]).encode())
@@ -374,11 +354,11 @@ class _Http2:
                 self.window.set()
 
     async def send(self, stream: int, reply: Answer | Cut) -> None:
-        if isinstance(reply, Cut) or isinstance(reply.before, Cut):
+        if isinstance(reply, Cut) or isinstance(reply.before_status, Cut):
             self.writer.transport.abort()
             return
-        if reply.before:
-            await reply.before.hold()
+        if reply.before_status:
+            await reply.before_status.hold()
         self.http.send_headers(stream, [(":status", str(reply.status)), *reply.headers])
         for part in reply.body:
             if isinstance(part, Cut):
@@ -407,9 +387,11 @@ class _Http2:
                 await self.window.wait()
 
 
-class _NameServer(asyncio.DatagramProtocol):
-    """Answers A and AAAA questions."""
+A, AAAA = 1, 28
+NAME_EXISTS, NO_SUCH_NAME = 0x8180, 0x8183
 
+
+class _NameServer(asyncio.DatagramProtocol):
     def __init__(self, resolve: Callable[[str], Sequence[str] | None]) -> None:
         self.resolve = resolve
 
@@ -424,10 +406,10 @@ class _NameServer(asyncio.DatagramProtocol):
             labels.append(data[at + 1 : at + 1 + size].decode())
             at += 1 + size
         question, kind = data[12 : at + 5], data[at + 2]
-        version = {1: 4, 28: 6}.get(kind)
+        version = {A: 4, AAAA: 6}.get(kind)
         addresses = self.resolve(".".join(labels).lower())
         found = [a for a in map(ip_address, addresses or ()) if a.version == version]
-        flags = 0x8180 if addresses is not None else 0x8183
+        flags = NAME_EXISTS if addresses is not None else NO_SUCH_NAME
         counts = (1, len(found), 0, 0)
         reply = data[:2] + b"".join(n.to_bytes(2) for n in (flags, *counts)) + question
         for address in found:

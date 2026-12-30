@@ -1,5 +1,3 @@
-//! Jupyter notebooks.
-
 use katik_core::listing::{Listing, Remote};
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
@@ -21,7 +19,7 @@ pub fn cells(text: &str) -> Option<Listing> {
             Source::Lines(lines) => lines.concat(),
         };
         if cell.cell_type == "code" {
-            let fence = fence(&source);
+            let fence = crate::fence(&source, 3);
             listing.push_site(&Remote::new(&format!("{fence}{language}\n{}\n{fence}", source.trim_end())));
         } else {
             listing.push_site(&Remote::new(source.trim_end()));
@@ -33,12 +31,6 @@ pub fn cells(text: &str) -> Option<Listing> {
         }
     }
     Some(listing)
-}
-
-/// Longer than any run of backticks in the code.
-fn fence(code: &str) -> String {
-    let longest = code.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    "`".repeat(3.max(longest + 1))
 }
 
 #[derive(Deserialize)]

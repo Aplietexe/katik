@@ -1,7 +1,3 @@
-//! What Katik asks OpenAI and Brave, and how it reads their answers.
-//!
-//! Anything can be missing from an answer or have another type. That costs a hit or one of its fields, never the call.
-
 use crate::keys::Keys;
 use katik_core::{
     args::{Address, Sites},
@@ -15,20 +11,17 @@ use tokio::time::Instant;
 
 const MODEL: &str = "gpt-6-luna";
 
-/// Without its key, a provider is only the reason why it can't be asked.
 #[derive(Debug)]
 pub struct Providers {
     open_ai: Result<Provider, String>,
     brave: Result<Provider, String>,
 }
 
-/// A search for one query with the filters of the call.
 #[derive(Clone, Copy, Debug)]
 pub struct Query<'a> {
     pub text: &'a str,
     pub sites: &'a Sites,
     pub today: Date,
-    /// Leave out what is older.
     pub oldest: Option<Date>,
 }
 
@@ -64,20 +57,21 @@ impl Providers {
 async fn ask(provider: &Result<Provider, String>, question: &Value, until: Instant) -> Result<Value, Problem> {
     match provider {
         Ok(provider) => provider.ask(question, until).await,
-        Err(problem) => Err(Problem::Unexpected(problem.clone())),
+        Err(problem) => Err(Problem::Other(problem.clone())),
     }
 }
 
-/// Finishes a sentence such as "Brave failed: " in which `who` is the provider, and quotes the provider below it.
 pub fn explain(reply: &mut Reply, start: &str, who: &str, problem: &Problem) {
     match problem {
         Problem::Refused { status, message } => {
             reply.say(format_args!("{start}{who} returned status {status}."));
-            reply.quote(message);
+            if let Some(message) = message {
+                reply.quote(message);
+            }
         }
         Problem::Unreachable => reply.say(format_args!("{start}Katik couldn't reach {who}.")),
         Problem::Timeout => reply.say(format_args!("{start}{who} took too long.")),
-        Problem::Unexpected(problem) => reply.say(format_args!("{start}{problem}")),
+        Problem::Other(problem) => reply.say(format_args!("{start}{problem}")),
     }
 }
 
@@ -105,7 +99,7 @@ fn open_ai_search(query: Query<'_>) -> Value {
 }
 
 fn open_ai_hits(answer: &Value, query: Query<'_>) -> Result<Vec<Hit>, Problem> {
-    let unexpected = |problem: &str| Problem::Unexpected(problem.into());
+    let unexpected = |problem: &str| Problem::Other(problem.into());
     let output = items(&answer["output"]).ok_or_else(|| unexpected("OpenAI's answer has no output."))?;
     let search = output
         .iter()
@@ -155,7 +149,7 @@ fn brave_search(query: Query<'_>) -> Value {
 
 fn brave_hits(answer: &Value) -> Result<Vec<Hit>, Problem> {
     if !answer["query"].is_object() {
-        return Err(Problem::Unexpected("Brave's answer doesn't describe a search.".into()));
+        return Err(Problem::Other("Brave's answer doesn't describe a search.".into()));
     }
     // Without results, there's no `web` at all.
     let hits = items(&answer["web"]["results"]).unwrap_or_default().iter().filter_map(|result| {
@@ -169,7 +163,6 @@ fn brave_hits(answer: &Value) -> Result<Vec<Hit>, Problem> {
     Ok(hits.collect())
 }
 
-/// None without a usable address.
 fn hit<'a>(
     result: &'a Value,
     date: Option<When>,
@@ -225,12 +218,12 @@ fn chosen_lines(answer: &Value) -> Result<Vec<(u64, u64)>, Problem> {
     let messages = items(&answer["output"]).unwrap_or_default().iter().filter(|item| item["type"] == "message");
     let parts: Vec<&Value> = messages.filter_map(|message| items(&message["content"])).flatten().collect();
     if parts.iter().any(|part| part["type"] == "refusal") {
-        return Err(Problem::Unexpected("OpenAI's model refused.".into()));
+        return Err(Problem::Other("OpenAI's model refused.".into()));
     }
     let text: String = parts.iter().filter_map(|part| part["text"].as_str()).collect();
     let chosen: Value = serde_json::from_str(&text).unwrap_or_default();
     let ranges = items(&chosen["ranges"])
-        .ok_or_else(|| Problem::Unexpected("OpenAI's answer isn't a complete list of lines.".into()))?;
+        .ok_or_else(|| Problem::Other("OpenAI's answer isn't a complete list of lines.".into()))?;
     Ok(ranges.iter().filter_map(|range| Some((range["start"].as_u64()?, range["end"].as_u64()?))).collect())
 }
 
@@ -244,7 +237,6 @@ mod tests {
         Query { text, sites, today: TODAY, oldest: Some(Date::constant(2026, 12, 1)) }
     }
 
-    /// Everything a hit has, as text.
     fn shown(found: Result<Vec<Hit>, Problem>) -> Vec<String> {
         let words = |hit: Hit| {
             let dates: Vec<_> = hit.dates.iter().map(ToString::to_string).collect();
@@ -343,7 +335,6 @@ mod tests {
         let ranges = r#"{"ranges": [{"start": 4, "end": 9}, {"start": -1, "end": 2}, {"start": "1"}, 5, {"start": 7, "end": 7}]}"#;
         assert_eq!(chosen_lines(&said(ranges)), Ok(vec![(4, 9), (7, 7)]));
         assert_eq!(chosen_lines(&said(r#"{"ranges": []}"#)), Ok(vec![]));
-        // An answer that reached its limit stops anywhere.
         assert!(chosen_lines(&said(&ranges[..40])).is_err() && chosen_lines(&json!({"output": []})).is_err());
         let refusal = json!({"output": [{"type": "message", "content": [{"type": "refusal", "refusal": "No."}]}]});
         assert!(chosen_lines(&refusal).is_err());

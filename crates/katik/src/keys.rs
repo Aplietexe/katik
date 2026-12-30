@@ -1,13 +1,10 @@
-//! The owner's provider keys.
-
 use crate::paths;
-use std::{env, fmt, fs, io::ErrorKind};
+use std::{env, fs, io::ErrorKind};
 
 pub const OPEN_AI: &str = "OPENAI_API_KEY";
 pub const BRAVE: &str = "BRAVE_API_KEY";
 
-/// Read from the environment first and then from `~/.config/katik/keys.env`. Its `Debug` output hides them.
-#[derive(Clone)]
+/// Without `Debug`, they can't get into a log.
 pub struct Keys {
     pub open_ai: Option<String>,
     pub brave: Option<String>,
@@ -20,20 +17,12 @@ impl Keys {
         Self { open_ai: from_environment(OPEN_AI).or(file.open_ai), brave: from_environment(BRAVE).or(file.brave) }
     }
 
-    /// Only what every client gets. Some don't pass on keys from the environment.
     pub fn from_file() -> Self {
         let file = read_file().unwrap_or_else(|problem| {
             eprintln!("{problem}");
             String::new()
         });
         Self { open_ai: find(&file, OPEN_AI), brave: find(&file, BRAVE) }
-    }
-}
-
-impl fmt::Debug for Keys {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let shown = |key: &Option<String>| if key.is_some() { "set" } else { "not set" };
-        f.debug_struct("Keys").field("open_ai", &shown(&self.open_ai)).field("brave", &shown(&self.brave)).finish()
     }
 }
 
@@ -45,7 +34,6 @@ fn read_file() -> Result<String, String> {
     }
 }
 
-/// The last line `NAME=value` counts. The value may be in quotes, and a comment may follow it.
 fn find(file: &str, name: &str) -> Option<String> {
     let value = file.lines().rev().find_map(|line| {
         let (found, value) = line.split_once('=')?;
@@ -70,11 +58,5 @@ mod tests {
         for unset in ["", "BRAVE_API_KEY=", "BRAVE_API_KEY=''", "BRAVE_API_KEY= # later", "MY_BRAVE_API_KEY=x"] {
             assert_eq!(find(unset, BRAVE), None, "{unset}");
         }
-    }
-
-    #[test]
-    fn debug_output_hides_the_keys() {
-        let keys = Keys { open_ai: Some("sk-secret".into()), brave: None };
-        assert_eq!(format!("{keys:?}"), r#"Keys { open_ai: "set", brave: "not set" }"#);
     }
 }

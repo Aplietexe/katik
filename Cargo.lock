@@ -1159,7 +1159,9 @@ dependencies = [
  "base64",
  "futures-util",
  "if-addrs",
+ "jiff",
  "katik-core",
+ "percent-encoding",
  "proptest",
  "psl",
  "reqwest",
@@ -1172,7 +1174,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
- "tower",
  "url",
 ]
 
@@ -2414,6 +2415,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "libc",
  "pin-project-lite",
  "tokio",

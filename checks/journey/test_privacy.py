@@ -1,12 +1,10 @@
-"""What Katik leaves on this computer, and who can read it."""
-
 from collections.abc import Callable
 from pathlib import Path
 
 from providers import Providers
 from samples import article
 from test_copies import Clock
-from test_visits import SHELL, learns
+from test_visits import SHELL, eventually_starts_with
 
 from client import Katik
 from web import Web, answer
@@ -18,7 +16,6 @@ LATE_LOGIN = "https://spa.example.org/post/9"
 
 
 def readable_by_others(file: Path, start: Path) -> bool:
-    """Whether another user who can enter `start` can read the file."""
     folders = [folder for folder in file.parents if folder.is_relative_to(start) and folder != start]
     return bool(file.stat().st_mode & 0o044) and all(folder.stat().st_mode & 0o011 for folder in folders)
 
@@ -44,7 +41,6 @@ def test_what_stays_after_a_session(
     web["https://spa.example.org/app.js"] = answer(f"document.body.innerHTML = '{form}'", kind="text/javascript")
 
     def kept() -> set[str]:
-        """The words from this scenario in any file that Katik left."""
         files = [file for file in tmp_path.rglob("*") if file.is_file() and not file.is_symlink()]
         everything = b"".join(file.read_bytes() for file in files)
         words = (GAUGE, REFUSED, INSPECTED, LATE_LOGIN, "shop.example", "lock keeper", "Reading number", "Log in")
@@ -55,7 +51,9 @@ def test_what_stays_after_a_session(
     assert late.failure["reason"] == "login"
     katik.search("lock keeper")
     assert providers.asked
-    assert learns(web, katik, "https://shop.example.org", "Katik"), "Without this, there's nothing to remember."
+    assert eventually_starts_with(web, katik, "https://shop.example.org", "Katik"), (
+        "Without this, there's nothing to remember."
+    )
     katik.open(inspected.reference, format="raw")
     katik.leave()
     assert kept() == {INSPECTED, LATE_LOGIN}, "Only these two may be mistakes of Katik's."
@@ -64,7 +62,7 @@ def test_what_stays_after_a_session(
         clock.pass_minutes(days * 24 * 60)
         katik = start(**clock.environment)
         assert "Reading number 1." in katik.open(GAUGE).text
-        if still:  # Another look doesn't start the 30 days again.
+        if still:
             katik.open(katik.open(INSPECTED).reference, format="raw")
         katik.leave()
-        assert kept() == still, "They last 30 days."
+        assert kept() == still, "They last 30 days, and another look doesn't add any."

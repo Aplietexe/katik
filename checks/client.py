@@ -1,5 +1,3 @@
-"""An MCP client over standard input and output, and the installed program it starts."""
-
 import base64
 import io
 import json
@@ -14,6 +12,7 @@ import time
 from collections.abc import Generator
 from concurrent.futures import Future, wait
 from contextlib import contextmanager
+from functools import cached_property
 from itertools import count
 from pathlib import Path
 from typing import Any, Self
@@ -29,8 +28,7 @@ type Json = dict[str, Any]
 OPENAI_KEY = "sk-openai-7f3b1c"
 BRAVE_KEY = "BSA-brave-91d2e4"
 SESSIONS = Path(f"/tmp/katik-{os.getuid()}")
-# No tool may take longer than 50 seconds. After this long the program hangs.
-PATIENCE = 60
+HUNG_AFTER_SECONDS = 60
 
 _log = logging.getLogger("katik")
 
@@ -40,8 +38,6 @@ class Rejected(Exception):
 
 
 class Call:
-    """A tool call in progress."""
-
     def __init__(self, number: int) -> None:
         self.number = number
         self.reply: Future[Json] = Future()
@@ -52,16 +48,14 @@ class Call:
         self.seconds = time.monotonic() - self.started
         self.reply.set_result(message)
 
-    def waits(self, seconds: float) -> bool:
-        """Whether the program still hasn't replied after this long."""
+    def still_waits_after(self, seconds: float) -> bool:
         return not wait([self.reply], seconds).done
 
     def entries(self) -> list[Entry]:
-        """What the program returned for each source or query."""
         try:
-            message = self.reply.result(PATIENCE)
+            message = self.reply.result(HUNG_AFTER_SECONDS)
         except TimeoutError:
-            msg = f"No reply to call {self.number} after {PATIENCE} seconds."
+            msg = f"No reply to call {self.number} after {HUNG_AFTER_SECONDS} seconds."
             raise AssertionError(msg) from None
         if "error" in message:
             raise Rejected(json.dumps(message["error"]))
@@ -92,8 +86,6 @@ class Call:
 
 
 class Katik:
-    """One session of the installed program."""
-
     def __init__(self, home: Path, *options: str, **environment: str) -> None:
         self.home = home
         self.log = home / f"stderr-{time.monotonic_ns()}"
@@ -121,9 +113,6 @@ class Katik:
         ).reply.result(10)
         self.notify("notifications/initialized")
         self.tools = self.request("tools/list").reply.result(10)["result"]["tools"]
-        # The program holds a lock on the directory of its session.
-        held = {file.readlink() for file in Path(f"/proc/{self.process.pid}/fd").iterdir()}
-        (self.directory,) = [path for path in held if path.parent == SESSIONS]
 
     def __enter__(self) -> Self:
         return self
@@ -131,8 +120,6 @@ class Katik:
     def __exit__(self, *_: object) -> None:
         if self.process.poll() is None:
             self.leave()
-
-    # The wire
 
     def _read(self) -> None:
         assert self.process.stdout
@@ -162,16 +149,13 @@ class Katik:
     def cancel(self, call: Call) -> None:
         self.notify("notifications/cancelled", requestId=call.number, reason="The user stopped it.")
 
-    # The tools
-
     def begin(self, tool: str, **arguments: object) -> Call:
         return self.request("tools/call", name=tool, arguments=arguments)
 
     def open(self, source: str, **options: object) -> Entry:
         return self.begin("web_open", sources=[source], **options).entry()
 
-    def whole(self, source: str) -> dict[int, str]:
-        """All lines of the source, followed from one reply to the next."""
+    def all_lines(self, source: str) -> dict[int, str]:
         lines: dict[int, str] = {}
         while source:
             page = self.open(source, max_lines=1000)
@@ -196,13 +180,9 @@ class Katik:
         notes = self.open(page.reference, format="raw", max_lines=1).notes if page.reference else []
         return "Scripts changed this page after it loaded. auto shows the result." in notes
 
-    # The end
-
-    def leave(self, seconds: float = 5) -> float:
-        """Disconnects like a client that closed. Returns how long the program took to end."""
+    def leave(self, seconds: float = 5) -> None:
         assert self.process.stdin
         self.process.stdin.close()
-        started = time.monotonic()
         try:
             self.process.wait(seconds)
         except subprocess.TimeoutExpired:
@@ -210,6 +190,10 @@ class Katik:
             msg = f"The program still runs {seconds} seconds after its client left."
             raise AssertionError(msg) from None
         self._reader.join(5)
+
+    def seconds_to_leave(self) -> float:
+        started = time.monotonic()
+        self.leave()
         return time.monotonic() - started
 
     def kill(self) -> None:
@@ -218,8 +202,7 @@ class Katik:
             msg = "The program had already ended before the kill."
             raise Inconclusive(msg)
 
-    def children(self) -> list[int]:
-        """Handles for the processes that the program started."""
+    def child_pidfds(self) -> list[int]:
         tasks = Path(f"/proc/{self.process.pid}/task").glob("*/children")
         found = [os.pidfd_open(int(child)) for task in tasks for child in task.read_text().split()]
         if not found:
@@ -227,17 +210,22 @@ class Katik:
             raise Inconclusive(msg)
         return found
 
+    @cached_property
+    def directory(self) -> Path:
+        """Where the session keeps its files. Only a running program tells, by the lock it holds, and only on Linux."""
+        held = {file.readlink() for file in Path(f"/proc/{self.process.pid}/fd").iterdir()}
+        (directory,) = [path for path in held if path.parent == SESSIONS]
+        return directory
+
     def files(self) -> list[Path]:
         return sorted(self.directory.iterdir())
 
 
-def ended(processes: list[int], seconds: float) -> bool:
-    """Whether all of these end within the time."""
-    return all(select.select([process], [], [], seconds)[0] for process in processes)
+def all_end_within(pidfds: list[int], seconds: float) -> bool:
+    return all(select.select([pidfd], [], [], seconds)[0] for pidfd in pidfds)
 
 
-def install(home: Path, versions: Path, openai: str = OPENAI_KEY, brave: str = BRAVE_KEY) -> None:
-    """Lays out a home directory the way `katik setup` leaves it."""
+def set_up_home(home: Path, versions: Path, openai: str = OPENAI_KEY, brave: str = BRAVE_KEY) -> None:
     (home / ".local/share/katik").mkdir(parents=True)
     (home / ".local/share/katik/versions").symlink_to(versions)
     (home / ".local/bin").mkdir()
@@ -249,9 +237,8 @@ def install(home: Path, versions: Path, openai: str = OPENAI_KEY, brave: str = B
 
 
 @contextmanager
-def stranger(versions: Path) -> Generator[Katik]:
-    """A session that remembers nothing and has no keys."""
+def fresh_session_without_keys(versions: Path) -> Generator[Katik]:
     with tempfile.TemporaryDirectory() as home:
-        install(Path(home), versions, openai="", brave="")
+        set_up_home(Path(home), versions, openai="", brave="")
         with Katik(Path(home)) as katik:
             yield katik

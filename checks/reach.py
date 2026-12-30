@@ -18,22 +18,26 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
-from client import Katik, stranger
+from client import Katik, fresh_session_without_keys
 
 INSTALLED = Path(__file__).parent.parent / "target/installed/versions"
-PAGES = Path("/work/katik-checks/reach.txt")
+PAGES = Path.home() / ".local/share/katik-checks/reach.txt"
 # Shows the address that a site sees.
 TRACE = "https://www.cloudflare.com/cdn-cgi/trace"
+
+
+type FailureReason = str
+type Outcome = Literal["readable", "incomplete", "blocked", "error", "surprise"] | FailureReason
 
 
 @dataclass
 class Visit:
     url: str
     version: str
-    # `readable`, `incomplete`, the reason of a failed visit, `blocked`, `error`, or `surprise` if the reply is wrong.
-    outcome: str
+    outcome: Outcome
     seconds: float = 0
     cause: str = ""
     browser: bool = False
@@ -49,7 +53,7 @@ class Visit:
 
 def visit(versions: Path, version: str, url: str) -> Visit:
     try:
-        with stranger(versions) as katik:
+        with fresh_session_without_keys(versions) as katik:
             return ask(katik, version, url)
     except AssertionError as surprise:
         return Visit(url, version, "surprise", text=str(surprise))
@@ -75,7 +79,7 @@ def ask(katik: Katik, version: str, url: str) -> Visit:
         status=int(failure.get("status", page.status)),
         final_url=failure.get("final_url", page.url),
         title=page.title,
-        text="\n".join(katik.whole(page.reference).values()) if page.lines else "",
+        text="\n".join(katik.all_lines(page.reference).values()) if page.lines else "",
     )
 
 
@@ -97,8 +101,7 @@ def summarize(version: str, visits: list[Visit]) -> None:
             print(f"  surprise at {v.url}: {v.text[:300]}")
 
 
-def compare(before: list[Visit], after: list[Visit]) -> tuple[list[str], list[str]]:
-    """The addresses that only the second opened, and those that only the first did."""
+def gained_and_lost(before: list[Visit], after: list[Visit]) -> tuple[list[str], list[str]]:
     pairs = list(zip(before, after, strict=True))
     gained = [new.url for old, new in pairs if new.opened and not old.opened]
     lost = [new.url for old, new in pairs if old.opened and not new.opened]
@@ -123,7 +126,7 @@ def main() -> None:
     route = visit(INSTALLED, "new", TRACE)
     address = next((line[3:] for line in route.text.splitlines() if line.startswith("ip=")), "")
     if not address:
-        sys.exit(f"Nothing can be concluded, because {TRACE} doesn't open: {route}. Is the tunnel up?")
+        sys.exit(f"Nothing can be concluded, because {TRACE} doesn't open: {route}. Is this computer online?")
     print(f"Sites see this computer as {address}.", flush=True)
 
     out = Path(tempfile.gettempdir()) / f"reach-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.jsonl"
@@ -150,8 +153,8 @@ def main() -> None:
         summarize(version, list(opened.values()))
     if arguments.against:
         new, old, again = ([visits[version][page] for page in visits["new"]] for version in ("new", "old", "old again"))
-        gained, lost = compare(old, new)
-        varied = compare(old, again)
+        gained, lost = gained_and_lost(old, new)
+        varied = gained_and_lost(old, again)
         print(f"Only new opens {len(gained)}, only old opens {len(lost)}.")
         print(f"The second visit of old opens {len(varied[0])} more and {len(varied[1])} fewer than its first.")
         for label, urls in (("gained", gained), ("lost", lost)):

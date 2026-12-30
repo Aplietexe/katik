@@ -1,5 +1,3 @@
-"""What callers get from pages that need JavaScript, and what those pages can reach."""
-
 import contextlib
 import html
 import json
@@ -18,13 +16,15 @@ from conftest import BROWSER, Render, rendering
 
 HTML = [("Content-Type", "text/html; charset=utf-8")]
 SCRIPT = [("Content-Type", "text/javascript")]
-# The checks look for the word in HTML that includes the script, so the script never has it in one piece.
-WRITE = """const write = (text = "nee" + "dle") =>
-  document.body.append(Object.assign(document.createElement("p"), { textContent: text }));"""
+SPLIT_NEEDLE = '"nee" + "dle"'
+WRITE = f"""const write = (text = {SPLIT_NEEDLE}) =>
+  document.body.append(Object.assign(document.createElement("p"), {{ textContent: text }}));"""
+
+LONGER_THAN_ANY_PAGE = 8
+BROWSERS_AT_ONCE = 4
 
 
 def page(script: str = "", body: str = "", headers: Headers | None = None, status: int = 200) -> Answer:
-    """Make a document that is empty until its script runs."""
     text = f"<!doctype html><title>t</title><body>{body}<script>{WRITE}\n{script}</script>"
     return Answer(text.encode(), [*HTML, *(headers or [])], status)
 
@@ -38,13 +38,15 @@ def later(answer: Answer, seconds: float) -> Callable[[Exchange], None]:
 
 
 def silent(exchange: Exchange) -> None:
-    """Keep the client waiting for longer than any of these pages lasts."""
     assert exchange
-    time.sleep(8)
+    time.sleep(LONGER_THAN_ANY_PAGE)
 
 
-def browsers() -> dict[int, int]:
-    """Find every running browser process and the memory it uses, in pages."""
+type ProcessId = int
+type MemoryPages = int
+
+
+def browsers() -> dict[ProcessId, MemoryPages]:
     found = {}
     for process in Path("/proc").glob("[0-9]*"):
         with contextlib.suppress(OSError):
@@ -63,7 +65,6 @@ def soon(condition: Callable[[], bool], seconds: float = 3) -> bool:
 
 
 def test_text_arrives_however_a_page_brings_it(site: Site, render: Render) -> None:
-    """Each page also ends by itself soon after its text, whether or not anyone accepts it."""
     fetch = "fetch('/answer').then(answer => answer.text()).then(write)"
     site.answers |= {
         "/answer": later(Answer(b"needle"), 0.6),
@@ -121,10 +122,11 @@ def test_text_arrives_however_a_page_brings_it(site: Site, render: Render) -> No
         "meta": 0.4,
     }
     paths = list(slowest)
-    # Four at once, so that no page waits for its turn.
     orders = [{"url": f"http://site.example/{path}"} | more for more in ({"need": "needle"}, {}) for path in paths]
     with ThreadPoolExecutor() as pool:
-        groups = pool.map(lambda at: render(*orders[at : at + 4]), range(0, len(orders), 4))
+        groups = pool.map(
+            lambda at: render(*orders[at : at + BROWSERS_AT_ONCE]), range(0, len(orders), BROWSERS_AT_ONCE)
+        )
         results = [result for group in groups for result in group]
     accepted, on_their_own = results[: len(paths)], results[len(paths) :]
     for path, *results in zip(paths, accepted, on_their_own, strict=True):
@@ -146,12 +148,10 @@ def test_a_long_page_comes_back_whole(site: Site, render: Render) -> None:
     [result] = render({"url": "http://site.example/long"})
     assert result["html"].count("some text") == 1_900_000
     assert "needle" in result["html"]
-    # Without care, following the changes of a page takes several times longer than loading it.
     assert result["ms"] < 6000
 
 
 def test_a_busy_page_ends_once_its_text_is_enough(site: Site, render: Render) -> None:
-    """Without acceptance it runs until time is up, and the caller still gets what's there."""
     busy = (
         "setInterval(() => clock.textContent = Date.now(), 30);"
         "const ask = () => fetch('/nothing').then(() => setTimeout(ask, 20)); ask();"
@@ -179,7 +179,6 @@ def test_a_busy_page_ends_once_its_text_is_enough(site: Site, render: Render) ->
 
 def test_a_stuck_or_crashed_page_fails_alone(site: Site, render: Render) -> None:
     def crash(exchange: Exchange) -> None:
-        """Kill the browser that uses the most memory."""
         running = browsers()
         os.kill(max(running, key=lambda process: running[process]), signal.SIGKILL)
         exchange.reply(b"too late")
@@ -193,8 +192,7 @@ def test_a_stuck_or_crashed_page_fails_alone(site: Site, render: Render) -> None
     }
     paths = ["loop", "loop-later", "crash", "fine", "fine", "fine"]
     loop, later, crashed, *fine = render(*({"url": f"http://site.example/{path}", "within": 4000} for path in paths))
-    assert "connected: true" in loop["silence"]
-    # The page was read before it got stuck.
+    assert loop["silence"] == "Timeout"
     assert "before" in later["html"]
     assert "browser stopped" in crashed["katik"]
     for result in fine:
@@ -224,9 +222,9 @@ def test_no_browser_outlives_its_page_or_katik(site: Site) -> None:
 
     urls = [{"url": f"http://site.example/{path}"} for path in ("loop", "waits", "loop", "waits", "waits", "waits")]
     with rendering(*urls) as program:
-        assert soon(lambda: len(browsers()) == 4)
+        assert soon(lambda: len(browsers()) == BROWSERS_AT_ONCE)
         time.sleep(0.5)
-        assert len(browsers()) == 4
+        assert len(browsers()) == BROWSERS_AT_ONCE
         for process in browsers():
             # If a page takes all memory, the system ends its browser first.
             assert Path(f"/proc/{process}/oom_score_adj").read_text().strip() == "1000"
@@ -235,7 +233,6 @@ def test_no_browser_outlives_its_page_or_katik(site: Site) -> None:
 
 
 def test_every_request_of_a_page_comes_from_katik(site: Site, render: Render) -> None:
-    """Katik's client sends them all, with the purpose that Chrome would give and the referrer that the page allows."""
     both = """
         const attempt = action => { try { Promise.resolve(action()).catch(() => {}); } catch {} };
         const base = "https://site.example/PAGE/";
@@ -326,7 +323,6 @@ def test_a_page_that_keeps_leaving_is_followed_five_times(site: Site, render: Re
         "/reloads": ["/reloads"] * 6,
         "/changes": ["/changes"] * 6,
         "/insists": ["/insists"] * 6,
-        # A redirect belongs to the step that led to it.
         "/round": ["/round", *["/turn", "/round"] * 5],
     }.items():
         visits.clear()
@@ -337,7 +333,6 @@ def test_a_page_that_keeps_leaving_is_followed_five_times(site: Site, render: Re
 
 
 def test_a_check_clears_with_its_cookies(site: Site, render: Render) -> None:
-    """The page answers a riddle in a form, like the checks of some sites."""
     seen: list[str] = []
     order: list[str] = []
 
@@ -364,7 +359,8 @@ def test_a_check_clears_with_its_cookies(site: Site, render: Render) -> None:
     assert result["sent"] == "<!doctype html><p>needle"
     assert seen[0] == "answer=trail%3D0%3B+riddle%3D7%3B+mine%3D1"
     assert set(seen[1].split("; ")) == {"trail=0", "mine=1", "hidden=2", "pass=yes"}
-    assert sorted(result["cookies"]) == [["hidden", "2"], ["mine", "1"], ["pass", "yes"], ["trail", "0"]]
+    held = sorted((cookie["name"], cookie["value"]) for cookie in result["cookies"])
+    assert held == [("hidden", "2"), ("mine", "1"), ("pass", "yes"), ("trail", "0")]
     # Chrome's order after a redirect.
     assert order.index("sec-fetch-dest") < order.index("sec-ch-ua")
 

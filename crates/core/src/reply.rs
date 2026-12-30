@@ -1,27 +1,22 @@
-//! The only way text leaves Katik.
-
 use crate::listing::{Line, Remote};
 use std::fmt::{Display, Write};
 
 /// The text of one content block. Lines from a site or provider start with `|`, after any line number.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Reply(String);
 
 impl Reply {
     /// Katik's own words. They must not contain remote text.
     pub fn say(&mut self, words: impl Display) {
-        // Writing to a string cannot fail.
         let _ = writeln!(self.0, "{words}");
     }
 
-    /// Remote text, with every line marked.
     pub fn quote(&mut self, text: &Remote) {
         for line in text.unmarked().lines() {
             let _ = writeln!(self.0, "|{line}");
         }
     }
 
-    /// Remote text on a single marked line.
     pub fn quote_flat(&mut self, text: &Remote) {
         let words: Vec<&str> = text.unmarked().split_whitespace().collect();
         let _ = writeln!(self.0, "|{}", words.join(" "));
@@ -36,6 +31,10 @@ impl Reply {
         let shown = &text[..text.floor_char_boundary(room)];
         let _ = writeln!(self.0, "{number}{mark}{shown}");
         text[shown.len()..].chars().count()
+    }
+
+    pub fn append(&mut self, other: Self) {
+        self.0 += &other.0;
     }
 
     pub fn len(&self) -> usize {

@@ -1,5 +1,3 @@
-"""A fresh internet, home directory and session for each scenario, and what must hold after every one of them."""
-
 import os
 import signal
 from collections.abc import Callable, Iterator
@@ -8,7 +6,7 @@ from pathlib import Path
 import pytest
 from providers import Providers
 
-from client import BRAVE_KEY, OPENAI_KEY, Katik, install
+from client import BRAVE_KEY, OPENAI_KEY, Katik, set_up_home
 from web import Web
 
 
@@ -25,18 +23,19 @@ def providers(web: Web) -> Providers:
 
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
-    install(tmp_path, Path(os.environ["KATIK_VERSIONS"]))
+    set_up_home(tmp_path, Path(os.environ["KATIK_VERSIONS"]))
     return tmp_path
 
 
 @pytest.fixture
 def start(web: Web, home: Path) -> Iterator[Callable[..., Katik]]:
-    """Starts sessions of the program that share a home directory."""
     sessions: list[Katik] = []
 
     def start(*options: str, **environment: str) -> Katik:
-        sessions.append(Katik(home, *options, **environment))
-        return sessions[-1]
+        katik = Katik(home, *options, **environment)
+        assert katik.directory.exists()
+        sessions.append(katik)
+        return katik
 
     yield start
     for katik in sessions:
@@ -52,7 +51,7 @@ def katik(start: Callable[..., Katik]) -> Katik:
 def check_the_end(katik: Katik) -> None:
     if katik.process.poll() is None:
         katik.leave()
-    if katik.process.returncode == -signal.SIGKILL:  # A scenario killed it.
+    if katik.process.returncode == -signal.SIGKILL:
         return
     assert katik.process.returncode == 0
     assert not katik.directory.exists(), "The session left its files behind."

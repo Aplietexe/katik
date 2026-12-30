@@ -1,7 +1,5 @@
-//! `web_open`.
-
 use crate::{
-    saved::{Original, Outcome, Saved, grouped},
+    saved::{Original, Saved, with_thousands_separators},
     session::{Opened, Session, mistake},
     visit::denies,
 };
@@ -19,36 +17,38 @@ use katik_read::{
     kind::Kind,
     pdf,
 };
-use std::{num::NonZeroUsize, path::PathBuf, sync::Arc};
-use tokio::time::Instant;
+use std::{fs, num::NonZeroUsize, path::PathBuf, sync::Arc};
+use tokio::{
+    task::{block_in_place, spawn_blocking},
+    time::Instant,
+};
 
-/// How much text one reply holds, all its blocks together.
-pub const ROOM: usize = 32 * 1024;
+pub const REPLY_BYTES: usize = 32 * 1024;
 
 pub struct Answer {
     pub text: Reply,
     pub image: Option<Image>,
 }
 
-/// One answer per source, in their order.
 pub async fn open(session: &Session, args: &Open, until: Instant) -> Vec<Answer> {
     let views = join_all(args.sources.iter().map(|source| prepare(session, source, args, until))).await;
-    let needs: Vec<usize> = views
-        .iter()
-        .map(|view| match view {
-            Ok(view) => view.need(args.max_lines),
-            Err(reply) => reply.len(),
-        })
-        .collect();
-    let answer = |(view, room): (Result<View, Reply>, usize)| match view {
-        Ok(view) => Answer { text: view.write(args.max_lines, room), image: view.image },
-        Err(text) => Answer { text, image: None },
-    };
-    views.into_iter().zip(share(&needs, ROOM)).map(answer).collect()
+    let texts = write_all(&views, |view, room| view.write(args.max_lines, room));
+    let image = |view: Result<View, Reply>| view.ok().and_then(|view| view.image);
+    views.into_iter().zip(texts).map(|(view, text)| Answer { text, image: image(view) }).collect()
 }
 
-/// Splits `room` so that whoever needs less than an equal part gets it all, and the rest share what is left.
-pub fn share(needs: &[usize], room: usize) -> Vec<usize> {
+pub fn write_all<V>(views: &[Result<V, Reply>], write: impl Fn(&V, usize) -> Reply) -> Vec<Reply> {
+    let whole = |view: &Result<V, Reply>| view.as_ref().map_or_else(Reply::clone, |view| write(view, REPLY_BYTES));
+    let whole: Vec<Reply> = views.iter().map(whole).collect();
+    let needs: Vec<usize> = whole.iter().map(Reply::len).collect();
+    let fit = |((view, whole), room): ((&Result<V, Reply>, Reply), usize)| match view {
+        Ok(view) if whole.len() > room => write(view, room),
+        _ => whole,
+    };
+    views.iter().zip(whole).zip(fair_shares(&needs, REPLY_BYTES)).map(fit).collect()
+}
+
+fn fair_shares(needs: &[usize], room: usize) -> Vec<usize> {
     let mut order: Vec<usize> = (0..needs.len()).collect();
     order.sort_by_key(|at| needs[*at]);
     let mut shares = vec![0; needs.len()];
@@ -60,22 +60,14 @@ pub fn share(needs: &[usize], room: usize) -> Vec<usize> {
     shares
 }
 
-/// What a source shows, before it's known how much of it fits.
 struct View {
     saved: Arc<Saved>,
     reused: bool,
-    /// Katik's words after the heading.
     words: Vec<String>,
-    lines: Option<Lines>,
-    image: Option<Image>,
-    /// What this reply shows, on disk.
-    file: PathBuf,
-}
-
-struct Lines {
-    /// The original in place of the `auto` text.
     raw: Option<Listing>,
-    from: usize,
+    first_line: Option<usize>,
+    image: Option<Image>,
+    shown_file: PathBuf,
 }
 
 async fn prepare(
@@ -86,21 +78,20 @@ async fn prepare(
 ) -> Result<View, Reply> {
     let source = source.as_ref().map_err(mistake)?;
     let Opened { saved, place, reused } = session.open(source, args.refresh, until).await?;
-    let (words, file) = (Vec::new(), saved.file.clone());
-    let view = View { saved: saved.clone(), reused, words, lines: None, image: None, file };
+    let (words, shown_file) = (Vec::new(), saved.auto_file.clone());
+    let view = View { saved: saved.clone(), reused, words, raw: None, first_line: None, image: None, shown_file };
     match (args.format, &saved.original) {
         (Format::Auto, _) => view.auto(place).await,
         (_, None) => Err(mistake("A saved search opens only with format auto.")),
         (Format::Raw, Some(original)) => {
-            if let Outcome::Failed(failed) = &saved.outcome
-                && let Failure::Site { reason, .. } = &failed.failure
+            if let Some(Failure::Site { reason, .. }) = &saved.failure
                 && denies(*reason)
-                && let Some(address) = &saved.address
             {
-                session.suspect(address);
+                session.visitor.keep_for_review(&original.final_url, "caller looked closer");
             }
-            view.raw(original, place).await
+            view.raw(original, place)
         }
+        (Format::Image, Some(original)) if original.kind.kind == Kind::Image => view.auto(place).await,
         (Format::Image, Some(original)) => view.drawn(original, session, place, until).await,
     }
 }
@@ -110,14 +101,14 @@ impl View {
         let saved = self.saved.clone();
         self.words.clone_from(&saved.notes);
         let problem = match &saved.text {
-            Ok(_) => return self.start(None, place),
+            Ok(_) => return self.start(place),
             Err(problem) => problem,
         };
-        let Some(original) = saved.original.as_ref().filter(|_| !matches!(saved.outcome, Outcome::Failed(_))) else {
+        let Some(original) = saved.original.as_ref().filter(|_| saved.failure.is_none()) else {
             return Ok(self);
         };
         match original.kind.kind {
-            Kind::Image => match shown_image(original).await {
+            Kind::Image => match async { shrink(read(original)?, "read this image").await }.await {
                 Ok(image) => {
                     let (from, to) = (image.original, image.shown);
                     let reduced =
@@ -133,8 +124,8 @@ impl View {
         Ok(self)
     }
 
-    async fn raw(mut self, original: &Original, place: Place) -> Result<Self, Reply> {
-        self.file.clone_from(&original.file);
+    fn raw(mut self, original: &Original, place: Place) -> Result<Self, Reply> {
+        self.shown_file.clone_from(&original.file);
         let html = match original.kind.kind {
             Kind::Html => true,
             Kind::Json | Kind::Notebook | Kind::Text => false,
@@ -143,21 +134,20 @@ impl View {
                 return Ok(self);
             }
         };
-        if original.cut {
+        if original.ended_early {
             self.words.push("The connection ended early, so the text stops there.".into());
         }
-        if original.scripts {
+        if original.ran_scripts {
             self.words.push("Scripts changed this page after it loaded. auto shows the result.".into());
         }
-        let (file, content_type) = (original.file.clone(), original.content_type.clone());
-        let decoded = tokio::task::spawn_blocking(move || {
-            let sent = std::fs::read(file)?;
-            Ok(Listing::site(&Remote::new(&decode(&sent, content_type.as_deref(), html))))
-        });
-        match decoded.await.unwrap_or_else(|e| Err(std::io::Error::other(e))) {
-            Ok(text) => self.start(Some(text), place),
-            Err(e) => {
-                self.words.push(format!("Katik couldn't read the saved file: {}.", e.kind()));
+        match read(original) {
+            Ok(sent) => {
+                let text = block_in_place(|| decode(&sent, original.content_type.as_deref(), html));
+                self.raw = Some(Listing::site(&Remote::new(&text)));
+                self.start(place)
+            }
+            Err(problem) => {
+                self.words.push(problem);
                 Ok(self)
             }
         }
@@ -171,7 +161,7 @@ impl View {
         until: Instant,
     ) -> Result<Self, Reply> {
         let saved = self.saved.clone();
-        if matches!(saved.outcome, Outcome::Failed(_)) {
+        if saved.failure.is_some() {
             return Ok(self);
         }
         if original.kind.kind != Kind::Pdf {
@@ -188,74 +178,59 @@ impl View {
         };
         let count = text.and_then(|text| text.part_of(text.total()));
         if let Some(count) = count.filter(|count| page > *count) {
-            return Err(mistake(format_args!("There is no page {page}. This PDF has {count}.")));
+            return Err(no_page(page, count));
         }
         let ending = format!("p{page}.png");
+        let file = saved.files.path(&ending);
         let drawing = async {
-            // A page that was drawn before is still there.
-            let (png, added) = match tokio::fs::read(saved.files.path(&ending)).await {
-                Ok(png) => (png, 0),
+            let png = match block_in_place(|| fs::read(&file)) {
+                Ok(png) => png,
                 Err(_) => {
                     let png = pdf::draw(&original.file, page).await?;
-                    let added = png.len() as u64;
-                    (png, added)
+                    let written = block_in_place(|| saved.files.write(&ending, &png));
+                    written.map_err(|e| format!("Katik couldn't save the drawn page: {}.", e.kind()))?;
+                    png
                 }
             };
-            let saved = saved.clone();
-            tokio::task::spawn_blocking(move || {
-                if added > 0 {
-                    let written = saved.files.write(&ending, &png);
-                    written.map_err(|e| format!("Katik couldn't save the drawn page: {}.", e.kind()))?;
-                }
-                Ok((image::fit(&png)?, saved.files.path(&ending), added))
-            })
-            .await
-            .unwrap_or_else(|_| Err("An unexpected error stopped Katik while it drew this page.".into()))
+            shrink(png, "drew this page").await
         };
-        match tokio::time::timeout_at(until, drawing).await {
-            Ok(Ok((image, file, added))) => {
-                session.grow(saved.copy, added);
+        let time_out = |_| Err("Time ran out while Katik was drawing this page. Try again.".into());
+        match tokio::time::timeout_at(until, drawing).await.unwrap_or_else(time_out) {
+            Ok(image) => {
+                session.grow(saved.copy);
                 self.words.push(match count {
                     Some(count) => format!("Page {page} of {count}."),
                     None => format!("Page {page}."),
                 });
-                (self.image, self.file) = (Some(image), file);
+                (self.image, self.shown_file) = (Some(image), file);
             }
-            Ok(Err(problem)) => self.words.push(problem),
-            Err(_) => self.words.push("Time ran out while Katik was drawing this page. Try again.".into()),
+            Err(problem) => self.words.push(problem),
         }
         Ok(self)
     }
 
-    /// Shows the `auto` text, or `raw` in its place, from `place` on.
-    fn start(mut self, raw: Option<Listing>, place: Place) -> Result<Self, Reply> {
-        let Some(text) = raw.as_ref().or(self.saved.text.as_ref().ok()) else { return Ok(self) };
+    fn start(mut self, place: Place) -> Result<Self, Reply> {
+        let Some(text) = self.text() else { return Ok(self) };
         let total = text.total();
-        let from = match place {
+        let first_line = match place {
             Place::Start | Place::Result(_) => 1,
             Place::Line(line) if line.get() > total => return Err(no_line(line, text)),
             Place::Line(line) => line.get(),
             Place::PdfPage(page) => text.part_start(page.get()).ok_or_else(|| match text.part_of(total) {
-                Some(count) => mistake(format_args!("There is no page {page}. This PDF has {count}.")),
+                Some(count) => no_page(page.get(), count),
                 None => mistake("Only PDFs have pages. Name a line instead, such as :L21."),
             })?,
         };
         if total == 0 {
             self.words.push("There is no text.".into());
         } else {
-            self.lines = Some(Lines { raw, from });
+            self.first_line = Some(first_line);
         }
         Ok(self)
     }
 
-    fn text(&self) -> Option<(&Listing, usize)> {
-        let lines = self.lines.as_ref()?;
-        Some((lines.raw.as_ref().or(self.saved.text.as_ref().ok())?, lines.from))
-    }
-
-    /// How much room the reply needs to show everything it could.
-    fn need(&self, most: usize) -> usize {
-        self.write(most, ROOM).len() + AROUND
+    fn text(&self) -> Option<&Listing> {
+        self.raw.as_ref().or(self.saved.text.as_ref().ok())
     }
 
     fn write(&self, most: usize, room: usize) -> Reply {
@@ -264,24 +239,21 @@ impl View {
         for words in &self.words {
             reply.say(words);
         }
-        let Some((text, from)) = self.text() else {
-            self.saved.locate(&mut reply, &self.file);
+        let mut files = Reply::default();
+        self.saved.locate(&mut files, &self.shown_file);
+        let (Some(text), Some(first_line)) = (self.text(), self.first_line) else {
+            reply.append(files);
             return reply;
         };
-        // The lines come after everything else, so measure that first.
-        let mut rest = Reply::default();
-        self.saved.locate(&mut rest, &self.file);
-        let fit = fit(text, from, most, room.saturating_sub(reply.len() + rest.len() + AROUND));
+        let fit = fit(text, first_line, most, room.saturating_sub(reply.len() + files.len() + RANGE_AND_ENDING_BYTES));
         let next = NonZeroUsize::new(fit.last + 1).filter(|next| next.get() <= text.total());
-        let next = next.map(|next| {
-            let keep =
-                if self.lines.as_ref().is_some_and(|lines| lines.raw.is_some()) { " with format raw" } else { "" };
+        let place = next.map(|next| {
+            let keep = if self.raw.is_some() { " with format raw" } else { "" };
             format!(" Next {}{keep}", self.saved.at(Place::Line(next)))
         });
-        let ended = next.is_none();
-        reply.say(format_args!("Lines {from}-{} of {}.{}", fit.last, text.total(), next.unwrap_or_default()));
-        self.saved.locate(&mut reply, &self.file);
-        for number in from..=fit.last {
+        reply.say(format_args!("Lines {first_line}-{} of {}.{}", fit.last, text.total(), place.unwrap_or_default()));
+        reply.append(files);
+        for number in first_line..=fit.last {
             let Some(line) = text.line(number) else { break };
             let room = if number == fit.last { fit.cut } else { None };
             let missing = reply.numbered(number, line, room.unwrap_or(usize::MAX));
@@ -289,25 +261,23 @@ impl View {
                 reply.say(format_args!("Line {number} has {missing} more characters in the saved file."));
             }
         }
-        if ended && self.is_preview() {
+        let is_preview = matches!(self.saved.failure, Some(Failure::Site { reason: Reason::Payment, .. }));
+        if is_preview && self.raw.is_none() && next.is_none() {
             reply.say("The free preview ends here.");
         }
         reply
     }
+}
 
-    fn is_preview(&self) -> bool {
-        let Outcome::Failed(failed) = &self.saved.outcome else { return false };
-        let auto = self.lines.as_ref().is_some_and(|lines| lines.raw.is_none());
-        auto && matches!(failed.failure, Failure::Site { reason: Reason::Payment, .. })
-    }
+fn no_page(page: usize, count: usize) -> Reply {
+    mistake(format_args!("There is no page {page}. This PDF has {count}."))
 }
 
 fn no_line(line: NonZeroUsize, text: &Listing) -> Reply {
     mistake(format_args!("There is no line {line}. The text has {}.", text.total()))
 }
 
-/// Room for the range of lines and for what follows the last one.
-const AROUND: usize = 200;
+const RANGE_AND_ENDING_BYTES: usize = 200;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Fit {
@@ -316,39 +286,37 @@ struct Fit {
     cut: Option<usize>,
 }
 
-/// Which lines fit in `room` bytes, starting with `from`. Always at least the start of one.
-fn fit(text: &Listing, from: usize, most: usize, room: usize) -> Fit {
+fn fit(text: &Listing, first_line: usize, most: usize, room: usize) -> Fit {
     let mut left = room;
-    let end = from.saturating_add(most - 1).min(text.total());
-    for number in from..=end {
+    let end = first_line.saturating_add(most - 1).min(text.total());
+    for number in first_line..=end {
         let (Some(Line::Site(line)) | Some(Line::Katik(line))) = text.line(number) else { break };
-        // The number, the mark and the line break.
-        let around = number.to_string().len() + 2;
-        if around + line.len() <= left {
-            left -= around + line.len();
+        let number_mark_and_break = number.to_string().len() + 2;
+        if number_mark_and_break + line.len() <= left {
+            left -= number_mark_and_break + line.len();
             continue;
         }
-        // A line that fits on the next page waits for it. One that never fits whole is cut, unless little room is left.
-        let too_long = around + line.len() > room;
-        if number == from || (too_long && left > room / 2) {
-            return Fit { last: number, cut: Some(left.saturating_sub(around)) };
+        let too_long = number_mark_and_break + line.len() > room;
+        if number == first_line || (too_long && left > room / 2) {
+            return Fit { last: number, cut: Some(left.saturating_sub(number_mark_and_break)) };
         }
         return Fit { last: number - 1, cut: None };
     }
     Fit { last: end, cut: None }
 }
 
-async fn shown_image(original: &Original) -> Result<Image, String> {
-    let file = original.file.clone();
-    let fitted = tokio::task::spawn_blocking(move || {
-        let sent = std::fs::read(file).map_err(|e| format!("Katik couldn't read the saved file: {}.", e.kind()))?;
-        image::fit(&sent)
-    });
-    fitted.await.unwrap_or_else(|_| Err("An unexpected error stopped Katik while it read this image.".into()))
+fn read(original: &Original) -> Result<Vec<u8>, String> {
+    let sent = block_in_place(|| fs::read(&original.file));
+    sent.map_err(|e| format!("Katik couldn't read the saved file: {}.", e.kind()))
+}
+
+async fn shrink(file: Vec<u8>, doing: &str) -> Result<Image, String> {
+    let fitted = spawn_blocking(move || image::fit(&file)).await;
+    fitted.unwrap_or_else(|_| Err(format!("An unexpected error stopped Katik while it {doing}.")))
 }
 
 fn details(original: &Original) -> String {
-    format!("{}, {} bytes.", original.kind.name, grouped(original.bytes))
+    format!("{}, {} bytes.", original.kind.name, with_thousands_separators(original.bytes))
 }
 
 #[cfg(test)]
@@ -363,14 +331,12 @@ mod tests {
 
     #[test]
     fn long_lines_are_cut_only_when_they_can_never_fit() {
-        // Each line takes its length, a digit, a mark and a line break.
         let text = listing(&[7, 7, 500, 7]);
         assert_eq!(fit(&text, 1, 9, 20), Fit { last: 2, cut: None });
         assert_eq!(fit(&text, 1, 1, 20), Fit { last: 1, cut: None });
         assert_eq!(fit(&text, 1, 9, 100), Fit { last: 3, cut: Some(77) });
         assert_eq!(fit(&text, 3, 9, 100), Fit { last: 3, cut: Some(97) });
         assert_eq!(fit(&text, 4, 9, 100), Fit { last: 4, cut: None });
-        // Nearly all room is gone, so the long line starts the next reply.
         assert_eq!(fit(&text, 1, 9, 30), Fit { last: 2, cut: None });
         assert_eq!(fit(&listing(&[60, 60]), 1, 9, 100), Fit { last: 1, cut: None });
     }
@@ -398,12 +364,11 @@ mod tests {
 
         #[test]
         fn shares_fit_and_none_is_wasted(needs in prop::collection::vec(0..900usize, 1..5), room in 0..1000usize) {
-            let shares = share(&needs, room);
+            let shares = fair_shares(&needs, room);
             let given: usize = shares.iter().sum();
             prop_assert!(given <= room);
             let short: Vec<usize> = (0..needs.len()).filter(|at| shares[*at] < needs[*at]).collect();
             prop_assert!(short.is_empty() || given + needs.len() > room, "room is left while someone lacks it");
-            // Nobody who lacks room got clearly less than another source.
             for at in short {
                 prop_assert!(shares.iter().all(|other| *other <= shares[at] + 1));
             }

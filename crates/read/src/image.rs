@@ -1,9 +1,7 @@
-//! Images small enough for the clients to show.
-
 use crate::decode::find;
 use fast_image_resize::Resizer;
 use image::{
-    DynamicImage, ImageDecoder, ImageFormat, ImageReader, ImageResult,
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader, ImageResult, Limits,
     codecs::{jpeg::JpegEncoder, png::PngEncoder},
     metadata::Orientation,
 };
@@ -11,7 +9,6 @@ use std::io::Cursor;
 
 pub(crate) const LONGEST_SIDE: u32 = 2048;
 pub(crate) const MOST_BYTES: usize = 3 << 20;
-const MOST_PIXELS: u64 = 50_000_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
@@ -30,14 +27,12 @@ pub struct Size {
 
 /// Reduces a PNG, JPEG, GIF or WebP only if it's too large to show. The error is Katik's own words.
 pub fn fit(file: &[u8]) -> Result<Image, String> {
-    let damaged = |_| "Katik couldn't read this image. It may be damaged.".to_owned();
+    let damaged = |_| "Katik couldn't read this image. It may be damaged or too large.".to_owned();
     let reader = ImageReader::new(Cursor::new(file)).with_guessed_format().map_err(|error| damaged(error.into()))?;
     let format = reader.format();
     let mut decoder = reader.into_decoder().map_err(damaged)?;
     let (width, height) = decoder.dimensions();
-    if u64::from(width) * u64::from(height) > MOST_PIXELS {
-        return Err(format!("This image has {width} x {height} pixels, too many for Katik to show."));
-    }
+    Limits::default().reserve(decoder.total_bytes()).map_err(damaged)?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     // Even if the file goes out unchanged, because a client can fail on a damaged one.
     let image = DynamicImage::from_decoder(decoder).map_err(damaged)?;
@@ -82,8 +77,6 @@ fn reduce(image: &DynamicImage, side: u32) -> Result<DynamicImage, String> {
     Ok(small)
 }
 
-/// JPEG for a photo, and otherwise PNG unless only JPEG makes it small enough. JPEG can't keep transparency.
-/// `None` if the file is still too large.
 fn encode(image: DynamicImage, photo: bool) -> ImageResult<Option<(Vec<u8>, &'static str)>> {
     let transparent = image.color().has_alpha() && image.to_rgba8().pixels().any(|pixel| pixel.0[3] < u8::MAX);
     let image = match (transparent, image.color().has_color()) {
@@ -116,13 +109,14 @@ mod tests {
     const RED: Rgba<u8> = Rgba([255, 0, 0, 255]);
     const BLUE: Rgba<u8> = Rgba([0, 0, 255, 255]);
 
-    /// The left half in one color and the right half in another.
     fn halves(width: u32, height: u32, left: Rgba<u8>, right: Rgba<u8>) -> DynamicImage {
         RgbaImage::from_fn(width, height, |x, _| if x < width / 2 { left } else { right }).into()
     }
 
-    /// Exif data that says only how to turn the image.
-    fn turned(orientation: u8) -> Vec<u8> {
+    const EXIF_UPRIGHT: u8 = 1;
+    const EXIF_QUARTER_TURN_RIGHT: u8 = 6;
+
+    fn exif(orientation: u8) -> Vec<u8> {
         [&b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0"[..], &[orientation, 0, 0, 0, 0, 0, 0]].concat()
     }
 
@@ -146,15 +140,15 @@ mod tests {
 
     #[test]
     fn a_large_photo_shrinks_and_stands_upright() {
-        // Turned a quarter to the right, the left half comes out on top.
-        let image = fit(&jpeg(halves(3000, 1500, RED, BLUE), turned(6))).expect("an image");
+        let image = fit(&jpeg(halves(3000, 1500, RED, BLUE), exif(EXIF_QUARTER_TURN_RIGHT))).expect("an image");
         assert_eq!(image.media_type, "image/jpeg");
         assert_eq!(image.original, Size { width: 1500, height: 3000 });
         assert_eq!(image.shown, Size { width: 1024, height: 2048 });
         let pixels = shown(&image);
         assert_eq!(pixels.dimensions(), (1024, 2048));
-        assert!(pixels[(500, 100)].0[0] > 240 && pixels[(500, 100)].0[2] < 15);
-        assert!(pixels[(500, 1900)].0[2] > 240 && pixels[(500, 1900)].0[0] < 15);
+        let (top, bottom) = (pixels[(500, 100)].0, pixels[(500, 1900)].0);
+        assert!(top[0] > 240 && top[2] < 15);
+        assert!(bottom[2] > 240 && bottom[0] < 15);
     }
 
     #[test]
@@ -167,7 +161,7 @@ mod tests {
 
     #[test]
     fn clients_never_get_a_broken_file() {
-        let photo = jpeg(halves(1000, 1000, RED, BLUE), turned(1));
+        let photo = jpeg(halves(1000, 1000, RED, BLUE), exif(EXIF_UPRIGHT));
         let cut = fit(&photo[..photo.len() / 2]).expect("the part that arrived");
         assert!(cut.bytes.ends_with(b"\xff\xd9"));
         assert!(shown(&cut)[(100, 100)].0[0] > 240);

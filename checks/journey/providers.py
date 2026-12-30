@@ -26,20 +26,15 @@ class Hit:
 class Asked:
     provider: str
     query: str
-    # The JSON body for OpenAI, the parameters for Brave.
     details: Json
 
 
 class Providers:
-    """What each provider returns for a query, and what it was asked."""
-
     def __init__(self, web: Web) -> None:
         self.openai: dict[str, Sequence[Hit | Json] | Answer] = {}
         self.brave: dict[str, Sequence[Hit | Json] | Answer] = {}
-        # The lines that the model selects for a question.
-        self.model: Sequence[tuple[int, int]] | Answer = ()
-        # Holds every answer of one provider.
-        self.held: dict[str, Gate] = {}
+        self.selected_lines: Sequence[tuple[int, int]] | Answer = ()
+        self.gates_by_provider: dict[str, Gate] = {}
         self.asked: list[Asked] = []
         self.questions: list[Json] = []
         web[OPENAI] = self._openai
@@ -52,9 +47,9 @@ class Providers:
         assert body["store"] is False
         if not body.get("tools"):
             self.questions.append(body)
-            if isinstance(self.model, Answer):
-                return self.model
-            text = json.dumps(_fill(body["text"]["format"]["schema"], self.model))
+            if isinstance(self.selected_lines, Answer):
+                return self.selected_lines
+            text = json.dumps(_fill(body["text"]["format"]["schema"], self.selected_lines))
             return _json(_response([_message(text)]))
         query = _message_text(body["input"])
         self.asked.append(Asked("OpenAI", query, body))
@@ -65,7 +60,7 @@ class Providers:
         action = {"type": "search", "query": query, "queries": [query], "sources": []}
         call = {"id": "ws_1", "type": "web_search_call", "status": "completed", "action": action, "results": results}
         prose = _message("Everything about it is at https://made-up.example.org/ now.")
-        return _json(_response([call, prose]), self.held.get("OpenAI"))
+        return _json(_response([call, prose]), self.gates_by_provider.get("OpenAI"))
 
     def _brave(self, request: Request) -> Answer:
         parameters = parse_qs(urlsplit(request.url).query)
@@ -76,11 +71,11 @@ class Providers:
             return found
         results = [_brave_hit(hit) if isinstance(hit, Hit) else hit for hit in found]
         web = {"type": "search", "results": results, "family_friendly": True}
-        return _json({"type": "search", "query": {"original": query}, "web": web}, self.held.get("Brave"))
+        return _json({"type": "search", "query": {"original": query}, "web": web}, self.gates_by_provider.get("Brave"))
 
 
-def _json(value: Json, before: Gate | None = None) -> Answer:
-    return answer(json.dumps(value), kind="application/json", before=before)
+def _json(value: Json, before_status: Gate | None = None) -> Answer:
+    return answer(json.dumps(value), kind="application/json", before_status=before_status)
 
 
 def _response(output: list[Json]) -> Json:
@@ -119,7 +114,6 @@ def _brave_hit(hit: Hit) -> Json:
 
 
 def _fill(schema: Json, ranges: Sequence[tuple[int, int]]) -> object:
-    """An answer in the form the request asks for: a list of objects or arrays of two line numbers each."""
     match schema:
         case {"type": "object", "properties": {**properties}}:
             if {p["type"] for p in properties.values()} == {"integer"}:

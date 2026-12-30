@@ -17,7 +17,7 @@ fn blocks_get_lines_of_their_own() {
     check("<p>a<br>b<br><br>c</p>", "a\nb\n\nc");
     check("<ul><li>a<ul><li>b</ul><li><p>c<p>d</ul>", "- a\n  - b\n- c\n\n  d");
     check("<ol start=9><li>a<li>b<pre>x\n y</pre></ol>", "9. a\n10. b\n\n    ```\n    x\n     y\n    ```");
-    check("<ol reversed type=a><li>x<li>y</ol>", "b. x\na. y");
+    check("<ol reversed type=a><li>x<li>y</ol>", "2. x\n1. y");
     check("<blockquote><p>a<p>b</blockquote>c", "> a\n>\n> b\n\nc");
     check("<dl><dt>Size</dt><dd>4 cm</dd><dt>Use:</dt><dd><p>indoors</p></dd></dl>", "Size: 4 cm\nUse: indoors");
     check("<div>(a)</div><div>the first case</div>", "(a) the first case");
@@ -49,7 +49,6 @@ fn lines_break_between_sentences() {
     let (short, long) = (sentence(100), sentence(300));
     check(&format!("<p>{short} {short} {short}"), &format!("{short} {short}\n{short}"));
     check(&format!("<p>{short} {long} {short}"), &format!("{short}\n{long}\n{short}"));
-    // Neither initials, abbreviations, dates nor the note after a sentence start another one.
     let start = format!("Word {}", "word ".repeat(39));
     for middle in ["J. Smith", "Dr. Smith", "Dec. 24", "e.g. This"] {
         check(&format!("<p>Yes. {start}{middle} {short}"), &format!("Yes.\n{start}{middle} {short}"));
@@ -74,7 +73,8 @@ fn links_are_complete() {
     check("a<a href=/x></a> b <a href='/w_(x'>[1</a>", "a b [\\[1](https://example.org/w_%28x)");
     check("<a href=/x><h2>Title</h2><p>Text</p></a>", "## [Title](https://example.org/x)\nText");
     check("<a href=/x><p>New</p><h2>Title</h2></a>", "New\n\n## [Title](https://example.org/x)");
-    check("<a href=/x aria-label=Search><svg></svg></a>", "[Search](https://example.org/x)");
+    let icon = format!("<svg>{}<title>Search</title></svg>", "<path></path>".repeat(100));
+    check(&format!("<a href=/x>{icon}</a>"), "[Search](https://example.org/x)");
     check(
         "<img src=a.png alt='A cat'><img src=b.png><img src=data:x alt=dot>",
         "![A cat](https://example.org/dir/a.png)![dot]",
@@ -96,6 +96,7 @@ fn tables_keep_every_value_in_its_column() {
         "<table><tbody><tr><td rowspan=0>a<td>b<tr><td>c<tbody><tr><td>d<td>e</table>",
         "| a | b |\n| a | c |\n| d | e |",
     );
+    check("<table><tr><td>a<td>b</tr><caption>In metres</caption></table>", "In metres\n| a | b |");
     let article = "A long column of text. ".repeat(100);
     check(
         &format!("<table role=presentation><tr><td>Menu<td>Home</table><table><tr><td>Menu<td>{article}</table>"),
@@ -164,14 +165,12 @@ fn menus_go_to_the_end() {
     };
     moves(&format!("<nav><a href=/a>A</a></nav>{article}"), "# Title\nText\n\n---\n\n[A](https://example.org/a)");
     moves(&format!("<header>Site</header>{article}<footer>Legal</footer>"), "# Title\nText\n\n---\n\nSite\n\nLegal");
-    // These belong to the article.
     moves(&format!("<article><header>By Ada</header>{article}</article>"), "By Ada\n\n# Title\nText");
     moves("<article>Text<footer>By Ada</footer></article>", "Text\n\nBy Ada");
     moves(&format!("<header>{article}</header>Rest"), "# Title\nText\n\nRest");
     moves("<nav><pre>a</pre></nav>Text", "```\na\n```\n\nText");
     let remark = "A remark that is long enough to be running text. ".repeat(3);
     moves(&format!("<aside>{remark}</aside>Text"), &format!("{remark}\n\nText").replace(" \n", "\n"));
-    // Nothing else would be left.
     moves("<nav>A</nav>", "A");
     let languages: String = (0..10).map(|_| "<li><a href=/fr>fr</a>").collect();
     let list = "- [fr](https://example.org/fr)\n".repeat(10);
@@ -191,7 +190,6 @@ fn hidden_articles_stay_and_hidden_controls_go() {
         "Now",
     );
     check("Now<script>a</script><style>b</style><template>c</template><noscript>d</noscript>", "Now");
-    check("<noscript><p>Only this</p></noscript>", "Only this");
 }
 
 #[test]
@@ -222,7 +220,6 @@ fn deep_pages_dont_overflow_the_stack() {
     }
 }
 
-/// Pages of any shape, with the words in them.
 fn page() -> impl Strategy<Value = String> {
     let word = prop_oneof![
         8 => "[a-zA-Z]{1,9}[.,:;]?",
@@ -260,10 +257,7 @@ fn page() -> impl Strategy<Value = String> {
         let entry = (parts(inner.clone()).prop_map(inside("dt")), parts(inner.clone()).prop_map(inside("dd")));
         prop_oneof![
             6 => (tags.clone(), parts(inner.clone())).prop_map(move |(tag, parts)| match tag {
-                // Links in code are listed again after it, and its buttons only copy it.
-                "code" | "pre" => ["a href=https://e.org/", "a", "button"].iter().fold(inside(tag)(parts), |html, name| {
-                    html.replace(&format!("<{name}>"), "<u>").replace(&format!("</{name}>"), "</u>")
-                }),
+                "code" | "pre" => without_links_and_buttons(inside(tag)(parts)),
                 _ => inside(tag)(parts),
             }),
             2 => parts(item.boxed()).prop_map(inside("ul")),
@@ -274,7 +268,12 @@ fn page() -> impl Strategy<Value = String> {
     })
 }
 
-/// Letters and digits only, since the signs around them can be Markdown.
+fn without_links_and_buttons(html: String) -> String {
+    ["a href=https://e.org/", "a", "button"]
+        .iter()
+        .fold(html, |html, name| html.replace(&format!("<{name}>"), "<u>").replace(&format!("</{name}>"), "</u>"))
+}
+
 fn words(text: &str) -> Vec<String> {
     let word = |word: &str| word.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
     text.split_whitespace().map(word).filter(|word| !word.is_empty()).collect()
