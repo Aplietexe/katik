@@ -80,7 +80,8 @@ fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Render
         }
         Kind::Json | Kind::Notebook | Kind::Text => {
             let sent = decode(&response.body, content_type, false);
-            let finding = judge(Body::Text(&sent));
+            let is_whole_file = request.source_file && response.end == End::Complete;
+            let finding = judge(if is_whole_file { Body::File } else { Body::Text(&sent) });
             let text = has_text(&finding).then(|| {
                 let converted = match kind.kind {
                     Kind::Json => json::indent(&sent).map(|text| Listing::site(&Remote::new(&text))),
@@ -94,7 +95,7 @@ fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Render
             });
             (finding, text.ok_or(NOTHING.into()))
         }
-        Kind::Pdf | Kind::Image | Kind::Other => (judge(Body::Binary), Err(NOTHING.into())),
+        Kind::Pdf | Kind::Image | Kind::Other => (judge(Body::File), Err(NOTHING.into())),
     };
     if let Finding::Readable { paywall: true, .. } = finding {
         notes.insert(0, "The site also shows a payment notice.".into());

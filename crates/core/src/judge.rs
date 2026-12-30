@@ -92,7 +92,8 @@ pub enum Body<'a> {
     Html(&'a Page),
     /// JSON and other text.
     Text(&'a str),
-    Binary,
+    /// Whatever it holds, only the status can say that it isn't what was asked for.
+    File,
 }
 
 pub struct Arrival<'a> {
@@ -193,7 +194,7 @@ pub fn judge(arrival: &Arrival<'_>) -> Finding {
     let obstacle = announced_by_a_header(arrival).or_else(|| match &arrival.body {
         Body::Html(page) => obstacle(arrival, page),
         Body::Text(text) => text_obstacle(arrival, text),
-        Body::Binary => by_status(arrival.status),
+        Body::File => by_status(arrival.status),
     });
     match (obstacle, &arrival.body) {
         (Some(found), _) => fail(found, arrival),
@@ -658,8 +659,8 @@ mod tests {
             assert_eq!(visit(status, End::Complete, Body::Text(body)), expected);
         }
         assert_eq!(visit(200, End::Cut, Body::Text("")), "Cut Unclear, other identity: ");
-        assert_eq!(visit(200, End::Complete, Body::Binary), "readable");
-        assert_eq!(visit(403, End::Complete, Body::Binary), "Refused Unclear, other identity: 403");
+        assert_eq!(visit(200, End::Complete, Body::File), "readable");
+        assert_eq!(visit(403, End::Complete, Body::File), "Refused Unclear, other identity: 403");
     }
 
     #[test]

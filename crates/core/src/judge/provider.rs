@@ -43,7 +43,7 @@ pub(super) fn find(arrival: &Arrival<'_>) -> Option<Provider> {
     let text = match arrival.body {
         Body::Html(page) => [page.code.as_str(), &page.text].join("\n").to_lowercase(),
         Body::Text(text) => text.to_lowercase(),
-        Body::Binary => String::new(),
+        Body::File => String::new(),
     };
     if let Some(mark) = MARKS.iter().find(|mark| text.contains(mark.text)) {
         return Some(Provider { name: mark.name, surely_checks: mark.only_in_checks, is_strict: mark.is_strict });
