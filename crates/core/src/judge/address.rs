@@ -122,7 +122,7 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
     let (from, to) = (segments(requested), segments(address));
     let last = from.last().map_or("", String::as_str);
     let mut asked: Vec<String> = named(last, requested).into_iter().chain(codes(last)).collect();
-    asked.extend(searched(requested));
+    asked.extend(searched(requested).into_iter().filter(|word| is_word(word)));
     if asked.is_empty() {
         // Some names are as short as `fmt`.
         asked.extend(runs(last).filter(|run| !is_in_host(run, requested)));
@@ -140,7 +140,7 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
     }
     let top = Text::new([&place, &page.title, &page.headings]);
     let query = decode(address.query().unwrap_or_default());
-    let all = Text::new([&place, &query, &page.title, &page.headings, &page.text, &page.text_elsewhere]);
+    let all = Text::new([&place, &query, &page.title, &page.headings, &page.text, &page.text_elsewhere, &page.fields]);
     let names_item = |part: &str| codes(part).next().is_some();
     let is_section = to.last().is_none_or(|part| runs(part).count() <= 1 && !names_item(part));
     if is_section && names_item(last) && !asked.iter().any(|word| all.mentions(word)) {
@@ -173,16 +173,25 @@ pub(super) fn made_up_neighbor(requested: &Url, address: &Url, title: &str) -> O
     Some(neighbor)
 }
 
+/// Does an address hold a search that its page doesn't repeat? The server would have, so only scripts can still search.
+pub(super) fn ignores_search(address: &Url, page: &Page) -> bool {
+    let repeated = Text::new([&page.title, &page.headings, &page.fields]);
+    searched(address).iter().any(|word| !repeated.mentions(word))
+}
+
 /// Does the page miss most of what was searched for, or everything that its own address names?
 pub(super) fn is_unrelated(requested: &Url, page: &Page) -> bool {
-    let searched = searched(requested);
+    let mut searched = searched(requested);
+    // Short words such as "the" are everywhere, so they count only by themselves, as in a search for `zip`.
+    let has_words = searched.iter().any(|run| is_word(run));
+    searched.retain(|run| is_word(run) || !has_words && run.is_ascii() && run.len() == 3);
     if !searched.is_empty() {
         // The title and the search field repeat every search.
         let results = Text::new([&page.text]);
         return 2 * searched.iter().filter(|word| results.mentions(word)).count() < searched.len();
     }
     let words = name(requested);
-    let all = Text::new([&page.title, &page.headings, &page.text, &page.text_elsewhere]);
+    let all = Text::new([&page.title, &page.headings, &page.text, &page.text_elsewhere, &page.fields]);
     // A sign-in form rarely names itself.
     page.unlinked_letters < MAX_DOUBTFUL_LETTERS
         && words.len() >= 3
@@ -192,11 +201,12 @@ pub(super) fn is_unrelated(requested: &Url, page: &Page) -> bool {
         && !codes(&segments(requested).join(" ")).any(|code| all.mentions(&code))
 }
 
-/// What a person typed into the search form of the site.
+/// The words that a person typed into the search form of the site.
 fn searched(url: &Url) -> Vec<String> {
-    const FIELDS: [&str; 7] = ["q", "s", "query", "search", "keyword", "keywords", "term"];
+    const FIELDS: [&str; 8] = ["q", "s", "query", "search", "keyword", "keywords", "term", "terms"];
     let typed = url.query_pairs().filter(|(name, _)| FIELDS.contains(&&*name.to_ascii_lowercase()));
-    typed.flat_map(|(_, value)| runs(&value).collect::<Vec<_>>()).filter(|run| is_word(run)).collect()
+    let words = typed.flat_map(|(_, value)| runs(&value).collect::<Vec<_>>());
+    words.filter(|run| run.chars().all(char::is_alphabetic)).collect()
 }
 
 /// Does the page give its own address as another item of the same site, with another number and another name? Or as the

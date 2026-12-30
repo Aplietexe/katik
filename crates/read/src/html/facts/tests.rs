@@ -363,6 +363,21 @@ fn a_redirect_that_tells_nothing_about_the_page() {
 }
 
 #[test]
+fn searches_that_only_scripts_can_run() {
+    let manual = format!("{}<script src=/search.js></script>", article(8));
+    let found = format!("{manual}<input name=search value=Ice>");
+    for (search, browser, html, expected) in [
+        ("ice", None, &manual, "Empty Page, scripts"),
+        ("ice", None, &found, "readable"),
+        ("ice", Some(&RENDERED), &manual, "readable"),
+        ("eel", Some(&RENDERED), &manual, "Empty Page, scripts"),
+    ] {
+        let address = &format!("https://ferry.example/manual/?search={search}");
+        Visit { requested: address, address, browser, html, ..VISIT }.check(expected);
+    }
+}
+
+#[test]
 fn a_short_page_gets_a_second_look_with_scripts() {
     let poem = "<title>The harbor</title><p>The harbor froze, and the bell rang for no one.</p><script></script>";
     check(poem, "readable, scripts");

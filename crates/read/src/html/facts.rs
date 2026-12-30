@@ -239,7 +239,7 @@ impl<'a> Reader<'a> {
             "iframe" => add(&mut page.code, attribute("src").unwrap_or_default()),
             "frame" => page.frames += 1,
             "input" if is_visible && ["text", "search"].contains(&attribute("type").unwrap_or("text")) => {
-                add(&mut page.text_elsewhere, attribute("value").unwrap_or_default());
+                add(&mut page.fields, attribute("value").unwrap_or_default());
             }
             "script" => {
                 add(&mut page.code, attribute("src").unwrap_or_default());

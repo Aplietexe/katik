@@ -28,8 +28,10 @@ pub struct Page {
     pub text: String,
     /// The lines of `text` that are links or buttons as a whole.
     pub linked_lines: String,
-    /// Menus, footers, dialogs, hidden parts and what stands in text fields.
+    /// Menus, footers, dialogs and hidden parts.
     pub text_elsewhere: String,
+    /// What stands in text fields.
+    pub fields: String,
     /// Scripts, their addresses, and the ids of elements.
     pub code: String,
     /// The part of `text` outside links and buttons.
@@ -484,6 +486,10 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         let finding = "The page hardly mentions what its address asks for.";
         let found = Obstacle::new(Reason::Empty, Cause::Page, Stage::Document, finding);
         return Some(found.quote(title).scripts(page.can_still_change()));
+    }
+    if arrival.browser.is_none() && page.can_still_change() && address::ignores_search(address, page) {
+        let finding = "The page doesn't show what was searched for.";
+        return Some(Obstacle::new(Reason::Empty, Cause::Page, Stage::Document, finding).quote(title).scripts(true));
     }
     None
 }
