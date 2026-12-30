@@ -278,10 +278,9 @@ def test_github_file(web: Web, katik: Katik) -> None:
     for name, text in (("__init__.py", ""), ("refusal.json", '{"error": "An API key is required."}')):
         raw = f"https://raw.githubusercontent.com/acme/river/main/{name}"
         web[raw] = answer(text, kind="text/plain")
-        assert not katik.open(raw).failure
-        page = katik.open(f"https://github.com/acme/river/blob/main/{name}")
-        assert not page.failure
-        assert page.text == text
+        for page in katik.open_all(raw, f"https://github.com/acme/river/blob/main/{name}"):
+            assert not page.failure
+            assert page.text == text
 
 
 def test_paging_to_the_end(web: Web, katik: Katik) -> None:

@@ -26,15 +26,9 @@ pub struct Reading {
     pub notes: Vec<String>,
 }
 
-pub struct Request<'a> {
-    pub url: &'a Url,
-    /// The caller wants the file itself, so that line numbers stay those of the file.
-    pub source_file: bool,
-}
-
-pub fn read(request: &Request<'_>, document: &Document, rendered: Option<&Rendered>) -> (Finding, Reading) {
+pub fn read(requested: &Url, document: &Document, rendered: Option<&Rendered>) -> (Finding, Reading) {
     // The readers meet whatever sites send, and the original is worth saving even if one of them breaks on it.
-    catch_unwind(AssertUnwindSafe(|| read_all(request, document, rendered))).unwrap_or_else(|_| {
+    catch_unwind(AssertUnwindSafe(|| read_all(requested, document, rendered))).unwrap_or_else(|_| {
         let problem = "An unexpected error stopped Katik while it read the response. Try format raw.";
         let kind = Type { kind: Kind::Text, name: "Text file", extension: "txt".into() };
         let reading = Reading { kind, title: None, text: Err(NOTHING.into()), notes: Vec::new() };
@@ -44,16 +38,18 @@ pub fn read(request: &Request<'_>, document: &Document, rendered: Option<&Render
 
 const NOTHING: &str = "This file has no text to search.";
 
-fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Rendered>) -> (Finding, Reading) {
+fn read_all(requested: &Url, document: &Document, rendered: Option<&Rendered>) -> (Finding, Reading) {
     let response = &document.response;
     let content_type = response.headers.get("content-type");
     let mut kind = identify(&document.final_url, content_type, &response.body);
-    if request.source_file && kind.kind == Kind::Json {
+    let is_on_github = document.final_url.host_str() == Some(GITHUB_FILES);
+    if is_on_github && kind.kind == Kind::Json {
+        // So that line numbers stay those of the file.
         kind.kind = Kind::Text;
     }
     let judge = |body| {
         judge(&Arrival {
-            requested: request.url,
+            requested,
             address: &document.final_url,
             status: response.status,
             headers: &response.headers,
@@ -84,7 +80,7 @@ fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Render
         Kind::Json | Kind::Notebook | Kind::Text => {
             let sent = decode(&response.body, content_type, false);
             // GitHub sends the file even if it's empty or reads like a notice.
-            let is_whole_file = document.final_url.host_str() == Some(GITHUB_FILES) && response.end == End::Complete;
+            let is_whole_file = is_on_github && response.end == End::Complete;
             let finding = judge(if is_whole_file { Body::File } else { Body::Text(&sent) });
             let text = has_text(&finding).then(|| {
                 let converted = match kind.kind {

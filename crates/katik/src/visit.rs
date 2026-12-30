@@ -3,7 +3,7 @@ use crate::{
     lock,
     notes::Notes,
     paths::CallerPaths,
-    reading::{self, GITHUB_FILES, Reading, Request, read},
+    reading::{self, GITHUB_FILES, Reading, read},
     saved::{Files, Original, Saved, Tier, explain, name_ranges},
 };
 use katik_core::{
@@ -81,21 +81,21 @@ impl Visitor {
 
     pub async fn visit(&self, copy: CopyId, url: &Url, until: Instant) -> Result<Arc<Saved>, Reply> {
         if let Some(raw_url) = github_raw_url(url)
-            && let Ok(attempt) = self.reach(&Request { url: &raw_url, source_file: true }, until).await
+            && let Ok(attempt) = self.reach(&raw_url, until).await
             && matches!(attempt.finding, Finding::Readable { .. })
             && attempt.arrived.as_ref().is_some_and(|arrived| arrived.document.response.status == 200)
         {
             return self.save(copy, attempt, until).await;
         }
-        let attempt = self.reach(&Request { url, source_file: false }, until).await?;
+        let attempt = self.reach(url, until).await?;
         self.save(copy, attempt, until).await
     }
 
-    async fn reach(&self, request: &Request<'_>, until: Instant) -> Result<Attempt, Reply> {
-        let turns = self.turns(request.url);
+    async fn reach(&self, requested: &Url, until: Instant) -> Result<Attempt, Reply> {
+        let turns = self.turns(requested);
         let Ok(Ok(_turn)) = tokio::time::timeout_at(until, turns.acquire()).await else {
             let failure = timeout(Stage::Connection, "Other visits to this host took all the time.");
-            return Err(explain(&failure, Some(Tier::Http), None, Some(request.url)));
+            return Err(explain(&failure, Some(Tier::Http), None, Some(requested)));
         };
         let check_cookies_by_host = lock(&self.check_cookies_by_host).clone();
         let has_check_cookies = |url: &Url| url.host_str().is_some_and(|host| check_cookies_by_host.contains_key(host));
@@ -103,17 +103,17 @@ impl Visitor {
         check_cookies_by_host.values().for_each(|cookies| chrome.extend(cookies));
         let mut cookies = HashMap::from([(Identity::Chrome, chrome)]);
 
-        let noted = self.notes.as_ref().and_then(|notes| notes.known(request.url, SystemTime::now()));
+        let noted = self.notes.as_ref().and_then(|notes| notes.known(requested, SystemTime::now()));
         // The cookies of a passed check belong to Chrome.
-        let known = noted.filter(|_| !has_check_cookies(request.url)).unwrap_or(USUAL);
+        let known = noted.filter(|_| !has_check_cookies(requested)).unwrap_or(USUAL);
         let mut method = Method { browser: false, ..known };
         let mut tried: Vec<Attempt> = Vec::new();
         let reported = loop {
             let cookies = cookies.entry(method.identity).or_default();
-            let attempt = self.attempt(method, request, &tried, cookies, until).await?;
+            let attempt = self.attempt(method, requested, &tried, cookies, until).await?;
             if method == USUAL && reason(&attempt.finding) == Some(Reason::Check) {
                 let mut check_cookies_by_host = lock(&self.check_cookies_by_host);
-                for url in [request.url, &attempt.final_url] {
+                for url in [requested, &attempt.final_url] {
                     check_cookies_by_host.remove(url.host_str().unwrap_or_default());
                 }
             }
@@ -131,7 +131,7 @@ impl Visitor {
                 && found(Method { identity, browser: true }).is_some_and(denies)
         };
         if late_block(Identity::Chrome) || late_block(Identity::Katik) {
-            self.keep_for_review(request.url, "late block");
+            self.keep_for_review(requested, "late block");
         }
         let method = tried[reported].method;
         let checked = found(Method { browser: false, ..method }) == Some(Reason::Check);
@@ -146,7 +146,7 @@ impl Visitor {
         {
             let tells_about_the_next_session = !has_check_cookies(&attempt.final_url);
             if (noted.is_some() || method != USUAL) && tells_about_the_next_session {
-                let url = request.url.clone();
+                let url = requested.clone();
                 self.with_notes(move |notes| notes.learn(&url, method, SystemTime::now()));
             }
             if checked && method.identity == Identity::Chrome {
@@ -162,20 +162,20 @@ impl Visitor {
     async fn attempt(
         &self,
         method: Method,
-        request: &Request<'_>,
+        requested: &Url,
         tried: &[Attempt],
         cookies: &mut Cookies,
         until: Instant,
     ) -> Result<Attempt, Reply> {
         let fetched = tried.iter().find(|attempt| attempt.method == Method { browser: false, ..method });
         let arrived = match fetched.and_then(|attempt| attempt.arrived.as_ref()) {
-            None => document::fetch(&self.http, method.identity, request.url, cookies, until).await.map(|document| {
-                let (finding, reading) = block_in_place(|| read(request, &document, None));
+            None => document::fetch(&self.http, method.identity, requested, cookies, until).await.map(|document| {
+                let (finding, reading) = block_in_place(|| read(requested, &document, None));
                 (finding, Arrived { document, reading, rendered: None })
             }),
             Some(Arrived { document, .. }) => {
                 let mut latest = None;
-                let look = |page: &Rendered| block_in_place(|| read(request, &page.document, Some(page)));
+                let look = |page: &Rendered| block_in_place(|| read(requested, &page.document, Some(page)));
                 let enough = |page: &Rendered| {
                     let (finding, _) = latest.insert(look(page));
                     matches!(finding, Finding::Readable { .. })
