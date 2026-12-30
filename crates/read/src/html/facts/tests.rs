@@ -594,6 +594,8 @@ fn pages_that_only_look_like_failures() {
     let dialog = "<div role=dialog><p>Before you continue, choose how we may use your data.</p></div>";
     let quote = "<script>const link = 'https://news.example/?__cf_chl_tk=qEqjAsdQ4wLl'</script>";
     check(&format!("{dialog}<div aria-hidden=true>{}</div>{quote}", article(8)), "readable");
+    let behind = "<main>Eleven crossings in the winter of 1936, with their captains and the state of the ice.</main>";
+    check(&format!("<title>Winter crossings</title>{dialog}<div aria-hidden=true>{behind}</div>"), "readable");
     check(
         "<title>One Moment in Time - Whitney Houston</title><p>Houston sang it in 1988 for the Olympic Games.</p>",
         "readable",
