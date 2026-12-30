@@ -74,8 +74,8 @@ class Providers:
         return _json({"type": "search", "query": {"original": query}, "web": web}, self.held.get("Brave"))
 
 
-def _json(value: Json, before: Gate | None = None) -> Answer:
-    return answer(json.dumps(value), kind="application/json", before=before)
+def _json(value: Json, before_status: Gate | None = None) -> Answer:
+    return answer(json.dumps(value), kind="application/json", before_status=before_status)
 
 
 def _response(output: list[Json]) -> Json:

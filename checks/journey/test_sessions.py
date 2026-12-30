@@ -18,13 +18,13 @@ GAUGE = "https://river.example.org/gauge"
 
 def test_a_cancelled_caller_beside_a_live_one(web: Web, katik: Katik) -> None:
     gate, numbers = Gate(), count(1)
-    web[GAUGE] = lambda _: answer(article("Gauge", f"Reading number {next(numbers)}."), before=gate)
+    web[GAUGE] = lambda _: answer(article("Gauge", f"Reading number {next(numbers)}."), before_status=gate)
     first = katik.begin("web_open", sources=[GAUGE])
     gate.reached()
     second = katik.begin("web_find", sources=[GAUGE], patterns=["reading number"])
     assert katik.open("p99-none").error, "By now the program has read the second call."
     katik.cancel(first)
-    left = gate.abandoned(1)
+    left = gate.abandoned_within(1)
     gate.release()
     found = second.entry()
     assert found.counts == {1: 1}
@@ -40,20 +40,20 @@ def test_the_last_caller_leaves(web: Web, katik: Katik, *, scripts: bool) -> Non
     if scripts:
         web[GAUGE] = answer(SHELL)
         web["https://river.example.org/app.js"] = answer("fetch('/api')", kind="text/javascript")
-        web["https://river.example.org/api"] = answer("{}", kind="application/json", before=gate)
+        web["https://river.example.org/api"] = answer("{}", kind="application/json", before_status=gate)
     else:
-        web[GAUGE] = answer(article("Gauge", "Reading number 1."), before=gate)
+        web[GAUGE] = answer(article("Gauge", "Reading number 1."), before_status=gate)
     call = katik.begin("web_open", sources=[GAUGE])
     gate.reached()
     katik.cancel(call)
-    assert gate.abandoned(5), "The visit goes on although nobody waits for it."
+    assert gate.abandoned_within(5), "The visit goes on although nobody waits for it."
     web[GAUGE] = answer(article("Gauge", "Reading number 2."))
     assert "Reading number 2." in katik.open(GAUGE).text
 
 
 def test_a_late_result_changes_nothing(web: Web, katik: Katik) -> None:
     gate = Gate()
-    web[GAUGE] = answer(article("Gauge", "Reading number 1."), before=gate)
+    web[GAUGE] = answer(article("Gauge", "Reading number 1."), before_status=gate)
     slow = katik.begin("web_open", sources=[GAUGE])
     gate.reached()
     web[GAUGE] = answer(article("Gauge", "Reading number 2."))
@@ -72,7 +72,7 @@ def test_a_late_result_changes_nothing(web: Web, katik: Katik) -> None:
 def test_visits_at_once(web: Web, katik: Katik) -> None:
     elsewhere = {f"https://town{n}.example.org/": Gate() for n in range(4)}
     for url, gate in elsewhere.items():
-        web[url] = answer(article("Town", "Four towns."), before=gate)
+        web[url] = answer(article("Town", "Four towns."), before_status=gate)
     call = katik.begin("web_open", sources=list(elsewhere))
     for gate in elsewhere.values():
         gate.reached()
@@ -82,7 +82,7 @@ def test_visits_at_once(web: Web, katik: Katik) -> None:
 
     pages = {f"https://river.example.org/{n}": Gate() for n in range(6)}
     for url, gate in pages.items():
-        web[url] = answer(article("River", f"This is {url}."), before=gate)
+        web[url] = answer(article("River", f"This is {url}."), before_status=gate)
     urls = list(pages)
     calls = [katik.begin("web_open", sources=urls[:4]), katik.begin("web_open", sources=urls[4:])]
     done: set[str] = set()
@@ -105,13 +105,13 @@ def test_deadlines(web: Web, providers: Providers, start: Callable[..., Katik], 
     clock = Clock(tmp_path)
     katik = start(**clock.environment)
     held = [Gate() for _ in range(4)]
-    web["https://slow.example.org/"] = answer(article("Slow", "Too late."), before=held[0])
+    web["https://slow.example.org/"] = answer(article("Slow", "Too late."), before_status=held[0])
     web["https://half.example.org/"] = answer([*halves(article("Half", *PROSE), held[1])])
     web["https://fast.example.org/"] = answer(article("Fast", "The ferry leaves at nine."))
     web["https://tick.example.org/"] = answer("tick", kind="text/plain")
     providers.openai["ferry"] = [Hit("https://ferry.example.org/", "The ferry", "It leaves at nine.")]
-    providers.brave["ferry"] = answer("{}", before=held[2])
-    providers.model = answer("{}", before=held[3])
+    providers.brave["ferry"] = answer("{}", before_status=held[2])
+    providers.model = answer("{}", before_status=held[3])
     opened = katik.begin(
         "web_open", sources=["https://slow.example.org/", "https://half.example.org/", "https://fast.example.org/"]
     )
@@ -147,14 +147,14 @@ def test_a_killed_session(web: Web, start: Callable[[], Katik]) -> None:
     web[GAUGE] = answer(article("Gauge", "Reading number 1."))
     web["https://spa.example.org/"] = answer(SHELL)
     web["https://spa.example.org/app.js"] = answer("fetch('/api')", kind="text/javascript")
-    web["https://spa.example.org/api"] = answer("{}", kind="application/json", before=held)
+    web["https://spa.example.org/api"] = answer("{}", kind="application/json", before_status=held)
     victim, survivor = start(), start()
     lost, kept = victim.open(GAUGE), survivor.open(GAUGE)
     victim.begin("web_open", sources=["https://spa.example.org/"])
     held.reached()
     browser = victim.child_pidfds()
     victim.kill()
-    assert held.abandoned(5)
+    assert held.abandoned_within(5)
     assert victim.directory.exists()
 
     newcomer = start()
@@ -169,15 +169,15 @@ def test_a_killed_session(web: Web, start: Callable[[], Katik]) -> None:
 
 def test_a_client_that_leaves(web: Web, katik: Katik) -> None:
     page, data = Gate(), Gate()
-    web[GAUGE] = answer(article("Gauge", "Reading number 1."), before=page)
+    web[GAUGE] = answer(article("Gauge", "Reading number 1."), before_status=page)
     web["https://spa.example.org/"] = answer(SHELL)
     web["https://spa.example.org/app.js"] = answer("fetch('/api')", kind="text/javascript")
-    web["https://spa.example.org/api"] = answer("{}", kind="application/json", before=data)
+    web["https://spa.example.org/api"] = answer("{}", kind="application/json", before_status=data)
     katik.begin("web_open", sources=[GAUGE, "https://spa.example.org/"])
     page.reached()
     data.reached()
     browser = katik.child_pidfds()
     assert katik.seconds_to_leave() < 2
-    assert page.abandoned(2)
-    assert data.abandoned(2)
+    assert page.abandoned_within(2)
+    assert data.abandoned_within(2)
     assert all_end_within(browser, 2), "The browser outlives its session."

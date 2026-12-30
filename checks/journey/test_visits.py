@@ -28,7 +28,7 @@ def test_a_page_that_needs_its_scripts(web: Web, katik: Katik) -> None:
     level = json.dumps({"text": "".join(f"<p>{p}</p>" for p in ("The gauge read 41 metres.", *PROSE))})
     web["https://spa.example.org/"] = lambda _: answer(SHELL.replace("VISIT", f"visit-{next(visits)}"))
     web["https://spa.example.org/app.js"] = answer(APP, kind=kind("text/javascript"))
-    web["https://spa.example.org/api/level"] = answer(level, kind="application/json", before=data)
+    web["https://spa.example.org/api/level"] = answer(level, kind="application/json", before_status=data)
     call = katik.begin("web_open", sources=["https://spa.example.org/"])
     data.reached()
     assert call.still_waits_after(3), "The program replied before the page had its data."
