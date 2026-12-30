@@ -31,16 +31,28 @@ pub struct Reading {
 struct Read {
     changes: u64,
     good: bool,
+    at: Duration,
+    growth: Growth,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Growth {
     length: usize,
     at: Duration,
-    grown: Duration,
+}
+
+impl Growth {
+    fn is_within_a_percent_of(&self, length: usize) -> bool {
+        self.length.abs_diff(length) <= self.length / 100
+    }
 }
 
 impl Reading {
     pub fn read(&mut self, look: &Look, length: usize, good: bool, now: Duration) {
-        let same = self.last.as_ref().filter(|last| last.length.abs_diff(length) <= last.length / 100);
-        let (length, grown) = same.map_or((length, now), |last| (last.length, last.grown));
-        self.last = Some(Read { changes: look.changes, good, length, at: now, grown });
+        let last_growth =
+            self.last.as_ref().map(|last| last.growth).filter(|growth| growth.is_within_a_percent_of(length));
+        let growth = last_growth.unwrap_or(Growth { length, at: now });
+        self.last = Some(Read { changes: look.changes, good, at: now, growth });
     }
 
     pub fn is_unchanged(&self, look: &Look) -> bool {
@@ -58,7 +70,7 @@ impl Reading {
     pub fn next(&self, look: &Look, loading: bool, now: Duration, end: Duration) -> Next {
         let wait = look.waits.iter().copied().min().map(Duration::from_millis);
         let working = wait.is_some_and(|wait| wait < MOMENT);
-        let (read, good, grown) = self.last.as_ref().map_or_default(|last| (last.at, last.good, last.grown));
+        let (read, good, grown) = self.last.as_ref().map_or_default(|last| (last.at, last.good, last.growth.at));
         if loading || working {
             let last = end.saturating_sub(LAST_READ_BEFORE_END);
             let due = if read < last { last.min(read + READ_AGAIN) } else { read + READ_AGAIN };
