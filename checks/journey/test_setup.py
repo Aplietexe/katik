@@ -163,7 +163,7 @@ def test_clients_on_windows(computer: Computer, start: Callable[..., Katik]) -> 
         script.chmod(0o755)
     computer.environment["PATH"] += f":{computer.home}/bin"
     wsl, options = ["wsl.exe", "-d", "Ubuntu", "-e", str(computer.command)], ["--windows-paths"]
-    from_a_renamed_system = {"other": ["other-server"], "katik": ["wsl.exe", "-d", "Debian", *wsl[3:], *options]}
+    from_a_renamed_system = {"other": ["other-server"], "katik": ["wsl.exe", "-d", "Ubuntu-22.04", *wsl[3:], *options]}
     Path(f"{agent}.json").write_text(json.dumps(from_a_renamed_system))
     code, said = computer.run(PROGRAM, "setup")
     assert code == 0, said

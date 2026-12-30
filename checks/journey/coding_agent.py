@@ -17,7 +17,8 @@ match Path(program).name, arguments:
     case "opencode", ["mcp", "add", "--global", name, "--", *command]:
         servers[name] = command
     case "claude" | "codex", ["mcp", "get", name] if name in servers:
-        print(name, *servers[name])
+        command, *more = servers[name]
+        print(f"{name}:\n  Command: {command}\n  Args: {' '.join(more)}")
     case ("agy", ["mcp", "list"]) | ("opencode", ["debug", "config", "--standalone"]):
         print(json.dumps(servers))
     case name, _:

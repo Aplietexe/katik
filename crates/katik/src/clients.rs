@@ -95,8 +95,14 @@ impl fmt::Display for Client {
 
 impl Client {
     pub fn starts(&self, katik: &Path) -> bool {
+        // OpenCode shows JSON, and the others put labels before the program and its arguments.
+        let words = |text: &str| -> Vec<String> {
+            let words = text.split(|c: char| c.is_whitespace() || "\",[]".contains(c));
+            words.filter(|word| !word.is_empty() && !word.ends_with(':')).map(str::to_owned).collect()
+        };
+        let start = words(&self.start(katik).join(" "));
         let entry = self.ask(self.kind.show, &[]);
-        entry.is_ok_and(|entry| self.start(katik).iter().all(|word| entry.contains(word)))
+        entry.is_ok_and(|entry| words(&entry).windows(start.len()).any(|run| run == start))
     }
 
     pub fn register(&self, katik: &Path) -> Result<(), String> {
