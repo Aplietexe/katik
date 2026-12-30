@@ -59,9 +59,7 @@ impl<T> Library<T> {
             if let Some(current) = self.current_by_url.get_mut(url).filter(|current| current.answers(&self.copies, now))
             {
                 current.last_opened = now;
-                let copy = current.copy;
-                self.touch(copy);
-                return Answer::Reuse(copy);
+                return Answer::Reuse(current.copy);
             }
             let newest =
                 self.running_urls.iter().filter(|(_, other)| *other == url).max_by_key(|(copy, _)| copy.number);

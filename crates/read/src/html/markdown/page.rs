@@ -121,10 +121,8 @@ impl Page {
             Kind::Paragraph => self.start_block(Gap::EmptyLineExceptBetweenLinks),
             Kind::LinkedBlocks(address) => {
                 self.start_block(Gap::EmptyLineIfRunningText);
-                self.unwritten_link = Some(BlockLink {
-                    address: address.clone(),
-                    on_heading: outline.heading_levels(node).next().is_some(),
-                });
+                self.unwritten_link =
+                    Some(BlockLink { address: address.clone(), on_heading: outline.has_heading(node) });
             }
             _ => self.start_block(Gap::EmptyLineIfRunningText),
         }

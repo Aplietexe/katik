@@ -118,11 +118,9 @@ impl Outline {
             .any(|at| matches!(self.nodes[at].kind, Kind::Preformatted { .. }) || table::is_data(self, at))
     }
 
-    pub fn heading_levels(&self, node: usize) -> impl Iterator<Item = usize> {
-        (node..self.nodes[node].subtree_end).filter_map(|at| match self.nodes[at].kind {
-            Kind::Heading(level) if self.characters(at) > 0 => Some(level),
-            _ => None,
-        })
+    pub fn has_heading(&self, node: usize) -> bool {
+        (node..self.nodes[node].subtree_end)
+            .any(|at| matches!(self.nodes[at].kind, Kind::Heading(_)) && self.characters(at) > 0)
     }
 
     pub fn overflows_a_cell(&self, node: usize) -> bool {
