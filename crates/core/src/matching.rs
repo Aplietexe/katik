@@ -2,14 +2,14 @@
 //! turns every run of blanks and line breaks into one space, and unifies case, quotes and dashes. The address of a link
 //! moves behind the text, so that a phrase can span a link and the address can still be found. Marks such as `*` can be
 //! emphasis or a part of a name, and a backslash before one can be Markdown or code. So folding drops first the escapes
-//! and then the marks as well, but only if the text doesn't have the pattern as written.
+//! and then the marks as well, but only if the text doesn't have the pattern as written. Source files have no emphasis.
 
 use crate::{
     listing::{Line, Listing},
     rows::{Rows, row_bytes},
 };
 use memchr::memmem::{self, Finder};
-use std::{cell::OnceCell, collections::HashSet, sync::LazyLock};
+use std::{collections::HashSet, sync::LazyLock};
 
 /// The rows where a pattern matches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,11 +27,12 @@ enum Dropped {
 }
 
 const WAYS: [Dropped; 3] = [Dropped::Nothing, Dropped::Escapes, Dropped::EscapesAndMarks];
+const WAYS_IN_CODE: [Dropped; 2] = [Dropped::Nothing, Dropped::Escapes];
 
 #[derive(Debug)]
 pub struct Matches {
     /// The listing, folded in each of the `WAYS` that a pattern needs.
-    texts: [OnceCell<Folded>; WAYS.len()],
+    texts: [Option<Folded>; WAYS.len()],
     patterns: Vec<Pattern>,
 }
 
@@ -45,20 +46,27 @@ struct Pattern {
 impl Matches {
     pub fn new(listing: &Listing, patterns: &[String]) -> Self {
         let rows = Rows::new(listing);
-        let texts: [OnceCell<Folded>; WAYS.len()] = Default::default();
+        let ways = if listing.is_code() { &WAYS_IN_CODE[..] } else { &WAYS };
+        let mut texts: [Option<Folded>; WAYS.len()] = Default::default();
         let find = |pattern: &String| {
-            let folded = WAYS.map(|dropped| fold_pattern(pattern, dropped));
-            let is_only_marks = !folded[WAYS.len() - 1].contains(char::is_alphanumeric);
-            let loses_something = |way: &usize| folded.get(way + 1) != Some(&folded[*way]);
-            let mut tries = (0..WAYS.len()).filter(loses_something).map(|way| {
-                let text = texts[way].get_or_init(|| Folded::listing(listing, &rows, WAYS[way]));
-                Pattern { way, folded: folded[way].clone(), count: text.count(&folded[way]) }
-            });
-            let as_written = tries.next().unwrap_or_default();
-            let is_enough = |found: &Pattern| found.count > 0 || is_only_marks;
-            std::iter::successors(Some(as_written), |found| if is_enough(found) { None } else { tries.next() }).last()
+            let folded: Vec<_> = ways.iter().map(|dropped| fold_pattern(pattern, *dropped)).collect();
+            let is_only_marks = !pattern.contains(char::is_alphanumeric);
+            let mut found = Pattern::default();
+            for (way, dropped) in ways.iter().enumerate() {
+                // A backslash at the end of a pattern escapes nothing there, but it can in the text.
+                let next_finds_more = folded.get(way + 1) == Some(&folded[way]) && !pattern.ends_with('\\');
+                if next_finds_more {
+                    continue;
+                }
+                let text = texts[way].get_or_insert_with(|| Folded::listing(listing, &rows, *dropped));
+                found = Pattern { way, folded: folded[way].clone(), count: text.count(&folded[way]) };
+                if found.count > 0 || is_only_marks {
+                    break;
+                }
+            }
+            found
         };
-        let patterns = patterns.iter().filter_map(find).collect();
+        let patterns = patterns.iter().map(find).collect();
         Self { texts, patterns }
     }
 
@@ -69,7 +77,7 @@ impl Matches {
 
     /// The matches of each pattern in order. Those in addresses of links come last.
     pub fn by_pattern(&self) -> Vec<impl Iterator<Item = Match> + Clone> {
-        let texts = self.patterns.iter().map(|Pattern { way, folded, .. }| (self.texts[*way].get(), folded));
+        let texts = self.patterns.iter().map(|Pattern { way, folded, .. }| (self.texts[*way].as_ref(), folded));
         texts.map(|(text, folded)| text.into_iter().flat_map(move |text| text.matches(folded))).collect()
     }
 }
@@ -433,8 +441,14 @@ mod tests {
             assert_eq!(lines(request, pattern), expected, "{pattern}");
         }
 
+        let source = Listing::code(&Remote::new("def _get(self): **a**\ndef get(self): a_b"));
+        let patterns = ["def get(self", "ab", "_def get_", "self\\)", "a\\_b"].map(str::to_owned);
+        let counts: Vec<_> = Matches::new(&source, &patterns).counts().collect();
+        assert_eq!(counts, [1, 0, 0, 2, 1], "a source file has no emphasis");
+
         let parser = "if this == \"[\":\n    find(r\"\\[a\\]\")\nset[a].b(c)";
         assert_eq!(lines(parser, "\\["), [(2, 2)]);
+        assert_eq!(lines(parser, "\\"), [(2, 2), (2, 2)]);
         assert_eq!(lines(parser, "\\."), []);
         assert_eq!(lines(parser, "set\\[a\\]\\.b"), [(3, 3)], "escapes that only a regular expression needs");
     }

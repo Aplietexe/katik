@@ -82,15 +82,17 @@ fn read_all(requested: &Url, document: &Document, rendered: Option<&Rendered>) -
             // GitHub sends the file even if it's empty or reads like a notice.
             let is_whole_file = is_on_github && response.end == End::Complete;
             let finding = judge(if is_whole_file { Body::File } else { Body::Text(&sent) });
+            let has_emphasis = matches!(&*kind.extension, "txt" | "md" | "markdown" | "mdx" | "rst" | "adoc");
+            let list = if has_emphasis { Listing::site } else { Listing::code };
             let text = has_text(&finding).then(|| {
                 let converted = match kind.kind {
-                    Kind::Json => json::indent(&sent).map(|text| Listing::site(&Remote::new(&text))),
+                    Kind::Json => json::indent(&sent).map(|text| list(&Remote::new(&text))),
                     Kind::Notebook => notebook::cells(&sent),
-                    _ => return Listing::site(&Remote::new(&sent)),
+                    _ => return list(&Remote::new(&sent)),
                 };
                 converted.unwrap_or_else(|| {
                     notes.push("This isn't valid JSON, so here it is as sent.".into());
-                    Listing::site(&Remote::new(&sent))
+                    list(&Remote::new(&sent))
                 })
             });
             (finding, text.ok_or(NOTHING.into()))

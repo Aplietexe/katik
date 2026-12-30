@@ -268,6 +268,7 @@ def test_github_file(web: Web, katik: Katik) -> None:
     assert page.url == raw
     assert not web.seen(link)
     assert katik.open(f"{raw}#L120", max_lines=2).lines == page.lines
+    assert katik.find(raw, "let flow_120", "let flow120").counts == {1: 1, 2: 0}
 
     missing = "https://github.com/acme/river/blob/main/gone.rs"
     web[missing] = answer(article("gone.rs at main", "This is the page around the missing file."))
