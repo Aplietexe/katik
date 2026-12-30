@@ -14,6 +14,8 @@ For safety and privacy, treat all remote input as hostile, including redirects, 
 
 Sites send their full certificate chain. They can take a few more visits at once when links to other hosts redirect to them. Addresses and providers' error messages are at most a few thousand characters long. What follows the `#` in an address names a place on the page unless it starts with `/` or `!`, as in `#/docs`. A page that keeps moving on to other pages by itself, more than five times in a visit, never settles on one.
 
+Code samples are in `<pre>` or `<code>`, apart from those of Doxygen, JetBrains and GitHub's gists. Line breaks, blocks or a class that says so separate their lines. Line numbers have such a class too, or are their own id. Explanations that open when the mouse is over a name come from the tools that Doxygen, Shiki, Svelte and Vue sites use.
+
 ## The computer
 
 There's room on disk, and the PDF pages that a session draws take up little of it. The clock is right, and the operating system can schedule Katik and its callers while the computer is awake. The machine can be busy or low on memory. We exclude power loss and host failure. In WSL, the Windows drive is mounted at `/mnt/c`.

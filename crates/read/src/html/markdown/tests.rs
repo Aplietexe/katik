@@ -168,12 +168,25 @@ fn code_keeps_its_lines() {
         "<pre><code><button>a</button>\n  b</code><button>Copy</button></pre>",
         "<pre>a\n<span hidden>Copy</span>  b</pre>",
         "<pre><i class=line-number>1</i>a\n<i class='x lineno'> 2</i>  b</pre>",
+        "<pre><a id=1>1</a>a\n<a id=L2>2</a>  b</pre>",
+        "<pre class=lineno>1\n2</pre><pre>a\n  b</pre>",
         "<pre><code data-theme=light>a\n  b</code><code data-theme=dark>a\n  b</code></pre>",
+        "<pre><span class=line>a</span><span class=line>  b</span></pre>",
+        "<pre><details><summary>a</summary></details>  b</pre>",
+        "<pre>a\n  <span><span>b</span><span class=twoslash-popover aria-hidden=true>c</span></span></pre>",
+        "<pre>a\n  <span class=twoslash-hover><span class=twoslash-popup-container>c</span>b</span></pre>",
+        "<pre>a\n  <div class=v-popper>b<div class='c v-popper__popper--hidden'><div></div></div></div></pre>",
         "<div class=code-block>a\n  b</div>",
+        "<div class=fragment><div class=line>a</div>\n<div class=line>  b</div><div class=ttc>c</div></div>",
+        "<div class=fragment><div class=foldopen>\n<div class=line>a</div>\n<div class=line>  b</div></div></div>",
+        "<table class=js-file-line-container> <tr> <td></td> <td>a</td> </tr> <tr> <td></td> <td>  b</table>",
     ] {
         check(sample, "```\na\n  b\n```");
     }
     check("<code class=language-js>a\n  b</code>", "```js\na\n  b\n```");
+    // A highlighter's names for a comment of one line.
+    let comment = "<pre><i><span class='comment line'>#</span><span class='comment line'> a</span></i></pre>";
+    check(comment, "```\n# a\n```");
     check("The <code>long\n  name</code>", "The `long name`");
 }
 

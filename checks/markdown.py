@@ -1,9 +1,10 @@
 import re
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from itertools import chain, pairwise, zip_longest
+from string import ascii_letters
 
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
@@ -15,14 +16,25 @@ TAGS_INSIDE_A_WORD = set("b big del em font i ins mark nobr rb rt ruby s small s
 TAGS_THAT_MAY_SPLIT_WORDS = set(
     "a abbr acronym bdi bdo cite code data dfn kbd label q samp span sub sup time tt var".split()
 )
+TAGS_ON_THEIR_OWN_LINE = set("br center details div h1 h2 h3 h4 h5 h6 li ol p pre section summary table tr ul".split())
 # React replaces what follows such a template once the rest of the page has arrived.
 NEVER_OR_BRIEFLY_SHOWN = re.compile(r'(?is)<noscript\b.*?</noscript>|<template id="B:[^>]*></template>.*?<!--/\$-->')
 LINE_NUMBER_CLASS = re.compile(r"(?i)(?:^|[\s-])(?:ln|lnt|line-?nos?|line-?numbers?)(?:\s|$)")
+# They open when the mouse is over a name in a sample.
+EXPLAINED_NAMES = (
+    "pre .twoslash-popover[aria-hidden=true], pre [class=twoslash-hover] > .twoslash-popup-container, "
+    "pre .v-popper__popper--hidden, .fragment .ttc"
+)
+# In names such as "token-line" and "CodeLines".
+LINE_CLASS = re.compile(r"\s*\S*(?:(?<![a-zA-Z])l|L)ine")
 MAY_SPLIT_HERE = "\0"
 INVISIBLE_OR_SYNTAX = dict.fromkeys([*b"*~`", *range(0x80, 0xA0), 0xAD, *range(0x200B, 0x2010), 0x2060, 0xFEFF])
+INVISIBLE_IN_CODE = INVISIBLE_OR_SYNTAX | dict.fromkeys([*range(9), *range(11, 32)]) | dict.fromkeys([0x0C, 0xA0], " ")
 ADDRESS = r"\((?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))*\)"
 PICTURE = re.compile(rf"!\[(?:[^\]\\]|\\.)*\]{ADDRESS}")
 LINK = re.compile(rf"\]{ADDRESS}")
+INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`)( ?)(.*?)\2(?<!`)\1(?!`)")
+FENCED = re.compile(r"(?ms)^[ >]*(?:(?:[-+*]|\d+\.) +)*(`{3,})[^\n`]*\n(.*?)^([ >]*)\1$")
 
 MIN_LOST_RUN = 8
 TOLERATED_MISSING_WORDS, TOLERATED_MISSING_SHARE = 32, 0.08
@@ -41,10 +53,12 @@ def compare(source: str, markdown: str) -> Comparison:
     body = LexborHTMLParser(NEVER_OR_BRIEFLY_SHOWN.sub(" ", source)).body
     if body is None:
         return Comparison(0, 0, [])
+    for popup in body.css(EXPLAINED_NAMES):
+        popup.decompose()
     made = _words(_plain(markdown))
     known = set(made)
     page: list[str] = []
-    for chunk in _words("".join(_visible_text(body))):
+    for chunk in _words("".join(_visible_text(body, _between_words))):
         whole = chunk.replace(MAY_SPLIT_HERE, "")
         page += [whole] if whole in known else filter(None, chunk.split(MAY_SPLIT_HERE))
     missing = Counter(page) - Counter(made)
@@ -68,28 +82,42 @@ def _words(text: str) -> list[str]:
     return re.findall(rf"[^\W_]+(?:{MAY_SPLIT_HERE}+[^\W_]+)*", text)
 
 
-def _visible_text(node: LexborNode) -> Iterator[str]:
+def _visible_text(node: LexborNode, edge: Callable[[str], str]) -> Iterator[str]:
     for child in node.iter(include_text=True):
         tag = child.tag or "-"
         if tag == "-text":
             yield child.text(deep=False)
         elif not tag.startswith("-") and tag not in TAGS_WITHOUT_TEXT and not _hidden(child):
-            edge = "" if tag in TAGS_INSIDE_A_WORD else MAY_SPLIT_HERE if tag in TAGS_THAT_MAY_SPLIT_WORDS else "\n"
-            yield edge
-            yield from _visible_text(child)
-            yield edge
+            yield edge(tag)
+            yield from _visible_text(child, edge)
+            yield edge(tag)
+
+
+def _between_words(tag: str) -> str:
+    return "" if tag in TAGS_INSIDE_A_WORD else MAY_SPLIT_HERE if tag in TAGS_THAT_MAY_SPLIT_WORDS else "\n"
+
+
+def _between_lines(tag: str) -> str:
+    return "\n" if tag in TAGS_ON_THEIR_OWN_LINE else ""
 
 
 def _hidden(node: LexborNode) -> bool:
     attributes = node.attributes
     style = re.sub(r"\s", "", attributes.get("style") or "").lower()
     closed = node.tag == "dialog" and "open" not in attributes
-    if LINE_NUMBER_CLASS.search(attributes.get("class") or "") and re.fullmatch(r"[\d\s]*", node.text()):
+    if _is_line_number(node):
         return True
     # Laravel has its samples twice in a row, once for each theme.
     if "data-theme" in attributes and node.prev and node.prev.text() == node.text():
         return True
     return closed or "hidden" in attributes or "display:none" in style or "visibility:hidden" in style
+
+
+def _is_line_number(node: LexborNode) -> bool:
+    if LINE_NUMBER_CLASS.search(node.attributes.get("class") or ""):
+        return re.fullmatch(r"[\d\s]*", node.text()) is not None
+    number = (node.attributes.get("id") or "").lstrip(ascii_letters)
+    return number.isdecimal() and node.text().strip() == number
 
 
 def _plain(markdown: str) -> str:
@@ -118,10 +146,34 @@ def _lost_lines_of_code(body: LexborNode, markdown: str) -> list[str]:
             button.unwrap()
         else:
             button.decompose()
-    made = _squeezed(markdown)
-    samples = ("".join(_visible_text(sample)) for sample in body.css("pre") if _is_shown(sample))
-    lines = [line for sample in samples for line in sample.split("\n") if "[email\xa0protected]" not in line]
-    return [line for line in lines if _squeezed(line).lstrip("0123456789") not in made]
+    # Vue has the names it explains in blocks.
+    for name in body.css("pre .v-popper"):
+        name.unwrap()
+    # Some sites leave the breaks between lines to their style.
+    for line in body.css("pre span + span"):
+        if _is_line(line) and _is_line(line.prev):
+            line.insert_before("\n")
+    made = set(_lines_of_code(markdown))
+    doxygen = (sample for sample in body.css(".fragment") if sample.css_first(".line"))
+    samples = (sample for sample in chain(body.css("pre"), doxygen) if _is_shown(sample))
+    texts = ("".join(_visible_text(sample, _between_lines)) for sample in samples)
+    lines = [_line(line) for text in texts for line in text.split("\n") if "[email\xa0protected]" not in line]
+    return [line for line in lines if line and line not in made]
+
+
+def _is_line(node: LexborNode | None) -> bool:
+    return node is not None and bool(LINE_CLASS.match(node.attributes.get("class") or ""))
+
+
+def _lines_of_code(markdown: str) -> Iterator[str]:
+    for _, code, indent in FENCED.findall(markdown):
+        yield from (_line(line.removeprefix(indent)) for line in code.split("\n"))
+    # As in the cells of a table.
+    yield from (_line(code.replace("\\|", "|")) for *_, code in INLINE_CODE.findall(markdown))
+
+
+def _line(text: str) -> str:
+    return text.translate(INVISIBLE_IN_CODE).rstrip()
 
 
 def _is_shown(node: LexborNode | None) -> bool:
@@ -130,10 +182,6 @@ def _is_shown(node: LexborNode | None) -> bool:
             return False
         node = node.parent
     return True
-
-
-def _squeezed(text: str) -> str:
-    return re.sub(r"[\s\\\x00-\x1f]+", "", text.translate(INVISIBLE_OR_SYNTAX))
 
 
 type Rows = list[list[str]]
@@ -169,7 +217,7 @@ def _grid(table: LexborNode) -> Rows:
             while x in grid[y]:
                 x += 1
             down, across = (_span(cell, name) for name in ("rowspan", "colspan"))
-            text = "".join(_words("".join(_visible_text(cell)))).replace(MAY_SPLIT_HERE, "")
+            text = "".join(_words("".join(_visible_text(cell, _between_words)))).replace(MAY_SPLIT_HERE, "")
             for place in ((y + dy, x + dx) for dy in range(min(down, len(rows) - y)) for dx in range(across)):
                 grid[place[0]].setdefault(place[1], text)
             x += across

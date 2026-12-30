@@ -138,10 +138,7 @@ impl<'a> Reader<'a> {
             "code" | "kbd" | "samp" | "tt" if has_several_lines(node, element) => {
                 return self.preformatted(node, element);
             }
-            // JetBrains has the samples in its documentation as plain text.
-            "div" if attribute("class").is_some_and(|class| &*class == "code-block") && is_only_text(node) => {
-                return self.preformatted(node, element);
-            }
+            "div" | "table" if is_sample(node) => return self.preformatted(node, element),
             "textarea" if node.text().trim().contains('\n') => return self.preformatted(node, element),
             "textarea" => return self.say_separately(&node.text()),
             "input" => return self.input(node, element),
@@ -356,6 +353,9 @@ impl<'a> Reader<'a> {
     }
 
     fn preformatted(&mut self, node: NodeRef<'_>, element: &Element) {
+        if is_line_number(element, node) {
+            return;
+        }
         let (text, links) = text_and_links(node);
         let text = text.trim_end().trim_start_matches('\n');
         if text.is_empty() {
@@ -595,14 +595,28 @@ fn icon_name(link: NodeRef<'_>) -> Option<StrTendril> {
 }
 
 fn starts_line(name: &str) -> bool {
-    matches!(
-        name,
-        "div" | "p" | "li" | "tr" | "ol" | "ul" | "table" | "section" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
-    )
+    const NAMES: [&str; 18] = [
+        "div", "p", "li", "tr", "ol", "ul", "table", "section", "pre", "center", "details", "summary", "h1", "h2",
+        "h3", "h4", "h5", "h6",
+    ];
+    NAMES.contains(&name)
 }
 
-fn is_only_text(node: NodeRef<'_>) -> bool {
-    node.children_it(false).all(|child| child.is_text())
+/// Samples that stand neither in `<pre>` nor in `<code>`.
+fn is_sample(node: NodeRef<'_>) -> bool {
+    let is_only_text = || node.children_it(false).all(|child| child.is_text());
+    let jetbrains = || node.has_class("code-block") && is_only_text();
+    let is_line_or_part = |first: NodeRef<'_>| first.has_class("line") || first.has_class("foldopen");
+    let doxygen = || node.has_class("fragment") && node.first_element_child().is_some_and(is_line_or_part);
+    let gist = || node.has_class("js-file-line-container");
+    jetbrains() || doxygen() || gist()
+}
+
+/// The first class says so, as in `token-line` or `CodeLines`. Later ones can say that a comment is one line long.
+fn is_line(node: &NodeRef<'_>) -> bool {
+    let says_so =
+        |name: &str| name.starts_with("line") || ["-line", "_line", "Line"].iter().any(|word| name.contains(word));
+    node.class().is_some_and(|class| class.split_whitespace().next().is_some_and(says_so))
 }
 
 fn has_several_lines(code: NodeRef<'_>, element: &Element) -> bool {
@@ -621,17 +635,30 @@ fn is_beside_code(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
         "code" if element.has_attr("data-theme") => {
             node.prev_element_sibling().is_some_and(|before| before.text() == node.text())
         }
-        _ => hides(name, element, node) || is_line_number(element, node),
+        _ => hides(name, element, node) || is_line_number(element, node) || explains_a_name(element, node),
     }
 }
 
+/// Some samples explain a name when the mouse is over it. These are the ways of Doxygen, Vue, Svelte and Shiki.
+fn explains_a_name(element: &Element, node: NodeRef<'_>) -> bool {
+    let is_hidden = || element.attr("aria-hidden").is_some_and(|hidden| &*hidden == "true");
+    let waits = || node.parent().and_then(|name| name.class()).is_some_and(|class| &*class == "twoslash-hover");
+    node.has_class("ttc") || node.has_class("v-popper__popper--hidden") || is_popup(element) && (is_hidden() || waits())
+}
+
+/// Line numbers have a class that says so or their own number as an id, as in `<a id="L7">7</a>`.
 fn is_line_number(element: &Element, node: NodeRef<'_>) -> bool {
     let says_so = |name: &str| {
         let name = name.to_ascii_lowercase().replace('-', "");
         matches!(&*name, "ln" | "lnt") || ["lineno", "linenos", "linenumber"].iter().any(|end| name.ends_with(end))
     };
-    element.class().is_some_and(|class| class.split_whitespace().any(says_so))
-        && node.text().chars().all(|c| c.is_ascii_digit() || c.is_whitespace())
+    let is_own = |id: &str| {
+        let number = id.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+        !number.is_empty() && number == node.text().trim()
+    };
+    let is_marked = element.class().is_some_and(|class| class.split_whitespace().any(says_so))
+        || element.id().is_some_and(|id| is_own(&id));
+    is_marked && node.text().chars().all(|c| c.is_ascii_digit() || c.is_whitespace())
 }
 
 fn text_and_links(node: NodeRef<'_>) -> (String, Vec<(String, String)>) {
@@ -663,7 +690,15 @@ fn text_and_links(node: NodeRef<'_>) -> (String, Vec<(String, String)>) {
             }
         };
         if node.is_text() {
-            text.push_str(&node.text());
+            // The space between the rows and cells of a table or between Doxygen's lines doesn't show.
+            let doesnt_show = |around: NodeRef<'_>| {
+                around.has_class("fragment")
+                    || around.has_class("foldopen")
+                    || around.node_name().is_some_and(|name| matches!(&*name, "table" | "tbody" | "tr"))
+            };
+            if !node.parent().is_some_and(doesnt_show) {
+                text.push_str(&node.text());
+            }
             continue;
         }
         let Some(element) = node.element_ref() else { continue };
@@ -678,9 +713,14 @@ fn text_and_links(node: NodeRef<'_>) -> (String, Vec<(String, String)>) {
                     parts.push(Part::EndLink(text.len(), href.to_string()));
                 }
             }
-            _ if starts_line(name) => {
+            // Vue has the names it explains in such blocks.
+            _ if starts_line(name) && !node.has_class("v-popper") => {
                 new_line(&mut text);
                 parts.push(Part::EndLine);
+            }
+            // Some sites leave the breaks between lines to their style.
+            "span" if is_line(&node) && node.prev_sibling().is_some_and(|before| is_line(&before)) => {
+                new_line(&mut text);
             }
             _ => {}
         }
