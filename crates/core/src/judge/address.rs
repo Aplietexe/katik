@@ -1,6 +1,7 @@
 //! What an address says about the page behind it.
 
 use super::{MAX_DOUBTFUL_LETTERS, Page};
+use crate::args::names_page;
 use std::collections::HashSet;
 use url::{Url, form_urlencoded};
 
@@ -94,19 +95,25 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
     if address == requested || is_login || follows_short_link(requested, address) {
         return false;
     }
+    if is_detour(address, requested) {
+        return true;
+    }
     let (from, to) = (segments(requested), segments(address));
     let last = from.last().map_or("", String::as_str);
-    // Some sites give a name its own host, such as `ada.example.org` for `/@ada`.
-    let place = [host(address), &to.join(" "), address.fragment().unwrap_or_default()].join(" ");
-    let words = named(last, requested);
-    let mut asked: Vec<String> = words.iter().cloned().chain(codes(last)).chain(searched(requested)).collect();
+    let mut asked: Vec<String> = named(last, requested).into_iter().chain(codes(last)).collect();
+    asked.extend(searched(requested));
     if asked.is_empty() {
         // Some names are as short as `fmt`.
         asked.extend(runs(last).filter(|run| !is_in_host(run, requested)));
     }
     let is_parent = from.starts_with(&to) && address.fragment().is_none();
     let is_shallower = to.len() < from.len() && (to.len() <= 1 || is_parent) && !is_home(requested);
-    let near = Text::new([&place, &page.title]);
+    // Some sites give a name its own host, such as `ada.example.org` for `/@ada`.
+    let inner = address.fragment().filter(|fragment| names_page(fragment)).unwrap_or_default();
+    let place = [host(address), &to.join(" "), inner].join(" ");
+    // The title of a front page speaks of the whole site.
+    let is_front = to.is_empty() && address.query().is_none();
+    let near = Text::new([&place, if is_front { "" } else { &page.title }]);
     if is_shallower && !asked.iter().any(|word| near.mentions(word)) {
         return true;
     }
@@ -118,9 +125,12 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
     if is_section && names_item(last) && !asked.iter().any(|word| all.mentions(word)) {
         return true;
     }
+    let words = name(requested);
     let mentioned_in = |text: &Text| words.iter().filter(|word| text.mentions(word)).count();
     // A long page uses many words, so its top counts by itself for a name of several words.
-    words.len() >= 2 && 2 * mentioned_in(&all) < words.len() || words.len() >= 4 && 4 * mentioned_in(&top) < words.len()
+    all.is_mostly_latin()
+        && (words.len() >= 2 && 2 * mentioned_in(&all) < words.len()
+            || words.len() >= 4 && 4 * mentioned_in(&top) < words.len())
 }
 
 /// Does the page miss most of what was searched for, or everything that its own address names?
@@ -131,8 +141,7 @@ pub(super) fn is_unrelated(requested: &Url, page: &Page) -> bool {
         let results = Text::new([&page.text]);
         return 2 * searched.iter().filter(|word| results.mentions(word)).count() < searched.len();
     }
-    let path = segments(requested).join(" ");
-    let words = named(&path, requested);
+    let words = name(requested);
     let all = Text::new([&page.title, &page.headings, &page.text, &page.text_elsewhere]);
     // A sign-in form rarely names itself.
     page.unlinked_letters < MAX_DOUBTFUL_LETTERS
@@ -140,7 +149,7 @@ pub(super) fn is_unrelated(requested: &Url, page: &Page) -> bool {
         && !mentions_login(requested)
         && all.is_mostly_latin()
         && !words.iter().any(|word| all.mentions(word))
-        && !codes(&path).any(|code| all.mentions(&code))
+        && !codes(&segments(requested).join(" ")).any(|code| all.mentions(&code))
 }
 
 /// What a person typed into the search form of the site.
@@ -181,7 +190,7 @@ pub(super) fn names_another(requested: &Url, address: &Url, page: &Page) -> bool
 pub(super) fn is_named_by(requested: &Url, title: &str) -> bool {
     let path = segments(requested).join(" ");
     let title = Text::new([title]);
-    let (words, codes) = (named(&path, requested), codes(&path).collect::<HashSet<_>>());
+    let (words, codes) = (name(requested), codes(&path).collect::<HashSet<_>>());
     let mentioned = |asked: &HashSet<String>| asked.iter().filter(|word| title.mentions(word)).count();
     let (named_words, named_codes) = (mentioned(&words), mentioned(&codes));
     (named_codes > 0 || named_words > 1) && 2 * (named_words + named_codes) >= words.len() + codes.len()
@@ -193,7 +202,7 @@ pub(super) fn ignores_title(requested: &Url, address: &Url, page: &Page) -> bool
     let text = Text::new([&page.text]);
     let mentioned = |words: &HashSet<String>| words.iter().filter(|word| text.mentions(word)).count();
     let title = words(&page.title, address);
-    !title.is_empty() && mentioned(&title) == 0 && mentioned(&named(&segments(requested).join(" "), requested)) < 2
+    !title.is_empty() && mentioned(&title) == 0 && mentioned(&name(requested)) < 2
 }
 
 /// The parts of a path in plain letters, such as "é" for "%C3%A9", without a last one that names no page, such as
@@ -232,6 +241,13 @@ fn words(text: &str, url: &Url) -> HashSet<String> {
 
 fn is_in_host(run: &str, url: &Url) -> bool {
     runs(host(url)).collect::<String>().contains(run)
+}
+
+/// The words that name a page. A number often comes after the part of the address that holds them.
+fn name(url: &Url) -> HashSet<String> {
+    let parts = segments(url);
+    let parts = parts.iter().map(|part| named(part, url));
+    parts.max_by_key(HashSet::len).unwrap_or_else(|| named("", url))
 }
 
 /// The words of a path, or of a part of it, and of a query that's a single name, such as `?1936-winter-crossings`.

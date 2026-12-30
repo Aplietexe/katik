@@ -282,17 +282,25 @@ fn pages_without_the_requested_content() {
         Visit { requested, address, html, ..VISIT }.check("Empty Page");
     }
     other(LOG, HOME, museum);
+    other(LOG, HOME, "<title>Crossings to Marrow Island</title><p>Book your summer crossing here.</p>");
     other(LOG, HOME, &format!("<title>Ferry Museum</title><p>That page was not found.</p>{}", PARAGRAPHS.concat()));
     let letters = "https://ferry.example/crew/strand/letters-1936";
     let author = "<title>Ida Strand</title><p>Ida Strand wrote most of the log.</p>";
     other(letters, "https://ferry.example/crew/strand", author);
     let job = "https://jobs.example/ferry-museum/81936";
     other(job, "https://ferry.example/about-us/overview/", museum);
+    let story = "https://ferry.example/log/bell-breakwater-frozen-harbor/story-81936";
+    other(story, "https://ferry.example/en/news", &format!("<h1>Every story</h1>{museum}"));
+    let kept = "https://ferry.example/archived?url=%2Flog%2Fwinter-crossings-1936";
+    let archived =
+        "<title>Winter crossings, 1936</title><p>This log of the winter crossings is archived. Nobody changes
+        archived pages any more. Write to the library if you need this one in another format.</p>";
+    other(LOG, kept, archived);
     let item = "https://ferry.example/?p=1936";
     other(item, HOME, museum);
     other(item, item, museum);
     other(item, item, &format!("<link rel=canonical href=/>{museum}"));
-    let engine = "https://ferry.example/plans/engine-room-1936.pdf";
+    let engine = "https://ferry.example/crew/engine-room-plans-1936.pdf";
     other(engine, engine, museum);
     let search = "https://ferry.example/?s=frozen+harbor+restaurant";
     let field = "<title>frozen harbor restaurant - Search</title><input name=s value='frozen harbor restaurant'>";

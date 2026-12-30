@@ -8,7 +8,7 @@ One person controls the machine. Local programs and agents don't deliberately ta
 
 ## Sites and providers
 
-When judging whether the requested page arrived, assume sites may resist automation but don't study Katik's rules to fool it. An ordinary site can still return a convincing substitute at the right URL. A notice in place of a page stands near its top, in English or with a status, header or script that gives it away. Its title doesn't name what the address asks for. Search results mention at least half of the words searched for. After a redirect, the page or its address mentions at least half of those in the last part of the requested URL.
+When judging whether the requested page arrived, assume sites may resist automation but don't study Katik's rules to fool it. An ordinary site can still return a convincing substitute at the right URL. A notice in place of a page stands near its top, in English or with a status, header or script that gives it away. Its title doesn't name what the address asks for. Search results mention at least half of the words searched for. If a page moved, the new page or its address mentions at least half of the words that named it in the old address. If it became the front page of a site, the new address names it, as `ada.example.org` does for `/@ada`. An address that carries the requested one, such as `/leaving?url=/log`, belongs to a page in front of it.
 
 For safety and privacy, treat all remote input as hostile, including redirects, scripts, downloads and provider replies. The exception is that nobody builds a page to use up this computer's memory or processor time.
 
