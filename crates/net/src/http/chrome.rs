@@ -2,133 +2,91 @@
 
 use super::{
     NoResponse, Purpose, Request, Response,
-    curl::{self, Incoming, Multi, Outgoing, Transfer, Waker},
-    names::Names,
+    curl::{self, Incoming, Multi, Transfer, Waker},
+    is_open_ended,
 };
 use crate::cookies::same_site;
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use katik_core::judge::{End, Silence};
+use reqwest::Method;
 use rustls::pki_types::CertificateDer;
-use std::{
-    ffi::{CStr, c_int},
-    fmt,
-    net::IpAddr,
-    sync::{Arc, mpsc},
-    thread,
-};
-use tokio::{
-    sync::oneshot,
-    time::{Instant, timeout_at},
-};
+use std::{ffi::c_int, net::IpAddr, sync::mpsc, thread};
+use tokio::{sync::oneshot, time::Instant};
 
-/// The network signature. Chrome 154 to 159 share it.
-const PROFILE: &CStr = c"chrome154";
+const PLATFORM: &str = if cfg!(target_os = "macos") { r#""macOS""# } else { r#""Linux""# };
 // What a page's scripts read has to agree with these.
-pub(crate) const PLATFORM: &str = if cfg!(target_os = "macos") { r#""macOS""# } else { r#""Linux""# };
 pub(crate) const BRANDS: &str = r#""Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159""#;
 pub(crate) const USER_AGENT: &str = if cfg!(target_os = "macos") {
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
 } else {
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
 };
+/// The full version, which Chrome only tells scripts that ask for it.
+pub(crate) const BUILD: &str = "159.0.8154.112";
 const PAGES: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7";
 /// How many connections Chrome opens to a host that doesn't speak HTTP/2.
 const CONNECTIONS_PER_HOST: i64 = 6;
 
 type Answer = Result<Response, NoResponse>;
+/// The sender closes once nobody waits for the answer.
+type Order = (Transfer, oneshot::Sender<Answer>);
 
+#[derive(Debug)]
 pub struct Chrome {
-    names: Arc<Names>,
+    /// In the only form that curl reads.
+    authorities: String,
     // The thread wakes up after this has closed, and ends.
     orders: mpsc::Sender<Order>,
-    nudge: Nudge,
-}
-
-struct Order {
-    request: Request,
-    /// Of the host, if it's a name.
-    addresses: Vec<IpAddr>,
-    until: Instant,
-    /// Closed once nobody waits for the answer.
-    answer: oneshot::Sender<Answer>,
-}
-
-/// Wakes the thread when dropped, so that it notices what was dropped just before.
-struct Nudge(Waker);
-
-impl Drop for Nudge {
-    fn drop(&mut self) {
-        self.0.wake();
-    }
+    waker: Waker,
 }
 
 impl Chrome {
-    pub fn new(names: Arc<Names>, authorities: &[CertificateDer<'_>]) -> Result<Self, String> {
-        let authorities: String = authorities.iter().map(|authority| pem(authority)).collect();
+    pub fn new(authorities: &[CertificateDer<'_>]) -> Result<Self, String> {
+        let authorities = authorities.iter().map(|authority| pem(authority)).collect();
         let (multi, waker) = Multi::new(CONNECTIONS_PER_HOST)?;
         let (orders, inbox) = mpsc::channel();
         thread::Builder::new()
             .name("katik-chrome".into())
-            .spawn(move || run(multi, authorities.as_bytes(), &inbox))
+            .spawn(move || run(multi, &inbox))
             .map_err(|e| format!("Katik's HTTP client didn't start: {e}."))?;
-        Ok(Self { names, orders, nudge: Nudge(waker) })
+        Ok(Self { authorities, orders, waker })
     }
 
-    pub async fn send(&self, request: Request, until: Instant) -> Answer {
-        let mut addresses = Vec::new();
-        if let Some(name) = request.url.domain() {
-            addresses = timeout_at(until, self.names.addresses(name))
-                .await
-                .map_err(|_| NoResponse::Site(Silence::Timeout { connected: false }))?;
-            if addresses.is_empty() {
-                return Err(NoResponse::unknown_name());
-            }
-        }
+    pub async fn send(&self, request: &Request, addresses: &[IpAddr], until: Instant) -> Answer {
+        let weight = priority(request.purpose).1;
+        let transfer = Transfer::new(request, &headers(request), weight, addresses, &self.authorities, until)
+            .map_err(NoResponse::Katik)?;
         let stopped = || NoResponse::Katik("Katik's HTTP client stopped. Start a new session.".into());
         let (answer, response) = oneshot::channel();
-        // If the caller drops this future, `response` goes first and then the thread stops the transfer.
-        let _nudge = Nudge(self.nudge.0.clone());
-        self.orders.send(Order { request, addresses, until, answer }).map_err(|_| stopped())?;
-        self.nudge.0.wake();
+        // If the caller drops this future, `response` goes first. Then this wakes the thread, which stops the transfer.
+        let waker = self.waker.clone();
+        self.orders.send((transfer, answer)).map_err(|_| stopped())?;
+        waker.wake();
         response.await.map_err(|_| stopped())?
     }
 }
 
-impl fmt::Debug for Chrome {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Chrome")
-    }
-}
-
-/// The text form of a certificate, the only one that curl reads.
+/// The text form of a certificate.
 fn pem(certificate: &[u8]) -> String {
     let lines: String = certificate.chunks(48).map(|bytes| BASE64_STANDARD.encode(bytes) + "\n").collect();
     format!("-----BEGIN CERTIFICATE-----\n{lines}-----END CERTIFICATE-----\n")
 }
 
 /// Ends when `Chrome` is gone or curl can't go on. Whoever still waits then sees that the sender is gone.
-fn run(mut multi: Multi<(String, oneshot::Sender<Answer>)>, authorities: &[u8], inbox: &mpsc::Receiver<Order>) {
+fn run(mut multi: Multi<oneshot::Sender<Answer>>, inbox: &mpsc::Receiver<Order>) {
     loop {
-        multi.retain(|(_, answer)| !answer.is_closed());
+        multi.retain(|answer| !answer.is_closed());
         loop {
-            let Order { request, addresses, until, answer } = match inbox.try_recv() {
-                Ok(order) => order,
+            match inbox.try_recv() {
+                Ok((transfer, answer)) => multi.add(transfer, answer),
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => return,
-            };
-            let tag = (request.url.host_str().unwrap_or_default().to_owned(), answer);
-            let added = match transfer(&request, &addresses, authorities, until) {
-                Ok(transfer) => multi.add(transfer, tag),
-                Err(problem) => Err((problem, tag)),
-            };
-            if let Err((problem, (_, answer))) = added {
-                // Sending fails only if nobody waits any more.
-                drop(answer.send(Err(NoResponse::Katik(problem))));
             }
         }
         let Ok(ended) = multi.work() else { return };
-        for (transfer, (host, answer), code) in ended {
-            drop(answer.send(outcome(&host, transfer, code)));
+        for (transfer, answer, code) in ended {
+            // Fails only if nobody waits any more.
+            drop(answer.send(outcome(transfer, code)));
         }
         if multi.wait().is_err() {
             return;
@@ -136,24 +94,9 @@ fn run(mut multi: Multi<(String, oneshot::Sender<Answer>)>, authorities: &[u8], 
     }
 }
 
-fn transfer(request: &Request, addresses: &[IpAddr], authorities: &[u8], until: Instant) -> Result<Transfer, String> {
-    let port = request.url.port_or_known_default().unwrap_or_default();
-    Transfer::new(&Outgoing {
-        profile: PROFILE,
-        url: request.url.as_str(),
-        method: &request.method,
-        headers: &headers(request),
-        weight: priority(request.purpose).1,
-        body: &request.body,
-        host: request.url.domain().map(|name| (name, port, addresses)),
-        authorities,
-        time: until.saturating_duration_since(Instant::now()),
-    })
-}
-
-fn outcome(host: &str, transfer: Transfer, code: c_int) -> Answer {
+fn outcome(transfer: Transfer, code: c_int) -> Answer {
     let (connected, reset) = (transfer.sent(), transfer.reset());
-    let Incoming { status, headers, begun, open_ended, body, too_long, refused } = transfer.take();
+    let Incoming { status, headers, begun, http1, body, too_long } = transfer.take();
     if too_long {
         return Err(NoResponse::too_long());
     }
@@ -161,23 +104,23 @@ fn outcome(host: &str, transfer: Transfer, code: c_int) -> Answer {
         let end = match code {
             curl::OK => End::Complete,
             // Many servers end the connection without the farewell that TLS asks for, and browsers accept that.
-            curl::RECEIVE if open_ended && !reset => End::Complete,
+            curl::RECEIVE if http1 && is_open_ended(&headers) && !reset => End::Complete,
             curl::TIMED_OUT => End::Late,
             _ => End::Cut,
         };
         return Ok(Response { status, headers, body, end });
     }
     Err(NoResponse::Site(match code {
-        curl::COULDNT_CONNECT => match refused {
-            Some(address) => return Err(NoResponse::blocked(host, address)),
-            None if reset => Silence::Cut,
-            None => Silence::Unreachable("The site didn't accept a connection.".into()),
-        },
+        curl::COULDNT_CONNECT if !reset => Silence::Unreachable("The site didn't accept a connection.".into()),
         curl::TIMED_OUT => Silence::Timeout { connected },
         curl::CERTIFICATE => return Err(NoResponse::bad_certificate()),
-        curl::TLS_CONNECT | curl::GOT_NOTHING | curl::SEND | curl::RECEIVE | curl::HTTP2 | curl::HTTP2_STREAM => {
-            Silence::Cut
-        }
+        curl::COULDNT_CONNECT
+        | curl::TLS_CONNECT
+        | curl::GOT_NOTHING
+        | curl::SEND
+        | curl::RECEIVE
+        | curl::HTTP2
+        | curl::HTTP2_STREAM => Silence::Cut,
         _ => return Err(NoResponse::Katik(format!("Katik's HTTP client failed (code {code})."))),
     }))
 }
@@ -218,11 +161,11 @@ fn headers(request: &Request) -> Vec<(String, String)> {
     if navigates {
         add("Upgrade-Insecure-Requests", "1");
     }
-    if !request.body.is_empty() || matches!(request.method.as_str(), "POST" | "PUT" | "PATCH") {
+    if sends_body(request) {
         add("Content-Length", &request.body.len().to_string());
     }
     if let Some(page) = &request.page {
-        let reads = matches!(request.method.as_str(), "GET" | "HEAD");
+        let reads = matches!(request.method, Method::GET | Method::HEAD);
         if !reads || request.purpose == Purpose::Data && site != "same-origin" {
             add("Origin", &page.origin().ascii_serialization());
         }
@@ -250,7 +193,7 @@ fn headers(request: &Request) -> Vec<(String, String)> {
         match headers.iter_mut().find(|(known, _)| known.eq_ignore_ascii_case(name)) {
             Some((_, old)) => old.clone_from(value),
             None => {
-                let known = place(name).and_then(|place| order.split_whitespace().nth(place));
+                let known = order.split_whitespace().find(|known| known.eq_ignore_ascii_case(name));
                 headers.push((known.unwrap_or(name).into(), value.clone()));
             }
         }
@@ -260,6 +203,11 @@ fn headers(request: &Request) -> Vec<(String, String)> {
     let early = place(if secure { "Content-Length" } else { "User-Agent" });
     headers.sort_by_key(|(name, _)| place(name).or(early));
     headers
+}
+
+/// Whether Chrome gives the length of the body, even if that's zero.
+pub fn sends_body(request: &Request) -> bool {
+    !request.body.is_empty() || matches!(request.method, Method::POST | Method::PUT | Method::PATCH)
 }
 
 /// How urgent Chrome finds a response: as a header, and as a weight from the first version of HTTP/2.

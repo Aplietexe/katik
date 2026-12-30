@@ -24,13 +24,14 @@ fn unwrapped(address: IpAddr) -> IpAddr {
 /// Whether one of this computer's networks holds the address. With IPv6, devices at home have global addresses too.
 fn is_nearby(address: IpAddr) -> bool {
     let holds = |network: &IfAddr| match (network, address) {
-        _ if network.ip() == address => true,
+        (IfAddr::V4(own), IpAddr::V4(address)) if !own.netmask.is_unspecified() => {
+            own.ip & own.netmask == address & own.netmask
+        }
+        (IfAddr::V6(own), IpAddr::V6(address)) if !own.netmask.is_unspecified() => {
+            own.ip & own.netmask == address & own.netmask
+        }
         // Some tunnels report no mask. They hold only their own address.
-        (IfAddr::V4(own), _) if own.netmask.is_unspecified() => false,
-        (IfAddr::V6(own), _) if own.netmask.is_unspecified() => false,
-        (IfAddr::V4(own), IpAddr::V4(address)) => own.ip & own.netmask == address & own.netmask,
-        (IfAddr::V6(own), IpAddr::V6(address)) => own.ip & own.netmask == address & own.netmask,
-        _ => false,
+        _ => network.ip() == address,
     };
     get_if_addrs().map_or(true, |interfaces| interfaces.iter().any(|interface| holds(&interface.addr)))
 }

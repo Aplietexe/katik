@@ -38,6 +38,7 @@ async fn run(http: &Http, order: &Value) -> Result<Value, String> {
     let millis = |name: &str| order[name].as_u64().map(Duration::from_millis);
     let url = |name: &str| text(name).map(|url| Url::parse(&url).map_err(|e| format!("{name}: {e}"))).transpose();
     let address = url("url")?.ok_or("url is missing")?;
+    let method = text("method").unwrap_or("GET".into()).parse().map_err(|e| format!("method: {e}"))?;
     let who = if text("who").as_deref() == Some("katik") { Identity::Katik } else { Identity::Chrome };
     if let Some(wait) = millis("after") {
         sleep(wait).await;
@@ -55,17 +56,11 @@ async fn run(http: &Http, order: &Value) -> Result<Value, String> {
             };
         }
         let request = Request {
-            method: text("method").unwrap_or("GET".into()),
+            method,
             url: address.clone(),
-            purpose: match text("purpose").as_deref() {
-                Some("redirected") => Purpose::Redirected,
-                Some("script") => Purpose::Script,
-                Some("worker") => Purpose::Worker,
-                Some("data") => Purpose::Data,
-                _ => Purpose::Document,
-            },
+            purpose: if order["purpose"] == "data" { Purpose::Data } else { Purpose::Document },
             page: url("page").ok().flatten(),
-            headers: serde_json::from_value(order["headers"].clone()).unwrap_or_default(),
+            headers: Vec::new(),
             body: text("body").unwrap_or_default().into_bytes(),
         };
         described(&address, http.send(who, request, until).await)

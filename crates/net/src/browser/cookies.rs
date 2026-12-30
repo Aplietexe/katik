@@ -15,21 +15,13 @@ pub fn into_browser(cookie: &Cookie) -> Value {
         "path": cookie.path,
         "secure": cookie.secure,
         "httpOnly": cookie.http_only,
-        "sameSite": cookie.same_site.map(|same_site| match same_site {
-            SameSite::Strict => "Strict",
-            SameSite::Lax => "Lax",
-            SameSite::None => "None",
-        }),
+        "sameSite": cookie.same_site,
         "expires": cookie.expires.map(seconds),
     })
 }
 
 /// None if the browser's answer isn't a list of cookies.
-pub fn from_browser(answer: Value) -> Option<Cookies> {
-    #[derive(Deserialize)]
-    struct Jar {
-        cookies: Vec<Held>,
-    }
+pub fn from_browser(mut answer: Value) -> Option<Cookies> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Held {
@@ -39,13 +31,13 @@ pub fn from_browser(answer: Value) -> Option<Cookies> {
         path: String,
         secure: bool,
         http_only: bool,
-        same_site: Option<String>,
+        same_site: Option<SameSite>,
         /// Seconds since 1970, or negative if the cookie has no end of its own.
         expires: f64,
     }
-    let jar: Jar = serde_json::from_value(answer).ok()?;
+    let all: Vec<Held> = serde_json::from_value(answer["cookies"].take()).ok()?;
     let mut cookies = Cookies::default();
-    for held in jar.cookies {
+    for held in all {
         let domain = held.domain.strip_prefix('.');
         cookies.put(Cookie {
             subdomains: domain.is_some(),
@@ -55,12 +47,7 @@ pub fn from_browser(answer: Value) -> Option<Cookies> {
             path: held.path,
             secure: held.secure,
             http_only: held.http_only,
-            same_site: match held.same_site.as_deref() {
-                Some("Strict") => Some(SameSite::Strict),
-                Some("Lax") => Some(SameSite::Lax),
-                Some("None") => Some(SameSite::None),
-                _ => None,
-            },
+            same_site: held.same_site,
             expires: Duration::try_from_secs_f64(held.expires).ok().map(|end| UNIX_EPOCH + end),
         });
     }
