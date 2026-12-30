@@ -166,3 +166,38 @@ fn header(name: &[u8], value: &[u8]) -> (String, String) {
     };
     (name, value)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        net::{TcpListener, TcpStream},
+        time::Duration,
+    };
+
+    /// `Http::send` stops such requests earlier, so no other check would notice a client that lets one through.
+    #[tokio::test]
+    async fn each_client_refuses_to_connect_to_this_computer() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let here = listener.local_addr().unwrap();
+        let http = Http::new().unwrap();
+        let until = Instant::now() + Duration::from_secs(1);
+        let request = Request {
+            method: Method::GET,
+            url: Url::parse(&format!("http://localhost:{}/", here.port())).unwrap(),
+            purpose: Purpose::Document,
+            page: None,
+            headers: Vec::new(),
+            body: Vec::new(),
+        };
+        let chrome = http.chrome.send(&request, &[here.ip()], until).await;
+        assert!(matches!(chrome, Err(NoResponse::Site(Silence::Unreachable(_)))), "{chrome:?}");
+        let katik = http.katik.send(request, until).await;
+        assert!(matches!(katik, Err(NoResponse::Site(Silence::Unreachable(_)))), "{katik:?}");
+        assert!(listener.accept().is_err(), "a client connected");
+        // Proves that the listener notices connections.
+        let _visitor = TcpStream::connect(here).unwrap();
+        assert!(listener.accept().is_ok());
+    }
+}
