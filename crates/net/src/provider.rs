@@ -26,7 +26,7 @@ pub struct Provider {
 pub enum Problem {
     Refused {
         status: u16,
-        message: Remote,
+        message: Option<Remote>,
     },
     Unreachable,
     Timeout,
@@ -79,7 +79,7 @@ impl Provider {
         let answer = serde_json::from_slice(&body);
         if !status.is_success() {
             let message = answer.ok().and_then(|answer| self.message(status.as_u16(), &answer));
-            return Err(Problem::Refused { status: status.as_u16(), message: message.unwrap_or_default() });
+            return Err(Problem::Refused { status: status.as_u16(), message });
         }
         answer.map_err(|_| Problem::Other("its answer isn't JSON.".into()))
     }

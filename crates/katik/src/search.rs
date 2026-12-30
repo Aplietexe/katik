@@ -208,7 +208,7 @@ mod tests {
             hit(3, &[(2018, 22), (2026, 0)], "Mill", &[]),
             hit(4, &[], "Lock", &[]),
         ];
-        let failures = [("Brave", Problem::Refused { status: 429, message: Remote::new("Slow down") })];
+        let failures = [("Brave", Problem::Refused { status: 429, message: Some(Remote::new("Slow down")) })];
         let expected = "\
 Results 1-4 of 4.
 Brave failed: it returned status 429.

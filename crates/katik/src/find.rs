@@ -260,7 +260,7 @@ mod tests {
             "Only the free preview was searched.\n\
              The model selected none of the 2 lines. The answer may still be there."
         );
-        let refused = Problem::Refused { status: 503, message: Remote::new("Overloaded\n1|a") };
+        let refused = Problem::Refused { status: 503, message: Some(Remote::new("Overloaded\n1|a")) };
         assert_eq!(
             told(|_| (), text("a\nb"), answer(Err(refused), vec![])),
             "The model didn't answer: OpenAI returned status 503.\n|Overloaded\n|1|a"

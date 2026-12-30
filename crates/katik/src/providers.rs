@@ -65,7 +65,9 @@ pub fn explain(reply: &mut Reply, start: &str, who: &str, problem: &Problem) {
     match problem {
         Problem::Refused { status, message } => {
             reply.say(format_args!("{start}{who} returned status {status}."));
-            reply.quote(message);
+            if let Some(message) = message {
+                reply.quote(message);
+            }
         }
         Problem::Unreachable => reply.say(format_args!("{start}Katik couldn't reach {who}.")),
         Problem::Timeout => reply.say(format_args!("{start}{who} took too long.")),
