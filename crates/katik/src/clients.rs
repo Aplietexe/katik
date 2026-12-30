@@ -47,8 +47,8 @@ pub struct Client {
 
 #[derive(Clone, Debug)]
 enum Side {
-    Here(PathBuf),
-    Windows(String),
+    Here { folder: PathBuf },
+    Windows { wsl_system: String },
 }
 
 pub fn ask_all<T: Send>(ask: impl Fn(&Client) -> T + Sync) -> (Vec<T>, Vec<String>) {
@@ -76,19 +76,19 @@ pub fn ask_all<T: Send>(ask: impl Fn(&Client) -> T + Sync) -> (Vec<T>, Vec<Strin
 
 fn find_here(kind: Kind) -> Option<Client> {
     let folder = env::split_paths(&paths::programs()).find(|folder| folder.join(kind.program).is_file())?;
-    Some(Client { kind, side: Side::Here(folder) })
+    Some(Client { kind, side: Side::Here { folder } })
 }
 
-fn find_on_windows(kind: Kind, system: &str) -> Option<Client> {
+fn find_on_windows(kind: Kind, wsl_system: &str) -> Option<Client> {
     run(windows_command(&["where", kind.program])).ok()?;
-    Some(Client { kind, side: Side::Windows(system.to_owned()) })
+    Some(Client { kind, side: Side::Windows { wsl_system: wsl_system.to_owned() } })
 }
 
 impl fmt::Display for Client {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.side {
-            Side::Here(_) => write!(f, "{}", self.kind.name),
-            Side::Windows(_) => write!(f, "{} on Windows", self.kind.name),
+            Side::Here { .. } => write!(f, "{}", self.kind.name),
+            Side::Windows { .. } => write!(f, "{} on Windows", self.kind.name),
         }
     }
 }
@@ -105,15 +105,15 @@ impl Client {
         }
         let katik = katik.to_string_lossy();
         let start = match &self.side {
-            Side::Here(_) => vec![&*katik],
-            Side::Windows(system) => vec!["wsl.exe", "-d", system, "-e", &*katik, "--windows-paths"],
+            Side::Here { .. } => vec![&*katik],
+            Side::Windows { wsl_system } => vec!["wsl.exe", "-d", wsl_system, "-e", &*katik, "--windows-paths"],
         };
         self.ask(self.kind.add, &start).map(drop)
     }
 
     fn ask(&self, request: &str, more: &[&str]) -> Result<String, String> {
         let mut command = match &self.side {
-            Side::Here(folder) => {
+            Side::Here { folder } => {
                 // A client written for Node needs the one it was installed with.
                 let mut path = folder.clone().into_os_string();
                 path.push(":");
@@ -126,7 +126,7 @@ impl Client {
                 }
                 command
             }
-            Side::Windows(_) => windows_command(&[self.kind.program]),
+            Side::Windows { .. } => windows_command(&[self.kind.program]),
         };
         command.args(request.split(' ')).args(more);
         run(command)
