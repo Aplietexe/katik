@@ -18,6 +18,7 @@ pub enum Ending {
     Readable,
     /// The whole response arrived, but it isn't the requested content.
     Failed,
+    /// The visit ended before everything arrived, so another one could bring more.
     Partial,
 }
 
@@ -26,6 +27,7 @@ pub enum Ending {
 pub struct Library<T> {
     most_bytes: u64,
     bytes_of: fn(&T) -> u64,
+    is_in_use: fn(&T) -> bool,
     copies: HashMap<CopyId, Entry<T>>,
     current_by_url: HashMap<String, Current>,
     running_urls: HashMap<CopyId, String>,
@@ -47,9 +49,9 @@ struct Current {
 }
 
 impl<T> Library<T> {
-    pub fn new(most_bytes: u64, bytes_of: fn(&T) -> u64) -> Self {
+    pub fn new(most_bytes: u64, bytes_of: fn(&T) -> u64, is_in_use: fn(&T) -> bool) -> Self {
         let (copies, current_by_url, running_urls) = (HashMap::new(), HashMap::new(), HashMap::new());
-        Self { most_bytes, bytes_of, copies, current_by_url, running_urls, last_number: 0, uses: 0 }
+        Self { most_bytes, bytes_of, is_in_use, copies, current_by_url, running_urls, last_number: 0, uses: 0 }
     }
 
     pub fn open(&mut self, url: &str, refresh: bool, now: Now) -> Answer {
@@ -103,13 +105,13 @@ impl<T> Library<T> {
         self.copies.get(&copy).map(|entry| &entry.content)
     }
 
-    /// Frees space before a download. A call can then name several large files, and all of them are there when it answers.
-    /// The least recently used copies go first.
+    /// Frees space before a download. The least recently used copies go first, and those that a call is showing stay.
     fn make_room(&mut self) {
         let bytes = |entry: &Entry<T>| (self.bytes_of)(&entry.content);
         while self.copies.values().map(bytes).sum::<u64>() > self.most_bytes {
-            let oldest = self.copies.iter().min_by_key(|(_, entry)| entry.last_use).map(|(copy, _)| *copy);
-            oldest.and_then(|copy| self.copies.remove(&copy));
+            let unused = self.copies.iter().filter(|(_, entry)| !(self.is_in_use)(&entry.content));
+            let Some(oldest) = unused.min_by_key(|(_, entry)| entry.last_use).map(|(copy, _)| *copy) else { return };
+            self.copies.remove(&oldest);
         }
     }
 
@@ -177,7 +179,7 @@ mod tests {
     proptest! {
         #[test]
         fn references_and_reuse_keep_their_promises(acts in acts()) {
-            let mut library = Library::<(String, u64)>::new(100, |(_, bytes)| *bytes);
+            let mut library = Library::<(String, u64)>::new(100, |(_, bytes)| *bytes, |_| false);
             let mut now = Now::ZERO;
             let mut running: Vec<(usize, CopyId)> = Vec::new();
             let mut history = History::default();
@@ -265,7 +267,7 @@ mod tests {
             (Ending::Failed, true, true),
             (Ending::Partial, false, false),
         ] {
-            let mut library = Library::new(1000, |bytes| *bytes);
+            let mut library = Library::new(1000, |bytes| *bytes, |_| false);
             let first = start(&mut library, false, Now::ZERO);
             library.finish(first, Ending::Readable, 1, Now::ZERO);
             let now = if expired { REUSE_WINDOW } else { REUSE_WINDOW / 2 };
@@ -277,14 +279,15 @@ mod tests {
     }
 
     #[test]
-    fn the_least_recently_used_copy_goes_first() {
-        let mut library = Library::new(10, |bytes| *bytes);
-        let copies = [(); 3].map(|()| library.next_id(Kind::Search));
-        for copy in copies {
-            library.add(copy, 4);
-        }
-        library.get(copies[0]);
+    fn the_least_recently_used_copy_that_no_call_shows_goes_first() {
+        let mut library = Library::new(10, |bytes| *bytes, |bytes| *bytes == 3);
+        let copies = [3, 4, 4].map(|bytes| {
+            let copy = library.next_id(Kind::Search);
+            library.add(copy, bytes);
+            copy
+        });
+        library.get(copies[1]);
         start(&mut library, false, Now::ZERO);
-        assert_eq!(copies.map(|copy| library.get(copy).is_some()), [true, false, true]);
+        assert_eq!(copies.map(|copy| library.get(copy).is_some()), [true, true, false]);
     }
 }

@@ -66,7 +66,8 @@ pub fn mistake(words: impl std::fmt::Display) -> Reply {
 
 impl Session {
     pub fn new(visitor: Visitor) -> Self {
-        let library = Library::new(MAX_SAVED_BYTES, |saved: &Arc<Saved>| saved.files.bytes());
+        let is_in_use = |saved: &Arc<Saved>| Arc::strong_count(saved) > 1;
+        let library = Library::new(MAX_SAVED_BYTES, |saved: &Arc<Saved>| saved.files.bytes(), is_in_use);
         let shelf = Arc::new(Mutex::new(Shelf { library, downloads: HashMap::new() }));
         Self { visitor: Arc::new(visitor), shelf, started: Instant::now() }
     }
