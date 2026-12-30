@@ -534,6 +534,12 @@ fn pages_that_only_look_like_failures() {
             r#"<script type="application/ld+json">{"@type": "Museum", "isAccessibleForFree": false}</script>"#,
             "readable",
         ),
+        // One article of a list.
+        (
+            r#"<script type="application/ld+json">{"itemListElement": [{"@type": "NewsArticle",
+                "isAccessibleForFree": false}]}</script>"#,
+            "readable",
+        ),
         ("<meta http-equiv=refresh content='1800; url=/log'>", "readable"),
         ("<p>Subscribe now to keep reading and get access to the full archive.</p>", "readable"),
         ("<p>航海日誌プラス 会員限定</p>", "readable"),

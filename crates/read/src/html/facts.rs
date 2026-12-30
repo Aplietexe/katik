@@ -192,7 +192,11 @@ impl<'a> Reader<'a> {
                     self.page.is_paid |= costs_money && fields.get("@type").is_some_and(is_document);
                     let part = fields.get("cssSelector").and_then(Value::as_str).filter(|_| costs_money);
                     self.paid_parts.extend(part.map(str::to_owned));
-                    open.extend(fields.values().filter(|value| value.is_array() || value.is_object()));
+                    // The items of a list have pages of their own.
+                    let is_part = |(name, value): &(&String, &Value)| {
+                        *name != "itemListElement" && (value.is_array() || value.is_object())
+                    };
+                    open.extend(fields.iter().filter(is_part).map(|(_, value)| value));
                 }
                 _ => {}
             }
