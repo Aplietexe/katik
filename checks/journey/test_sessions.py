@@ -97,7 +97,7 @@ def test_visits_at_once(web: Web, katik: Katik) -> None:
     assert all("This is https://river" in page.text for call in calls for page in call.entries())
 
 
-def halves(page: str, gate: Gate) -> list[bytes | Gate]:
+def stopped_before_the_end(page: str, gate: Gate) -> list[bytes | Gate]:
     return [page[:-20].encode(), gate, page[-20:].encode()]
 
 
@@ -106,12 +106,12 @@ def test_deadlines(web: Web, providers: Providers, start: Callable[..., Katik], 
     katik = start(**clock.environment)
     held = [Gate() for _ in range(4)]
     web["https://slow.example.org/"] = answer(article("Slow", "Too late."), before_status=held[0])
-    web["https://half.example.org/"] = answer([*halves(article("Half", *PROSE), held[1])])
+    web["https://half.example.org/"] = answer([*stopped_before_the_end(article("Half", *PROSE), held[1])])
     web["https://fast.example.org/"] = answer(article("Fast", "The ferry leaves at nine."))
     web["https://tick.example.org/"] = answer("tick", kind="text/plain")
     providers.openai["ferry"] = [Hit("https://ferry.example.org/", "The ferry", "It leaves at nine.")]
     providers.brave["ferry"] = answer("{}", before_status=held[2])
-    providers.model = answer("{}", before_status=held[3])
+    providers.selected_lines = answer("{}", before_status=held[3])
     opened = katik.begin(
         "web_open", sources=["https://slow.example.org/", "https://half.example.org/", "https://fast.example.org/"]
     )
@@ -120,23 +120,27 @@ def test_deadlines(web: Web, providers: Providers, start: Callable[..., Katik], 
     for gate in held:
         gate.reached()
 
-    def entries(call: Call, limit: int) -> list[Entry]:
-        while call.still_waits_after(0.02) and clock.seconds + time.monotonic() - call.started < limit - 2:
+    def wake_timers() -> None:
+        katik.open("https://tick.example.org/", refresh=True)
+
+    def entries_within(limit: int, call: Call) -> list[Entry]:
+        start_of_real_time = limit - 2
+        while call.still_waits_after(0.02) and clock.seconds + time.monotonic() - call.started < start_of_real_time:
             clock.pass_seconds(1)
-            katik.open("https://tick.example.org/", refresh=True)
+            wake_timers()
         replied = call.entries()
         assert call.seconds + clock.seconds <= limit
         return replied
 
-    (result,) = entries(searched, 15)
+    (result,) = entries_within(15, searched)
     assert result.hits
     assert "Brave" in result.provider_errors
-    slow, half, fast = entries(opened, 25)
+    slow, half, fast = entries_within(25, opened)
     assert slow.failure["reason"] == "timeout"
     assert half.incomplete
     assert PROSE[-1] in half.text
     assert "The ferry leaves at nine." in fast.text
-    (answered,) = entries(asked, 50)
+    (answered,) = entries_within(50, asked)
     assert answered.model_error
     assert answered.reference == fast.reference
     assert answered.saved

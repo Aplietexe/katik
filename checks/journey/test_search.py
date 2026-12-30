@@ -21,7 +21,7 @@ def days_ago(days: int) -> str:
 def test_two_providers_in_one_list(web: Web, providers: Providers, katik: Katik) -> None:
     web[MILL] = answer(article("Visit the mill", "The mill opens at ten."))
     openai, brave = Gate(), Gate()
-    providers.held = {"OpenAI": openai, "Brave": brave}
+    providers.gates_by_provider = {"OpenAI": openai, "Brave": brave}
     providers.openai[QUERY] = [
         Hit(MILL, "Visit the mill", "The mill opens at ten on weekdays.", "3 days ago"),
         Hit("https://lock.example.org/", "The lock", "Boats are lifted by hand."),
