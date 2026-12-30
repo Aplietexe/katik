@@ -35,6 +35,9 @@ def test_patterns(web: Web, providers: Providers, katik: Katik) -> None:
     assert quoted.items() <= katik.all_lines(found.reference).items()
     for passage in found.passages:
         assert next(iter(katik.open(passage.location).lines)) == min(passage.lines)
+    marked = katik.find(MANUAL, "**main valve**")
+    assert marked.counts == {1: 0}
+    assert any("Never open the main valve in winter." in line for line in marked.quoted.values())
     assert not providers.questions, "Patterns never leave the computer."
     assert len(web.seen(MANUAL)) == 1
 

@@ -9,7 +9,7 @@ use futures_util::future::join_all;
 use katik_core::{
     args::{Find, What},
     listing::{Line, Listing},
-    matching::Matches,
+    matching::{Count, Matches},
     passages::{Candidates, Passages, of_lines},
     reference::{Kind, Place},
     reply::Reply,
@@ -148,8 +148,11 @@ impl View {
 
 fn counts(matches: &Matches) -> String {
     let count = |(number, count)| match count {
-        1 => format!("Pattern {number}: 1 match."),
-        _ => format!("Pattern {number}: {count} matches."),
+        Count { matches, without_marks: true } => {
+            format!("Pattern {number}: 0 matches, but {matches} without its marks.")
+        }
+        Count { matches: 1, .. } => format!("Pattern {number}: 1 match."),
+        Count { matches, .. } => format!("Pattern {number}: {matches} matches."),
     };
     (1..).zip(matches.counts()).map(count).collect::<Vec<_>>().join(" ")
 }
