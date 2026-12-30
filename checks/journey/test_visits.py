@@ -155,7 +155,7 @@ def agents(web: Web, url: str) -> list[str]:
     return [request.agent for request in web.seen(url)]
 
 
-def learns(web: Web, katik: Katik, site: str, agent: str) -> bool:
+def eventually_starts_with(web: Web, katik: Katik, site: str, agent: str) -> bool:
     for _ in range(5):
         url = f"{site}/later/{len(web.requests)}"
         web[url] = only_for(agent)
@@ -174,14 +174,14 @@ def test_a_site_that_accepts_one_identity(web: Web, start: Callable[[], Katik]) 
     assert agents(web, f"{shop}/0") == ["Chrome", "Katik"]
     assert "Bread costs 3 euros" in first.open(f"{market}/0").text
     assert agents(web, f"{market}/0") == ["Chrome", "Katik"]
-    assert learns(web, first, shop, "Katik")
+    assert eventually_starts_with(web, first, shop, "Katik")
     web[f"{shop}/1"] = only_for("Katik")
     assert "Bread costs 3 euros" in second.open(f"{shop}/1").text
     assert agents(web, f"{shop}/1") == ["Katik"], "Another session starts with what worked."
     web[f"{shop}/2"] = only_for("Chrome")
     assert "Bread costs 3 euros" in second.open(f"{shop}/2").text
     assert agents(web, f"{shop}/2") == ["Katik", "Chrome"]
-    assert learns(web, second, shop, "Chrome")
+    assert eventually_starts_with(web, second, shop, "Chrome")
 
 
 def test_a_site_that_refuses_everybody(web: Web, katik: Katik) -> None:
