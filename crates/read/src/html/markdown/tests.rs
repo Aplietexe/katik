@@ -193,7 +193,6 @@ fn hidden_articles_stay_and_hidden_controls_go() {
         "Now",
     );
     check("Now<script>a</script><style>b</style><template>c</template><noscript>d</noscript>", "Now");
-    check("<noscript><p>Only this</p></noscript>", "Only this");
 }
 
 #[test]

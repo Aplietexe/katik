@@ -15,7 +15,7 @@ mod values;
 use super::Html;
 use dom_query::NodeRef;
 use katik_core::listing::Remote;
-use outline::Outline;
+use outline::{Kind, Outline};
 use page::Page;
 use serde_json::Value;
 use url::Url;
@@ -46,16 +46,12 @@ impl Html {
         let base = base.as_ref().unwrap_or(address);
         let outline = reader::read(self.document.root(), address, base);
         let menus = menus::find(&outline);
-        let mut page = Page::new();
+        let mut page = Page::default();
         page.add(&outline, 0..outline.nodes.len(), &menus);
 
         if let Some(article) = self.article_in_data(&outline) {
-            page.add_document(&article, address, base);
-        }
-        if page.is_empty() {
-            for fallback in self.elements("noscript") {
-                page.add_document(&fallback.text(), address, base);
-            }
+            let article = reader::read(Html::parse(&article).document.root(), address, base);
+            page.add(&article, 0..article.nodes.len(), &[]);
         }
         if !menus.is_empty() {
             page.rule();
@@ -63,7 +59,7 @@ impl Html {
                 page.add(&outline, *menu..outline.nodes[*menu].end, &[]);
             }
         }
-        Markdown { text: Remote::new(&page.into_text()), menus_moved: !menus.is_empty() }
+        Markdown { text: Remote::new(&page.text), menus_moved: !menus.is_empty() }
     }
 
     fn elements(&self, name: &str) -> impl Iterator<Item = NodeRef<'_>> {
@@ -99,38 +95,20 @@ impl Html {
         }
         // A line break in the data ends a paragraph.
         let article = longest.replace('\n', "<p>");
-        (!article.is_empty() && !shows(&letters(outline), &article)).then_some(article)
-    }
-}
-
-impl Page {
-    fn add_document(&mut self, html: &str, address: &Url, base: &Url) {
-        let html = Html::parse(html);
-        let outline = reader::read(html.document.root(), address, base);
-        self.add(&outline, 0..outline.nodes.len(), &[]);
+        (!article.is_empty() && !shows(outline, &article)).then_some(article)
     }
 }
 
 /// Whether most of an article is among the letters that a page shows.
-fn shows(page: &str, article: &str) -> bool {
+fn shows(page: &Outline, article: &str) -> bool {
     const SAMPLES: usize = 20;
     const LENGTH: usize = 40;
-    let article = letters_of(&Html::parse(article).document.root().text());
-    let letters: Vec<char> = article.chars().collect();
-    let step = (letters.len() / SAMPLES).max(LENGTH);
-    let samples: Vec<String> = letters.chunks(step).map(|part| part.iter().take(LENGTH).collect()).collect();
+    let letters = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let texts = page.nodes.iter().filter_map(|node| if let Kind::Text(text) = &node.kind { Some(text) } else { None });
+    let page: String = texts.map(|text| letters(text)).collect();
+    let article: Vec<char> = letters(&Html::parse(article).document.root().text()).chars().collect();
+    let step = (article.len() / SAMPLES).max(LENGTH);
+    let samples: Vec<String> = article.chunks(step).map(|part| part.iter().take(LENGTH).collect()).collect();
     let found = samples.iter().filter(|sample| page.contains(sample.as_str())).count();
     found * 5 >= samples.len() * 4
-}
-
-fn letters(outline: &Outline) -> String {
-    let texts = outline.nodes.iter().filter_map(|node| match &node.kind {
-        outline::Kind::Text(text) => Some(letters_of(text)),
-        _ => None,
-    });
-    texts.collect()
-}
-
-fn letters_of(text: &str) -> String {
-    text.chars().filter(|c| c.is_alphanumeric()).collect()
 }

@@ -10,9 +10,10 @@ const DEEPEST: usize = 16;
 /// Cells up to this length share a line when their table is only layout.
 const SHORT_CELL: usize = 200;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Gap {
     /// The next line.
+    #[default]
     Line,
     /// The next line, or an empty line if one side is running text.
     Block,
@@ -37,8 +38,9 @@ struct BlockLink {
     on_heading: bool,
 }
 
+#[derive(Default)]
 pub struct Page {
-    text: String,
+    pub text: String,
     line: Inline,
     contexts: Vec<Context>,
     /// Contexts that have lasted since the last line.
@@ -55,29 +57,6 @@ pub struct Page {
 }
 
 impl Page {
-    pub fn new() -> Self {
-        Self {
-            text: String::new(),
-            line: Inline::default(),
-            contexts: Vec::new(),
-            lasting: 0,
-            gap: Gap::Line,
-            last_prose: 0,
-            after_heading: false,
-            term: false,
-            joined: None,
-            link: None,
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.text.is_empty()
-    }
-
-    pub fn into_text(self) -> String {
-        self.text
-    }
-
     /// Adds nodes, except those in `leave_out`, which is in ascending order.
     pub fn add(&mut self, outline: &Outline, nodes: std::ops::Range<usize>, leave_out: &[usize]) {
         let mut walk = Walk::new(outline, nodes);
@@ -98,10 +77,9 @@ impl Page {
     }
 
     pub fn rule(&mut self) {
-        const RULE: &str = "---";
         self.end_line(Gap::Section);
-        if !self.is_empty() && self.text.lines().next_back() != Some(RULE) {
-            self.put([RULE], 0);
+        if !self.text.is_empty() && !self.text.ends_with("\n---\n") {
+            self.put(["---"], 0);
             self.gap = Gap::Section;
         }
     }
@@ -132,14 +110,14 @@ impl Page {
             }
             Kind::Term => self.end_line(Gap::Line),
             Kind::Definition => {
-                if std::mem::take(&mut self.term) {
+                let joins = std::mem::take(&mut self.term);
+                if joins {
                     self.line.attach(if self.line.so_far().ends_with([':', '：']) { " " } else { ": " });
                     self.joined = Some(self.line.so_far().len());
-                    self.push(Context::Indent { marker: Some(String::new()), width: 2 });
                 } else {
                     self.end_line(Gap::Line);
-                    self.push(Context::Indent { marker: None, width: 2 });
                 }
+                self.push(Context::Indent { marker: joins.then(String::new), width: 2 });
             }
             Kind::Table { .. } if table::is_data(outline, node) => {
                 self.end_line(Gap::Section);

@@ -93,7 +93,7 @@ impl Inline {
     }
 
     /// Finished Markdown that stays on one line.
-    pub fn solid(&mut self, markdown: &str) {
+    fn solid(&mut self, markdown: &str) {
         self.end_code();
         self.begin("");
         self.push_solid(markdown);
@@ -101,7 +101,7 @@ impl Inline {
     }
 
     /// Text raised or lowered against the text before it.
-    pub fn script(&mut self, text: &str, raised: bool) {
+    fn script(&mut self, text: &str, raised: bool) {
         let text = flat(text);
         if text.is_empty() {
             return;
@@ -113,15 +113,15 @@ impl Inline {
     }
 
     /// Enters something that looks separate from its neighbours.
-    pub fn enter_label(&mut self) {
+    fn enter_label(&mut self) {
         (self.edge.entered, self.edge.label) = (true, true);
     }
 
-    pub fn leave_label(&mut self) {
+    fn leave_label(&mut self) {
         (self.edge.left, self.edge.label) = (true, true);
     }
 
-    pub fn open_mark(&mut self, mark: &'static str) {
+    fn open_mark(&mut self, mark: &'static str) {
         self.edge.entered = true;
         let is_open = |open: &Open| matches!(open.wrap, Wrap::Mark(kind, _) if kind == mark);
         if self.in_code > 0 {
@@ -133,35 +133,26 @@ impl Inline {
         }
     }
 
-    pub fn close_mark(&mut self, mark: &'static str) {
+    fn close_mark(&mut self, mark: &'static str) {
         self.edge.left = true;
         if self.in_code == 0 && self.repeated.pop_if(|last| *last == mark).is_none() {
             self.close();
         }
     }
 
-    pub fn open_link(&mut self, address: &str) {
+    fn open_link(&mut self, address: &str) {
         self.end_code();
         self.open.push(Open { wrap: Wrap::Link(address.to_owned()), start: None });
     }
 
-    pub fn close_link(&mut self) {
+    fn close_link(&mut self) {
         self.end_code();
         self.close();
     }
 
-    pub fn open_code(&mut self) {
-        self.in_code += 1;
-    }
-
-    pub fn close_code(&mut self) {
-        self.end_code();
-        self.in_code -= 1;
-    }
-
     fn close(&mut self) {
-        if let Some(open) = self.open.pop() {
-            self.finish(&open);
+        if let Some(mut open) = self.open.pop() {
+            self.finish(&mut open);
         }
     }
 
@@ -184,7 +175,6 @@ impl Inline {
         let mut open = std::mem::take(&mut self.open);
         for open in open.iter_mut().rev() {
             self.finish(open);
-            open.start = None;
         }
         let line = std::mem::take(&mut self.line);
         let repeated = std::mem::take(&mut self.repeated);
@@ -242,8 +232,8 @@ impl Inline {
         self.closed = None;
     }
 
-    fn finish(&mut self, open: &Open) {
-        let Some(start) = open.start else { return };
+    fn finish(&mut self, open: &mut Open) {
+        let Some(start) = open.start.take() else { return };
         match &open.wrap {
             Wrap::Mark(_, mark) if self.starts_line() => {
                 self.line.text.pop();
@@ -346,7 +336,7 @@ pub fn write(line: &mut Inline, outline: &Outline, walk: &mut Walk<'_>, step: &S
             }
             Kind::Code => {
                 line.enter_label();
-                line.open_code();
+                line.in_code += 1;
             }
             Kind::Script { raised } => {
                 if let Some(text) = outline.plain(*node) {
@@ -365,7 +355,8 @@ pub fn write(line: &mut Inline, outline: &Outline, walk: &mut Walk<'_>, step: &S
                 line.leave_label();
             }
             Kind::Code => {
-                line.close_code();
+                line.end_code();
+                line.in_code -= 1;
                 line.leave_label();
             }
             _ => return false,
