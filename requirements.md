@@ -171,7 +171,7 @@ Calls in the same session share a download when they need the same copy. On canc
 - Connect only to public destinations. Block access to this computer and its local network, including through redirects and requests a page starts. If this prevents opening the requested page, return a safety error for that input. Explain which destination Katik blocked and omit the [failure fields](#failed-visits).
 - Leave personal profiles and logins alone. Cookies last one visit, except those a site sets while Katik passes its check, since nothing tells which of them the check needs. Reuse those only on the same host until the session ends.
 - Send each key only to its provider and keep credentials out of replies. Katik sends fetched text to an external model only for a `web_find` question.
-- Keep files private to the owner. At the session's storage limit of 256 MiB, remove the least recently used copies and their references together. The copy in use stays even if it's larger. Delete session files on exit and clean up abandoned sessions on the next start.
+- Keep files private to the owner. If a session holds more than 256 MiB when a download starts, remove the least recently used copies and their references together. Delete session files on exit and clean up abandoned sessions on the next start.
 - Keep credentials, URLs, page text and searches out of logs. Remember what worked without keeping a browsing history.
 
 ### Investigating possible mistakes

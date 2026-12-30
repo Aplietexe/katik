@@ -175,8 +175,4 @@ impl Session {
         lock(&self.shelf).library.add(copy, saved.clone());
         Ok(saved)
     }
-
-    pub fn grow(&self, copy: CopyId) {
-        lock(&self.shelf).library.grow(copy);
-    }
 }

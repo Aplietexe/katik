@@ -147,13 +147,15 @@ def test_a_preference_lasts_30_days(web: Web, start: Callable[..., Katik], tmp_p
 
 
 def test_the_oldest_copies_make_room(web: Web, katik: Katik) -> None:
-    size = 60 << 20
-    urls = [f"http://files.example.org/{number}.bin" for number in range(5)]
+    urls = [f"http://files.example.org/{number}.bin" for number in range(4)]
     for number, url in enumerate(urls):
-        web[url] = answer(bytes([number, 0xFF]) * (size // 2), kind="application/octet-stream")
-    pages = [katik.open(url) for url in urls[:4]]
-    katik.open(pages[0].reference)
-    pages.append(katik.open(urls[4]))
+        web[url] = answer(bytes([number, 0xFF]) * (35 << 20), kind="application/octet-stream")
+    pages = katik.open_all(*urls)
+    assert all(page.saved and page.saved.exists() for page in pages), "A call gets every file it asks for."
+    for number in (2, 3, 0):
+        assert not katik.open(pages[number].reference).error
+    web[GAUGE] = answer(reading(1))
+    assert "Reading number 1" in katik.open(GAUGE).text
     assert sum(file.stat().st_size for file in katik.files()) <= 256 << 20
     for number, page in enumerate(pages):
         assert page.saved

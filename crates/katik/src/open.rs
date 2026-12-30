@@ -140,7 +140,7 @@ async fn view(session: &Session, opened: Opened, format: Format) -> Result<View,
         (Format::Image, Some(_)) if saved.failure.is_some() => view,
         (Format::Image, Some(original)) => match original.kind.kind {
             Kind::Image => view.auto(place).await,
-            Kind::Pdf => view.drawn(original, session, place).await,
+            Kind::Pdf => view.drawn(original, place).await,
             _ => {
                 let copy = saved.at(Place::Start);
                 return Err(mistake(format_args!(
@@ -212,7 +212,7 @@ impl View {
         }
     }
 
-    async fn drawn(mut self, original: &Original, session: &Session, place: Place) -> Self {
+    async fn drawn(mut self, original: &Original, place: Place) -> Self {
         let saved = self.saved.clone();
         let text = saved.text.as_ref().ok();
         let count = text.and_then(|text| text.part_of(text.total()));
@@ -237,7 +237,6 @@ impl View {
         };
         match drawing.await {
             Ok((page, file, image)) => {
-                session.grow(saved.copy);
                 self.words.push(match count {
                     Some(count) => format!("Page {page} of {count}."),
                     None => format!("Page {page}."),

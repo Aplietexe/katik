@@ -67,6 +67,7 @@ impl<T> Library<T> {
                 return Answer::Join(*copy);
             }
         }
+        self.make_room();
         let copy = self.next_id(Kind::Page);
         self.running_urls.insert(copy, url.to_owned());
         Answer::Start(copy)
@@ -94,7 +95,7 @@ impl<T> Library<T> {
 
     pub fn add(&mut self, copy: CopyId, content: T) {
         self.copies.insert(copy, Entry { content, last_use: 0 });
-        self.grow(copy);
+        self.touch(copy);
     }
 
     pub fn get(&mut self, copy: CopyId) -> Option<&T> {
@@ -102,12 +103,11 @@ impl<T> Library<T> {
         self.copies.get(&copy).map(|entry| &entry.content)
     }
 
-    /// Makes room for the files of a copy. Call it after adding one. The least recently used copies go first, but never
-    /// this one, even if it's over the limit alone.
-    pub fn grow(&mut self, copy: CopyId) {
-        self.touch(copy);
+    /// Frees space before a download. A call can then name several large files, and all of them are there when it answers.
+    /// The least recently used copies go first.
+    fn make_room(&mut self) {
         let bytes = |entry: &Entry<T>| (self.bytes_of)(&entry.content);
-        while self.copies.len() > 1 && self.copies.values().map(bytes).sum::<u64>() > self.most_bytes {
+        while self.copies.values().map(bytes).sum::<u64>() > self.most_bytes {
             let oldest = self.copies.iter().min_by_key(|(_, entry)| entry.last_use).map(|(copy, _)| *copy);
             oldest.and_then(|copy| self.copies.remove(&copy));
         }
@@ -131,10 +131,7 @@ impl Current {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-    use std::{
-        cell::Cell,
-        collections::{HashMap, HashSet},
-    };
+    use std::collections::{HashMap, HashSet};
 
     #[derive(Clone, Debug)]
     enum Act {
@@ -212,6 +209,8 @@ mod tests {
                             Answer::Start(copy) => {
                                 prop_assert!(copy.number > started, "numbers are never reused");
                                 started = copy.number;
+                                let kept: u64 = library.copies.keys().map(|copy| facts[copy].1).sum();
+                                prop_assert!(kept <= 100, "{kept} bytes are left before a download");
                                 prop_assert!(refresh || best.is_none() && running.iter().all(|(u, _)| *u != url));
                                 running.push((url, copy));
                             }
@@ -223,7 +222,7 @@ mod tests {
                         library.finish(copy, ending, fact.clone(), now);
                         facts.insert(copy, fact);
                         history.finished.push((url, copy, ending, now));
-                        prop_assert!(library.get(copy).is_some(), "the newest copy is never evicted");
+                        prop_assert!(library.get(copy).is_some(), "a copy stays until the next download");
                     }
                     Act::Abandon { which } if !running.is_empty() => {
                         library.abandon(running.remove(which % running.len()).1);
@@ -244,8 +243,6 @@ mod tests {
                     Act::Wait { minutes } => now += Duration::from_secs(60 * minutes),
                     _ => {}
                 }
-                let kept: Vec<u64> = library.copies.keys().map(|copy| facts[copy].1).collect();
-                prop_assert!(kept.len() == 1 || kept.iter().sum::<u64>() <= 100);
             }
         }
     }
@@ -281,15 +278,13 @@ mod tests {
 
     #[test]
     fn the_least_recently_used_copy_goes_first() {
-        let mut library = Library::new(10, Cell::get);
+        let mut library = Library::new(10, |bytes| *bytes);
         let copies = [(); 3].map(|()| library.next_id(Kind::Search));
-        library.add(copies[0], Cell::new(4));
-        library.add(copies[1], Cell::new(4));
+        for copy in copies {
+            library.add(copy, 4);
+        }
         library.get(copies[0]);
-        library.add(copies[2], Cell::new(4));
+        start(&mut library, false, Now::ZERO);
         assert_eq!(copies.map(|copy| library.get(copy).is_some()), [true, false, true]);
-        library.get(copies[2]).expect("the last copy").set(7);
-        library.grow(copies[2]);
-        assert_eq!(copies.map(|copy| library.get(copy).is_some()), [false, false, true]);
     }
 }
