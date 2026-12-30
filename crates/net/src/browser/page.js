@@ -1,0 +1,203 @@
+// Runs in front of every document's own scripts. Tells Katik what the page is still up to, and answers questions about
+// the browser like the identity that makes its requests.
+((name, identity) => {
+  const { apply } = Reflect;
+  const setTimeout = window.setTimeout.bind(window);
+  // A proxy looks like the function behind it, except in text.
+  const behind = new WeakMap();
+  const cover = (original, instead) => {
+    const proxy = new Proxy(original, instead);
+    behind.set(proxy, original);
+    return proxy;
+  };
+  const replace = (object, key, apply) => {
+    object[key] = cover(object[key], { apply });
+  };
+  replace(Function.prototype, "toString", (original, self, args) => apply(original, behind.get(self) || self, args));
+
+  // News is a change to the page or an answer from the network. A timer that has run since the last news without
+  // causing any is only waiting for something that nothing else is going to bring.
+  let changes = 0;
+  let news = 0;
+  let answers = 0;
+  const observer = new MutationObserver(note);
+  function note(records) {
+    if (records.length) {
+      changes++;
+      news++;
+    }
+  }
+  const observe = root => observer.observe(root, { childList: true, characterData: true, subtree: true });
+  let observed = false;
+
+  const shadows = new WeakMap();
+  replace(Element.prototype, "attachShadow", (original, host, args) => {
+    const shadow = apply(original, host, args);
+    shadows.set(host, shadow);
+    observe(shadow);
+    return shadow;
+  });
+
+  // The browser runs an idle callback only at its deadline. Chrome runs it once the page is idle.
+  replace(window, "requestIdleCallback", (original, self, [callback]) => apply(original, self, [callback, { timeout: 1 }]));
+
+  const timers = new Map();
+  // The timer whose task is running. A timer that it sets carries on its work.
+  let running = null;
+  const watch = (set, clear, delay, repeats) => {
+    replace(window, set, (original, self, args) => {
+      const [callback, ...rest] = args;
+      if (typeof callback !== "function") return apply(original, self, args);
+      const wait = delay(rest[0]);
+      const timer = { due: performance.now() + wait, ran: running ? running.ran : -1 };
+      const id = apply(original, self, [
+        function (...values) {
+          if (repeats) timer.due = performance.now() + wait;
+          else timers.delete(id);
+          timer.ran = news;
+          running = timer;
+          // After this task and its promises.
+          setTimeout(() => {
+            if (running === timer) running = null;
+          });
+          return apply(callback, this, values);
+        },
+        ...rest,
+      ]);
+      timers.set(id, timer);
+      return id;
+    });
+    replace(window, clear, (original, self, args) => {
+      timers.delete(args[0]);
+      return apply(original, self, args);
+    });
+  };
+  const given = delay => Math.max(0, +delay || 0);
+  watch("setTimeout", "clearTimeout", given, false);
+  watch("setInterval", "clearInterval", given, true);
+  watch("requestAnimationFrame", "cancelAnimationFrame", () => 0, false);
+  watch("requestIdleCallback", "cancelIdleCallback", () => 0, false);
+
+  // Workers that haven't answered yet, and connections that haven't failed yet. How long they take is anyone's guess.
+  const silent = new Set();
+  const follow = (kind, answers) => {
+    window[kind] = cover(window[kind], {
+      construct(original, args, target) {
+        const other = Reflect.construct(original, args, target);
+        silent.add(other);
+        for (const answer of answers) {
+          other.addEventListener(answer, () => {
+            silent.delete(other);
+            news++;
+          });
+        }
+        return other;
+      },
+    });
+  };
+  follow("Worker", ["message", "error"]);
+  follow("WebSocket", ["error"]);
+  replace(Worker.prototype, "postMessage", (original, worker, args) => {
+    silent.add(worker);
+    return apply(original, worker, args);
+  });
+  replace(Worker.prototype, "terminate", (original, worker, args) => {
+    silent.delete(worker);
+    return apply(original, worker, args);
+  });
+
+  // Lets the browser do something else first. Unlike a timer, this is never held back.
+  const { port1, port2 } = new MessageChannel();
+  const turns = [];
+  port1.onmessage = () => turns.shift()();
+  const turn = () =>
+    new Promise(resolve => {
+      turns.push(resolve);
+      port2.postMessage(0);
+    });
+
+  // Resolves once the page has nothing to do at once. `total` counts the answers it has received so far. The browser
+  // hands over an answer one turn after the last command, and what the page does with it can take another.
+  const look = async total => {
+    for (let quick = 0; quick < 3; ) {
+      const start = performance.now();
+      await turn();
+      quick = performance.now() - start < 2 ? quick + 1 : 0;
+    }
+    // Observing a long document while it's being parsed takes longer than the parsing itself.
+    if (!observed || total !== answers) {
+      answers = total;
+      news++;
+    }
+    if (!observed) observe(document);
+    observed = true;
+    note(observer.takeRecords());
+    const now = performance.now();
+    const waits = [...timers.values()].filter(timer => timer.ran !== news).map(timer => Math.max(0, Math.ceil(timer.due - now)));
+    if (silent.size) waits.push(100);
+    return { changes, waits };
+  };
+
+  const inert = document.implementation.createHTMLDocument("");
+  const escape = text => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const read = () => {
+    const shadow = host => host.shadowRoot || shadows.get(host);
+    // Every element with a shadow tree, a slot or a noscript somewhere below it. The browser can write out the others.
+    const special = new Set();
+    const mark = node => {
+      for (; node && !special.has(node); node = node.parentNode || node.host) special.add(node);
+    };
+    const search = root => {
+      for (const element of root.querySelectorAll("*")) {
+        // Scripts did run.
+        if (element.localName === "noscript") mark(element);
+        const inside = shadow(element);
+        if (inside) {
+          mark(element);
+          for (const slot of inside.querySelectorAll("slot")) mark(slot);
+          search(inside);
+        }
+      }
+    };
+    search(document);
+    const write = node => {
+      if (node.nodeType === Node.TEXT_NODE) return escape(node.data);
+      if (node.nodeType !== Node.ELEMENT_NODE) return "";
+      if (!special.has(node)) return node.outerHTML;
+      if (node.localName === "noscript") return "";
+      let children = (shadow(node) || node).childNodes;
+      if (node.localName === "slot") {
+        const assigned = node.assignedNodes();
+        return [...(assigned.length ? assigned : children)].map(write).join("");
+      }
+      const tag = inert.importNode(node, false).outerHTML;
+      const end = tag.lastIndexOf("</");
+      return tag.slice(0, end) + [...children].map(write).join("") + tag.slice(end);
+    };
+    const root = document.documentElement;
+    return { html: root ? "<!DOCTYPE html>" + write(root) : "", address: location.href };
+  };
+  Object.defineProperty(window, name, { value: { look, read } });
+
+  const tell = (object, key, value) => {
+    const { get, ...rest } = Object.getOwnPropertyDescriptor(object, key);
+    Object.defineProperty(object, key, { ...rest, get: cover(get, { apply: () => value }) });
+  };
+  const { brands, versions, ...plain } = identity;
+  for (const key in plain) tell(Navigator.prototype, key, plain[key]);
+  if (!brands) return tell(Navigator.prototype, "userAgentData", undefined);
+  const data = Object.getPrototypeOf(navigator.userAgentData);
+  const known = { brands, fullVersionList: versions, uaFullVersion: versions[0].version };
+  const correct = values => {
+    for (const key in values) if (key in known) values[key] = known[key];
+    return values;
+  };
+  tell(data, "brands", brands);
+  replace(data, "toJSON", (original, self, args) => correct(apply(original, self, args)));
+  // The browser tells all it knows. Chrome tells what the page asks for.
+  replace(data, "getHighEntropyValues", async (original, self, args) => {
+    const wanted = new Set(["brands", "mobile", "platform", ...args[0]]);
+    const told = Object.entries(correct(await apply(original, self, args)));
+    return Object.fromEntries(told.filter(([key]) => wanted.has(key)));
+  });
+})

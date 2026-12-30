@@ -16,7 +16,7 @@ case "${1-}" in
     wait $!
     ;;
 chrome)
-    cargo build --quiet --package katik-net --example send
+    cargo build --quiet --package katik-net --example send --example render
     python checks/chrome/world.py
     ;;
 journey | pages | reach)
