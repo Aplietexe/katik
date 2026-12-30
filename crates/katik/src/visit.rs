@@ -393,15 +393,16 @@ async fn read_pdf(saved: &mut Saved, until: Instant) {
     let Some(original) = &saved.original else { return };
     saved.text = match tokio::time::timeout_at(until, pdf::text(&original.file)).await {
         Ok(Ok(pdf)) => {
-            let (listing, bare) = reading::pages(&pdf);
-            if let Some(first) = bare.first().and_then(|page| std::num::NonZeroUsize::new(*page)) {
-                let (verb, which) = if bare.len() == 1 { ("has", "it") } else { ("have", "one") };
+            let sparse = pdf.sparse_pages();
+            if let Some(first) = sparse.first().and_then(|page| std::num::NonZeroUsize::new(*page)) {
+                let (verb, which) = if sparse.len() == 1 { ("has", "it") } else { ("have", "one") };
                 saved.notes.push(format!(
                     "{} {verb} little text. Open {} with format image to see {which}.",
-                    reading::name_pages(&bare),
+                    reading::name_pages(&sparse),
                     saved.at(Place::PdfPage(first))
                 ));
             }
+            let listing = reading::pages(&pdf);
             saved.title = pdf.title;
             Ok(listing)
         }

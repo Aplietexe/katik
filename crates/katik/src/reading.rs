@@ -91,16 +91,14 @@ fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Render
             let sent = decode(&response.body, content_type, false);
             let finding = judge(Body::Text(&sent));
             let converted = match kind.kind {
-                Kind::Json => json::indent(&sent),
+                Kind::Json => json::indent(&sent).map(|text| Listing::site(&Remote::new(&text))),
                 Kind::Notebook => notebook::cells(&sent),
-                _ => Some(sent.clone()),
+                _ => Some(Listing::site(&Remote::new(&sent))),
             };
-            match (kind.kind, &converted) {
-                (_, None) => notes.push(format!("Katik couldn't read this {}, so here it is as sent.", kind.name)),
-                (Kind::Notebook, _) => notes.push("Outputs are left out. Set format to raw to see them.".into()),
-                _ => {}
+            if converted.is_none() {
+                notes.push(format!("Katik couldn't read this {}, so here it is as sent.", kind.name));
             }
-            let text = has_text(&finding).then(|| Listing::site(&Remote::new(&converted.unwrap_or(sent))));
+            let text = has_text(&finding).then(|| converted.unwrap_or_else(|| Listing::site(&Remote::new(&sent))));
             (finding, text.ok_or(NOTHING.into()))
         }
         Kind::Pdf | Kind::Image | Kind::Other => {
@@ -124,22 +122,15 @@ fn has_text(finding: &Finding) -> bool {
     }
 }
 
-/// A page with fewer letters than this may be a scan.
-const LITTLE: usize = 100;
-
-/// The text of a PDF by page, and which pages are better seen as an image.
-pub fn pages(pdf: &Pdf) -> (Listing, Vec<usize>) {
+/// The text of a PDF by page.
+pub fn pages(pdf: &Pdf) -> Listing {
     let mut listing = Listing::default();
-    let mut bare = Vec::new();
     for (number, page) in (1..).zip(&pdf.pages) {
         listing.start_part();
         listing.push_katik(&format!("Page {number}"));
         listing.push_site(page);
-        if page.unmarked().chars().filter(|c| !c.is_whitespace()).take(LITTLE).count() < LITTLE {
-            bare.push(number);
-        }
     }
-    (listing, bare)
+    listing
 }
 
 /// Numbers such as "Page 3", "Pages 3 and 9" or "Pages 1 to 40 and 52", without a final verb.
@@ -177,13 +168,5 @@ mod tests {
         ] {
             assert_eq!(name_pages(numbers), words);
         }
-    }
-
-    #[test]
-    fn pages_with_little_text_are_named() {
-        let page = |text: &str| Remote::new(text);
-        let pages = pages(&Pdf { title: None, pages: vec![page(&"word ".repeat(40)), page(" 2\n"), page("")] });
-        assert_eq!(pages.1, [2, 3]);
-        assert_eq!([1, 2, 3].map(|number| pages.0.part_start(number)), [Some(1), Some(3), Some(5)]);
     }
 }
