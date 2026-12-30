@@ -33,19 +33,31 @@ In the area you're changing, remove code, tests, limits and compatibility layers
 
 Follow the global `verification` skill to keep feedback fast and judge the shipped program independently on real inputs. Keep exploratory harnesses, planted bugs and scripts that recreate them out of Git.
 
+Run Linux builds, lint and the checks below on Heaven with `hvn`. Follow the global `heaven` skill for uploads and sandbox management. Keep editing, Git and light checks local.
+
 | Command | When to run | Checks |
 |---|---|---|
 | `./check` | While editing | Lint, types and program logic on controlled inputs |
 | `./check journey` | Before merging | Installed program over MCP against controlled sites and providers on Linux |
-| `./check pages` | After changes to detection or extraction, and before release | Private saved pages on the owner's computer |
+| `./check pages` | After changes to detection or extraction, and before release | Offline replay of saved public pages |
 | `./check chrome` | After browser or HTTP client changes, and before release | What a site sees compared with real Chrome |
-| `./check reach` | After changes affecting which pages open, and before release | Live visits from the owner's connection, under the [rules for sweeps](#when-to-ask-the-owner) |
+| `./check reach` | After changes affecting which pages open, and before release | Live visits through the owner's connection, under the [rules for sweeps](#when-to-ask-the-owner) |
 
-Run heavy Linux builds, lint and offline checks on Heaven with the global `heaven` skill and `hvn`. Use a Medium sandbox for parallel Rust builds or browser tests. Keep editing, Git, light checks and all private data local, including profiles, credentials, saved pages and search history.
+Give each worker a fork of the stopped Medium sandbox `katik-linux` and reuse it across edits. Workers check the paths they change. One agent runs the slow suites on the combined changes.
+
+Keep saved pages and research URL lists outside Git. On Heaven they live in `/work/katik-checks`.
+
+For `reach`, build on the fork first. From WSL, run the check as the sandbox's `reach` user so web requests go through the owner's connection.
+
+```sh
+~/code/webgrab/scripts/from-home "$sandbox" 'cd /work/katik && runuser -u reach -- ./check reach'
+```
+
+Verify that both HTTP and browser visits use the owner's public IP. Coordinate visits to the same site across forks because they share that IP.
 
 ### Release platforms
 
-Try the installed tools in all four clients on the owner's computers.
+Try the installed tools in all four clients on the owner's computers. Measure latency there since the tunnel adds delay. Check native DNS and IPv6 there too because the tunnel carries IPv4 TCP traffic and uses the VM's resolver.
 
 - Check Ubuntu 22.04 separately because builds from newer systems can fail to start there. Confirm that Windows can launch Katik in WSL and read the files it saves.
 - On Linux and native macOS, verify that neither HTTP nor the browser can reach private destinations, including through redirects and requests a page starts. Confirm that the same listener records a known connection before trusting an empty log.
@@ -73,6 +85,6 @@ By default (`full-stop`), finish implementation, checks and review, then open th
 
 Make routine choices yourself, including dependencies, check commands and code organization. If an action would still affect the owner after they reject the PR, ask first unless they requested it. Otherwise keep working until you're done or blocked.
 
-A few visits to public pages are routine. Ask before an unrequested full sweep because sites may block the owner's connection. The same rule applies to spending search or model API credit, incurring charges beyond normal use of dev tools, uploading private collections or editing live MCP registrations or user settings.
+A few visits to public pages are routine. Ask before an unrequested full sweep because sites may block the owner's connection. The same rule applies to spending search or model API credit, incurring charges beyond normal use of dev tools, uploading private collections to services other than Heaven or editing live MCP registrations or user settings.
 
 Keep working when you need to propose an assumption, change requirements beyond the request, edit policy here or settle a major ambiguity. Choose the simplest design and record user-visible decisions in the requirements. Finish checks and review, put a direct question for each pending decision at the top of the PR description and wait for approval before merging, even under `full-send`.
