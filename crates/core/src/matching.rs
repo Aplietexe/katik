@@ -394,8 +394,7 @@ mod tests {
     fn katik_lines_are_no_text_and_split_no_phrase() {
         let mut listing = Listing::default();
         for page in ["first half", "second half"] {
-            listing.start_part();
-            listing.push_katik("Page");
+            listing.start_part("Page");
             listing.push_site(&Remote::new(page));
         }
         let found = Matches::new(&listing, &["half second".into(), "page".into()]);

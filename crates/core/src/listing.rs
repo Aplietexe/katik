@@ -76,9 +76,10 @@ impl Listing {
         self.own.push(self.total());
     }
 
-    /// The next line pushed starts another PDF page or search result.
-    pub fn start_part(&mut self) {
-        self.parts.push(self.total() + 1);
+    /// Starts another PDF page or search result with a line of Katik's.
+    pub fn start_part(&mut self, heading: &str) {
+        self.push_katik(heading);
+        self.parts.push(self.total());
     }
 
     pub fn total(&self) -> usize {
@@ -97,8 +98,7 @@ impl Listing {
 
     /// The first line of PDF page or search result `part`.
     pub fn part_start(&self, part: usize) -> Option<usize> {
-        let line = *self.parts.get(part.checked_sub(1)?)?;
-        (line <= self.total()).then_some(line)
+        self.parts.get(part.checked_sub(1)?).copied()
     }
 
     /// The PDF page or search result that contains a line.
@@ -145,8 +145,7 @@ mod tests {
     fn parts_and_own_lines_keep_their_numbers() {
         let mut listing = Listing::default();
         for page in ["one\ntwo\n", "", "\nfour"] {
-            listing.start_part();
-            listing.push_katik("Page");
+            listing.start_part("Page");
             listing.push_site(&Remote::new(page));
         }
         // 1 Page, 2 one, 3 two, 4 Page, 5 Page, 6 empty, 7 four

@@ -1,21 +1,22 @@
 //! One visit, from the request to a saved copy.
 
 use crate::{
-    notes::{Notes, Suspicion},
+    directory::Directory,
+    lock,
+    notes::Notes,
     paths::Shown,
     reading::{self, Reading, Request, read},
-    saved::{Failed, Files, Original, Outcome, Saved},
+    saved::{Files, Original, Saved, explain, name},
 };
 use katik_core::{
     judge::{End, Finding, Hope, judge_silence},
-    library::Ending,
-    listing::Remote,
     reference::{CopyId, Place, Session},
-    route::{Identity, Method, Route, Step, USUAL},
+    reply::Reply,
+    route::{self, Identity, Method, USUAL},
     verdict::{Cause, Evidence, Failure, Reason, Stage},
 };
 use katik_net::{
-    browser::Browser,
+    browser::{Browser, Rendered},
     cookies::{Cookie, Cookies},
     document::{self, Document},
     http::{Http, NoResponse},
@@ -24,11 +25,12 @@ use katik_read::{kind::Kind, pdf};
 use std::{
     collections::HashMap,
     io,
+    num::NonZeroUsize,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex},
     time::SystemTime,
 };
-use tokio::{sync::Semaphore, time::Instant};
+use tokio::{sync::Semaphore, task::block_in_place, time::Instant};
 use url::Url;
 
 /// How many visits one host gets at the same time.
@@ -47,26 +49,7 @@ pub struct Visitor {
     /// By host.
     turns: Mutex<HashMap<String, Arc<Semaphore>>>,
     /// By host, the cookies of a check that the browser passed as Chrome.
-    passes: Mutex<HashMap<String, Cookies>>,
-}
-
-pub enum Visited {
-    Saved {
-        saved: Arc<Saved>,
-        ending: Ending,
-        bytes: u64,
-    },
-    /// There is nothing to save.
-    Failed(Arc<Failed>),
-    /// The destination isn't public.
-    Blocked(Remote),
-}
-
-/// What later visits can learn from this one.
-#[derive(Debug, Default)]
-pub struct Lesson {
-    worked: Option<(Url, Method)>,
-    late_block: Option<Url>,
+    passes: Mutex<HashMap<String, Vec<Cookie>>>,
 }
 
 /// One way of opening the page, and what came of it.
@@ -79,28 +62,15 @@ struct Attempt {
 }
 
 struct Arrived {
-    document: Arc<Document>,
+    document: Document,
     reading: Reading,
     /// The page after its scripts ran.
     rendered: Option<String>,
 }
 
-/// What one identity holds during a visit.
-#[derive(Default)]
-struct Guest {
-    cookies: Cookies,
-    fetched: Option<Arc<Document>>,
-}
-
 impl Visitor {
-    pub fn new(
-        session: Session,
-        directory: PathBuf,
-        shown: Shown,
-        http: Http,
-        browser: Browser,
-        notes: Option<Notes>,
-    ) -> Self {
+    pub fn new(directory: &Directory, shown: Shown, http: Http, browser: Browser, notes: Option<Notes>) -> Self {
+        let (session, directory) = (directory.session, directory.path.clone());
         let (notes, turns, passes) = (notes.map(Arc::new), Mutex::default(), Mutex::default());
         let visitor = Self { session, directory, shown, http, browser, notes, turns, passes };
         visitor.with_notes(|notes| notes.forget(SystemTime::now()));
@@ -111,47 +81,40 @@ impl Visitor {
         Files::new(self.directory.clone(), copy, self.shown.clone())
     }
 
-    pub async fn visit(&self, copy: CopyId, url: &Url, until: Instant) -> (Visited, Lesson) {
-        if let Some(file) = raw_file(url) {
-            let request = Request { url: &file, source_file: true };
-            if let (Ok(attempt), lesson) = self.reach(&request, until).await
-                && matches!(attempt.finding, Finding::Readable { .. })
-                && attempt.arrived.as_ref().is_some_and(|arrived| arrived.document.response.status == 200)
-            {
-                return (self.save(copy, attempt, until).await, lesson);
-            }
+    /// The error is a complete reply about a visit that saved nothing.
+    pub async fn visit(&self, copy: CopyId, url: &Url, until: Instant) -> Result<Arc<Saved>, Reply> {
+        if let Some(file) = raw_file(url)
+            && let Ok(attempt) = self.reach(&Request { url: &file, source_file: true }, until).await
+            && matches!(attempt.finding, Finding::Readable { .. })
+            && attempt.arrived.as_ref().is_some_and(|arrived| arrived.document.response.status == 200)
+        {
+            return self.save(copy, attempt, until).await;
         }
-        let (reached, lesson) = self.reach(&Request { url, source_file: false }, until).await;
-        let visited = match reached {
-            Ok(attempt) => self.save(copy, attempt, until).await,
-            Err(destination) => Visited::Blocked(destination),
-        };
-        (visited, lesson)
+        let attempt = self.reach(&Request { url, source_file: false }, until).await?;
+        self.save(copy, attempt, until).await
     }
 
-    /// Tries one method after another and returns the attempt to report, or the destination that isn't public.
-    async fn reach(&self, request: &Request<'_>, until: Instant) -> (Result<Attempt, Remote>, Lesson) {
-        let mut lesson = Lesson::default();
+    /// Tries one method after another and returns the attempt to report.
+    async fn reach(&self, request: &Request<'_>, until: Instant) -> Result<Attempt, Reply> {
         let turns = self.turns(request.url);
         let Ok(Ok(_turn)) = tokio::time::timeout_at(until, turns.acquire()).await else {
             let failure = timeout(Stage::Connection, "Other visits to this host took all the time.");
-            let finding = Finding::Failed(failure, Hope::default());
-            return (Ok(Attempt { method: USUAL, address: request.url.clone(), finding, arrived: None }), lesson);
+            return Err(explain(&failure, Some(1), None, Some(request.url)));
         };
         let passes = lock(&self.passes).clone();
         let passed = |url: &Url| url.host_str().is_some_and(|host| passes.contains_key(host));
-        let mut cookies = Cookies::default();
-        passes.values().flat_map(Cookies::all).for_each(|cookie| cookies.put(cookie.clone()));
-        let mut guests = HashMap::from([(Identity::Chrome, Guest { cookies, fetched: None })]);
-        let known = self.notes.as_ref().and_then(|notes| notes.known(request.url, SystemTime::now()));
-        let (mut route, mut method) = Route::start(known, passed(request.url));
-        let mut attempts: Vec<Attempt> = Vec::new();
+        let mut chrome = Cookies::default();
+        passes.values().flatten().for_each(|cookie| chrome.put(cookie.clone()));
+        let mut cookies = HashMap::from([(Identity::Chrome, chrome)]);
+
+        let noted = self.notes.as_ref().and_then(|notes| notes.known(request.url, SystemTime::now()));
+        // The cookies of a passed check belong to Chrome.
+        let known = noted.filter(|_| !passed(request.url)).unwrap_or(USUAL);
+        let mut method = Method { browser: false, ..known };
+        let mut tried: Vec<Attempt> = Vec::new();
         let reported = loop {
-            let guest = guests.entry(method.identity).or_default();
-            let attempt = match self.attempt(method, request, guest, until).await {
-                Ok(attempt) => attempt,
-                Err(destination) => return (Err(destination), lesson),
-            };
+            let cookies = cookies.entry(method.identity).or_default();
+            let attempt = self.attempt(method, request, &tried, cookies, until).await?;
             if method == USUAL && reason(&attempt.finding) == Some(Reason::Check) {
                 // They no longer help, wherever the check stands.
                 let mut passes = lock(&self.passes);
@@ -159,68 +122,78 @@ impl Visitor {
                     passes.remove(url.host_str().unwrap_or_default());
                 }
             }
-            let step = route.next(&attempt.finding, Instant::now() >= until);
-            attempts.push(attempt);
-            match step {
-                Step::Try(next) => method = next,
-                Step::Finish(method) => break method,
+            tried.push(attempt);
+            let findings: Vec<_> = tried.iter().map(|attempt| (attempt.method, &attempt.finding)).collect();
+            match route::next(known, &findings).filter(|_| Instant::now() < until) {
+                Some(next) => method = next,
+                None => break route::most_telling(&findings),
             }
         };
 
-        let found = |method| attempts.iter().find(|attempt| attempt.method == method).and_then(|a| reason(&a.finding));
-        let fetch = Method { browser: false, ..reported };
-        let late = |identity| {
+        let found = |method| tried.iter().find(|attempt| attempt.method == method).and_then(|a| reason(&a.finding));
+        let late_block = |identity| {
             found(Method { identity, browser: false }) == Some(Reason::Empty)
                 && found(Method { identity, browser: true }).is_some_and(denies)
         };
-        if late(Identity::Chrome) || late(Identity::Katik) {
-            lesson.late_block = Some(request.url.clone());
+        if late_block(Identity::Chrome) || late_block(Identity::Katik) {
+            self.suspect(request.url, "late block");
         }
-        let checked = found(fetch) == Some(Reason::Check);
-        let position = attempts.iter().position(|attempt| attempt.method == reported).unwrap_or_default();
-        let attempt = attempts.swap_remove(position);
+        let method = tried[reported].method;
+        let checked = found(Method { browser: false, ..method }) == Some(Reason::Check);
+        let attempt = tried.swap_remove(reported);
         if matches!(attempt.finding, Finding::Readable { .. })
             && attempt.arrived.as_ref().is_some_and(|arrived| arrived.document.response.end == End::Complete)
         {
             // With the cookies of a passed check, a plain visit says nothing about the next session.
-            if (known.is_some() || reported != USUAL) && !passed(&attempt.address) {
-                lesson.worked = Some((request.url.clone(), reported));
+            if (noted.is_some() || method != USUAL) && !passed(&attempt.address) {
+                let url = request.url.clone();
+                self.with_notes(move |notes| notes.learn(&url, method, SystemTime::now()));
             }
-            if checked && reported.identity == Identity::Chrome {
+            if checked && method.identity == Identity::Chrome {
                 let host = attempt.address.host_str().unwrap_or_default();
-                let cookies = guests.remove(&Identity::Chrome).unwrap_or_default().cookies;
-                lock(&self.passes).insert(host.to_owned(), only_for(host, &cookies));
+                lock(&self.passes).insert(host.to_owned(), only_for(host, &cookies[&Identity::Chrome]));
             }
         }
-        (Ok(attempt), lesson)
+        Ok(attempt)
     }
 
-    /// `Err` holds the destination that isn't public.
+    /// The browser runs the scripts of the document that the same identity fetched before.
     async fn attempt(
         &self,
         method: Method,
         request: &Request<'_>,
-        guest: &mut Guest,
+        tried: &[Attempt],
+        cookies: &mut Cookies,
         until: Instant,
-    ) -> Result<Attempt, Remote> {
-        let arrived = match (&guest.fetched, method.browser) {
-            (Some(document), true) => {
-                self.render(method.identity, request, document.clone(), &mut guest.cookies, until).await
-            }
-            _ => {
-                let fetched =
-                    document::fetch(&self.http, method.identity, request.url, &mut guest.cookies, until).await;
-                fetched.map(|document| {
-                    let document = Arc::new(document);
-                    guest.fetched = Some(document.clone());
-                    let reading = tokio::task::block_in_place(|| read(request, &document, None));
-                    Arrived { document, reading, rendered: None }
+    ) -> Result<Attempt, Reply> {
+        let fetched = tried.iter().find(|attempt| attempt.method == Method { browser: false, ..method });
+        let arrived = match fetched.and_then(|attempt| attempt.arrived.as_ref()) {
+            None => document::fetch(&self.http, method.identity, request.url, cookies, until).await.map(|document| {
+                let (finding, reading) = block_in_place(|| read(request, &document, None));
+                (finding, Arrived { document, reading, rendered: None })
+            }),
+            Some(Arrived { document, .. }) => {
+                let mut latest = None;
+                let look = |page: &Rendered| block_in_place(|| read(request, &page.document, Some(page)));
+                let enough = |page: &Rendered| {
+                    let (finding, _) = latest.insert(look(page));
+                    matches!(finding, Finding::Readable { .. })
+                };
+                let (who, document) = (method.identity, document.clone());
+                self.browser.render(&self.http, who, document, cookies, until, enough).await.map(|page| {
+                    let (finding, reading) = latest.unwrap_or_else(|| look(&page));
+                    (finding, Arrived { document: page.document, reading, rendered: Some(page.html) })
                 })
             }
         };
         let (address, finding, arrived) = match arrived {
-            Ok(arrived) => (arrived.document.address.clone(), arrived.reading.finding.clone(), Some(arrived)),
-            Err((_, NoResponse::Blocked(destination))) => return Err(destination),
+            Ok((finding, arrived)) => (arrived.document.address.clone(), finding, Some(arrived)),
+            Err((_, NoResponse::Blocked(destination))) => {
+                let mut reply = Reply::default();
+                reply.say("Blocked: Katik connects only to public addresses.");
+                reply.quote(&destination);
+                return Err(reply);
+            }
             Err((address, NoResponse::Site(silence))) => (address, judge_silence(&silence), None),
             Err((address, NoResponse::Katik(problem))) => {
                 (address, Finding::Failed(Failure::Katik(problem), Hope::default()), None)
@@ -229,130 +202,71 @@ impl Visitor {
         Ok(Attempt { method, address, finding, arrived })
     }
 
-    async fn render(
-        &self,
-        who: Identity,
-        request: &Request<'_>,
-        document: Arc<Document>,
-        cookies: &mut Cookies,
-        until: Instant,
-    ) -> Result<Arrived, (Url, NoResponse)> {
-        let mut latest = None;
-        let rendered = self
-            .browser
-            .render(&self.http, who, Document::clone(&document), cookies, until, |page| {
-                let reading = tokio::task::block_in_place(|| read(request, &page.document, Some(page)));
-                let enough = matches!(reading.finding, Finding::Readable { .. });
-                latest = Some(reading);
-                enough
-            })
-            .await?;
-        let reading = latest
-            .unwrap_or_else(|| tokio::task::block_in_place(|| read(request, &rendered.document, Some(&rendered))));
-        Ok(Arrived { document: Arc::new(rendered.document), reading, rendered: Some(rendered.html) })
-    }
-
-    async fn save(&self, copy: CopyId, attempt: Attempt, until: Instant) -> Visited {
+    async fn save(&self, copy: CopyId, attempt: Attempt, until: Instant) -> Result<Arc<Saved>, Reply> {
         let Attempt { method, address, finding, arrived } = attempt;
-        let failed = |failure, status| Failed {
-            failure,
-            tier: Some(if method.browser { 2 } else { 1 }),
-            status,
-            address: Some(address.clone()),
-            rendered: None,
-        };
+        let tier = Some(if method.browser { 2 } else { 1 });
         let failure = match finding {
             Finding::Readable { .. } => None,
             Finding::Failed(failure, _) => Some(failure),
         };
-        let Some(Arrived { document, mut reading, rendered }) = arrived else {
+        let Some(Arrived { document: Document { response, .. }, reading, rendered }) = arrived else {
             let failure = failure.unwrap_or(Failure::Katik("Nothing arrived.".into()));
-            return Visited::Failed(Arc::new(failed(failure, None)));
+            return Err(explain(&failure, tier, None, Some(&address)));
         };
-        let status = document.response.status;
-        let cut = document.response.end != End::Complete;
-        let (outcome, ending) = match failure {
-            None if cut => (Outcome::Incomplete, Ending::Partial),
-            None => (Outcome::Complete, Ending::Readable),
-            Some(failure) => {
-                let ending = if cut { Ending::Partial } else { Ending::Failed };
-                (Outcome::Failed(Box::new(failed(failure, Some(status)))), ending)
-            }
+        let Reading { kind, title, text, notes } = reading;
+        let files = self.files(copy);
+        let scripts = rendered.is_some();
+        let write = || {
+            let original = files.write(&kind.extension, &response.body)?;
+            let file = match &text {
+                Ok(markdown) if kind.kind == Kind::Html => files.write("md", markdown.file().as_bytes())?,
+                _ => original.clone(),
+            };
+            let page = rendered.filter(|_| failure.is_some());
+            let page = page.map(|html| files.write("rendered.html", html.as_bytes())).transpose()?;
+            Ok::<_, io::Error>((original, file, page))
         };
+        let (original, file, page) = block_in_place(write).map_err(|e| {
+            let problem = format!("Katik couldn't save the response: {}.", e.kind());
+            explain(&Failure::Katik(problem), tier, Some(response.status), Some(&address))
+        })?;
+        let is_pdf = kind.kind == Kind::Pdf && failure.is_none();
         let mut saved = Saved {
             session: self.session,
             copy,
-            title: reading.title.take(),
-            address: Some(document.address.clone()),
-            status: Some(status),
-            outcome,
-            text: reading.text,
-            notes: reading.notes,
+            title,
+            original: Some(Original {
+                address,
+                status: response.status,
+                file: original,
+                bytes: response.body.len() as u64,
+                kind,
+                content_type: response.headers.get("content-type").map(str::to_owned),
+                cut: response.end != End::Complete,
+                scripts,
+            }),
+            failure,
+            rendered: page,
+            text,
+            notes,
             fetched: Instant::now(),
-            file: PathBuf::new(),
-            original: None,
+            file,
             results: Vec::new(),
-            files: self.files(copy),
-        };
-        let content_type = document.response.headers.get("content-type").map(str::to_owned);
-        let kind = reading.kind;
-        let is_pdf = kind.kind == Kind::Pdf && !matches!(saved.outcome, Outcome::Failed(_));
-        let write = move || {
-            let mut bytes = 0;
-            let mut write = |ending: &str, content: &[u8]| {
-                bytes += content.len() as u64;
-                saved.files.write(ending, content)
-            };
-            let file = write(&kind.extension, &document.response.body)?;
-            saved.file = match &saved.text {
-                Ok(markdown) if kind.kind == Kind::Html => write("md", markdown.file().as_bytes())?,
-                _ => file.clone(),
-            };
-            let scripts = rendered.is_some();
-            if let Outcome::Failed(failed) = &mut saved.outcome
-                && let Some(html) = rendered
-            {
-                failed.rendered = Some(write("rendered.html", html.as_bytes())?);
-            }
-            let size = document.response.body.len() as u64;
-            saved.original = Some(Original { file, bytes: size, kind, content_type, cut, scripts });
-            Ok((saved, bytes))
-        };
-        // Once started, writing goes on even if the visit is cancelled. `saved` then deletes its files.
-        let written = tokio::task::spawn_blocking(write).await.unwrap_or_else(|e| Err(io::Error::other(e)));
-        let (mut saved, bytes) = match written {
-            Ok(written) => written,
-            Err(e) => {
-                let problem = format!("Katik couldn't save the response: {}.", e.kind());
-                return Visited::Failed(Arc::new(failed(Failure::Katik(problem), Some(status))));
-            }
+            files,
         };
         if is_pdf {
             read_pdf(&mut saved, until).await;
         }
-        Visited::Saved { saved: Arc::new(saved), ending, bytes }
+        Ok(Arc::new(saved))
     }
 
-    /// Remembers what worked. Call it once the answer is out, because writing can wait for the disk.
-    pub fn teach(&self, lesson: Lesson) {
-        if lesson.worked.is_none() && lesson.late_block.is_none() {
-            return;
-        }
-        self.with_notes(move |notes| {
-            if let Some((url, method)) = lesson.worked {
-                notes.learn(&url, method, SystemTime::now());
-            }
-            if let Some(url) = lesson.late_block {
-                notes.suspect(&url, Suspicion::LateBlock, SystemTime::now());
-            }
-        });
+    /// Keeps a URL to look into a possible mistake.
+    pub fn suspect(&self, url: &Url, why: &'static str) {
+        let url = url.clone();
+        self.with_notes(move |notes| notes.suspect(&url, why, SystemTime::now()));
     }
 
-    /// The caller looks behind a block that Katik reported.
-    pub fn suspect(&self, url: Url) {
-        self.with_notes(move |notes| notes.suspect(&url, Suspicion::CallerLookedCloser, SystemTime::now()));
-    }
-
+    /// Writing can wait for the disk, so nothing waits for it.
     fn with_notes(&self, write: impl FnOnce(&Notes) + Send + 'static) {
         if let Some(notes) = self.notes.clone() {
             tokio::task::spawn_blocking(move || write(&notes));
@@ -365,42 +279,35 @@ impl Visitor {
     }
 }
 
-fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
-    shared.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// The cookies that a host gets, changed so that no other host gets them.
-fn only_for(host: &str, cookies: &Cookies) -> Cookies {
-    let mut own = Cookies::default();
-    for cookie in cookies.all() {
-        let above = || host.strip_suffix(&cookie.domain).is_some_and(|rest| rest.ends_with('.'));
-        if cookie.domain == host || cookie.subdomains && above() {
-            own.put(Cookie { domain: host.to_owned(), subdomains: false, ..cookie.clone() });
-        }
-    }
-    own
+fn only_for(host: &str, cookies: &Cookies) -> Vec<Cookie> {
+    let gets = |cookie: &&Cookie| {
+        let is_above = || host.strip_suffix(&cookie.domain).is_some_and(|rest| rest.ends_with('.'));
+        cookie.domain == host || cookie.subdomains && is_above()
+    };
+    let own = |cookie: &Cookie| Cookie { domain: host.to_owned(), subdomains: false, ..cookie.clone() };
+    cookies.all().iter().filter(gets).map(own).collect()
 }
 
 async fn read_pdf(saved: &mut Saved, until: Instant) {
-    let Some(original) = &saved.original else { return };
-    saved.text = match tokio::time::timeout_at(until, pdf::text(&original.file)).await {
-        Ok(Ok(pdf)) => {
-            let sparse = pdf.sparse_pages();
-            if let Some(first) = sparse.first().and_then(|page| std::num::NonZeroUsize::new(*page)) {
-                let (verb, which) = if sparse.len() == 1 { ("has", "it") } else { ("have", "one") };
-                saved.notes.push(format!(
-                    "{} {verb} little text. Open {} with format image to see {which}.",
-                    reading::name_pages(&sparse),
-                    saved.at(Place::PdfPage(first))
-                ));
-            }
-            let listing = reading::pages(&pdf);
-            saved.title = pdf.title;
-            Ok(listing)
+    let pdf = tokio::time::timeout_at(until, pdf::text(&saved.file))
+        .await
+        .unwrap_or_else(|_| Err("Time ran out while Katik was reading this PDF. Set refresh to try again.".into()));
+    saved.text = pdf.map(|pdf| {
+        let sparse = pdf.sparse_pages();
+        if let Some(first) = sparse.first().and_then(|page| NonZeroUsize::new(*page)) {
+            let runs: Vec<_> = sparse.chunk_by(|a, b| a + 1 == *b).map(|run| run[0]..=run[run.len() - 1]).collect();
+            let (verb, which) = if sparse.len() == 1 { ("has", "it") } else { ("have", "one") };
+            saved.notes.push(format!(
+                "{} {verb} little text. Open {} with format image to see {which}.",
+                name("Page", &runs),
+                saved.at(Place::PdfPage(first))
+            ));
         }
-        Ok(Err(problem)) => Err(problem),
-        Err(_) => Err("Time ran out while Katik was reading this PDF. Set refresh to try again.".into()),
-    };
+        let listing = reading::pages(&pdf);
+        saved.title = pdf.title;
+        listing
+    });
 }
 
 fn reason(finding: &Finding) -> Option<Reason> {
@@ -412,10 +319,8 @@ fn reason(finding: &Finding) -> Option<Reason> {
 
 /// Whether a site kept the page from this caller, rather than failing to deliver it.
 pub fn denies(reason: Reason) -> bool {
-    match reason {
-        Reason::Check | Reason::Refused | Reason::RateLimit | Reason::Login | Reason::Payment | Reason::Country => true,
-        Reason::Cut | Reason::Timeout | Reason::Empty | Reason::SiteError | Reason::Unreachable => false,
-    }
+    use Reason::{Check, Country, Login, Payment, RateLimit, Refused};
+    matches!(reason, Check | Refused | RateLimit | Login | Payment | Country)
 }
 
 pub fn timeout(stage: Stage, finding: &str) -> Failure {
@@ -445,7 +350,7 @@ fn raw_file(url: &Url) -> Option<Url> {
 pub fn line(url: &Url, saved: &Saved) -> Place {
     let line = || {
         let file = raw_file(url)?;
-        let copy = saved.address.as_ref()?;
+        let copy = &saved.original.as_ref()?.address;
         let digits = url.fragment()?.strip_prefix('L')?.split(|c: char| !c.is_ascii_digit()).next()?;
         (copy.host_str() == file.host_str()).then(|| digits.parse().ok())?
     };

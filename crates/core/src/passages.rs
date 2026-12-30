@@ -207,8 +207,7 @@ mod tests {
     fn a_match_in_a_search_brings_the_title_and_address_of_its_result() {
         let mut listing = Listing::default();
         for _ in 0..2 {
-            listing.start_part();
-            listing.push_katik("Result");
+            listing.start_part("Result");
             listing.push_site(&Remote::new("title\naddress\n1\n2\n3\n4\n5\n6"));
         }
         let found = of_matches(&listing, vec![[at(17)].into_iter()], 3, 8_192);
