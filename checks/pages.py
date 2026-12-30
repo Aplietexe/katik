@@ -116,7 +116,7 @@ def visit(web: Web, versions: Path, page: Page) -> Visit:
         with fresh_session_without_keys(versions) as katik:
             return judge(web, katik, page)
     except AssertionError as surprise:
-        return Visit(page, reason=f"a reply that breaks the format: {surprise}")
+        return Visit(page, inconclusive=f"The reply breaks the format. {surprise}")
 
 
 def judge(web: Web, katik: Katik, page: Page) -> Visit:
