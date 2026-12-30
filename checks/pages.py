@@ -4,8 +4,9 @@ A collection is a folder outside Git with two files of JSON lines.
 
 `pages.jsonl` has one visit per line: `url`, `final` after redirects, `status`, `headers` and the decoded `source`.
 `labels.jsonl` has what independent readers saw in some of the pages: `readable`, or else the `reason` and `cause` of
-the failure, whether they are `sure` and `why`. Scripts aren't saved, so a page that needs them has the reason
-`scripts` and Katik can only find it empty. A label with `accepted` says why the owner lives with a disagreement.
+the failure, whether they are `sure` and `why`. A page that needs its scripts has the reason `scripts`. They aren't
+saved, so it's enough that Katik runs them or finds the page empty. A label with `accepted` says why the owner lives
+with a disagreement.
 """
 
 import argparse
@@ -56,12 +57,19 @@ class Visit:
     page: Page
     reason: str | None = None
     cause: str = ""
+    ran_scripts: bool = False
     comparison: Comparison | None = None
     inconclusive: str | None = None
 
     @property
     def called_readable(self) -> bool:
         return self.reason is None
+
+    @property
+    def agrees_with_label(self) -> bool:
+        label = self.page.label
+        needs_scripts = label.get("reason") == "scripts"
+        return label["readable"] == self.called_readable or (needs_scripts and self.ran_scripts)
 
 
 def read_collection(folder: Path) -> list[Page]:
@@ -120,10 +128,11 @@ def judge(web: Web, katik: Katik, page: Page) -> Visit:
         return Visit(page, reply.failure["reason"], reply.failure.get("cause", ""), inconclusive=late)
     if reply.error or reply.blocked:
         return Visit(page, reply.error or "blocked")
-    is_markdown = reply.saved is not None and reply.saved.suffix == ".md" and not katik.ran_scripts(reply)
-    return Visit(
-        page, comparison=compare(page.source, reply.saved.read_text()) if reply.saved and is_markdown else None
-    )
+    if katik.ran_scripts(reply):
+        return Visit(page, ran_scripts=True)
+    if reply.saved is None or reply.saved.suffix != ".md":
+        return Visit(page)
+    return Visit(page, comparison=compare(page.source, reply.saved.read_text()))
 
 
 def wrong_outcomes(visits: list[Visit]) -> list[str]:
@@ -131,7 +140,7 @@ def wrong_outcomes(visits: list[Visit]) -> list[str]:
     problems, accepted = [], 0
     for visit in judged:
         label = visit.page.label
-        if label["readable"] == visit.called_readable:
+        if visit.agrees_with_label:
             continue
         truth = "readable" if label["readable"] else label["reason"]
         said = f"{visit.page.url} is {truth}, not {visit.reason or 'readable'}"
