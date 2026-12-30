@@ -95,7 +95,8 @@ impl fmt::Display for Client {
 
 impl Client {
     pub fn starts(&self, katik: &Path) -> bool {
-        self.ask(self.kind.show, &[]).is_ok_and(|entry| entry.contains(&*katik.to_string_lossy()))
+        let entry = self.ask(self.kind.show, &[]);
+        entry.is_ok_and(|entry| self.start(katik).iter().all(|word| entry.contains(word)))
     }
 
     pub fn register(&self, katik: &Path) -> Result<(), String> {
@@ -103,15 +104,20 @@ impl Client {
             // It complains if there's nothing to remove.
             let _ = self.ask(remove, &[]);
         }
-        let katik = katik.to_string_lossy();
-        let start = match &self.side {
-            Side::Here { .. } => vec![&*katik],
-            Side::Windows { wsl_system } => vec!["wsl.exe", "-d", wsl_system, "-e", &*katik, "--windows-paths"],
-        };
-        self.ask(self.kind.add, &start).map(drop)
+        self.ask(self.kind.add, &self.start(katik)).map(drop)
     }
 
-    fn ask(&self, request: &str, more: &[&str]) -> Result<String, String> {
+    /// The command that starts Katik from this client.
+    fn start(&self, katik: &Path) -> Vec<String> {
+        let katik = &*katik.to_string_lossy();
+        let words = match &self.side {
+            Side::Here { .. } => vec![katik],
+            Side::Windows { wsl_system } => vec!["wsl.exe", "-d", wsl_system, "-e", katik, "--windows-paths"],
+        };
+        words.into_iter().map(str::to_owned).collect()
+    }
+
+    fn ask(&self, request: &str, more: &[String]) -> Result<String, String> {
         let mut command = match &self.side {
             Side::Here { folder } => {
                 // A client written for Node needs the one it was installed with.
