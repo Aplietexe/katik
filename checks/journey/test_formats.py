@@ -277,7 +277,7 @@ def test_github_file(web: Web, katik: Katik) -> None:
     assert "This is the page around the missing file." in page.text
     assert page.url.startswith(missing)
 
-    refusal = {"error": "An API key is required."}
+    refusal = {"_error": "An API key is required."}
     on_one_line, indented = json.dumps(refusal), json.dumps(refusal, indent=2)
     for name, sent, shown in (
         ("__init__.py", "", ""),
@@ -289,6 +289,7 @@ def test_github_file(web: Web, katik: Katik) -> None:
         for page in katik.open_all(raw, f"https://github.com/acme/river/blob/main/{name}"):
             assert not page.failure
             assert page.text == shown
+    assert katik.find(raw, "_error", '"error').counts == {1: 1, 2: 0}
 
 
 def test_paging_to_the_end(web: Web, katik: Katik) -> None:

@@ -84,8 +84,8 @@ fn read_all(requested: &Url, document: &Document, rendered: Option<&Rendered>) -
             let finding = judge(if is_whole_file { Body::File } else { Body::Text(&sent) });
             // Files without an extension, such as `Makefile`, are "txt" as well.
             let has_emphasis = match &*kind.extension {
-                "md" | "markdown" | "mdx" | "rst" | "adoc" | "json" => true,
-                "txt" => !is_on_github,
+                "md" | "markdown" | "mdx" | "rst" | "adoc" => true,
+                "txt" | "json" => !is_on_github,
                 _ => false,
             };
             let list = if has_emphasis { Listing::site } else { Listing::code };
