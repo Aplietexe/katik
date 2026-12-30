@@ -97,6 +97,7 @@ fn tables_keep_every_value_in_its_column() {
         "| a | b |\n| a | c |\n| d | e |",
     );
     check("<table><tr><td>a<td>b</tr><caption>In metres</caption></table>", "In metres\n| a | b |");
+    check("<table><tr><td>a<td>b<tr><td colspan=9999999999999>c<td>d</table>", "| a | b |\n| c | c | d |");
     let article = "A long column of text. ".repeat(100);
     check(
         &format!("<table role=presentation><tr><td>Menu<td>Home</table><table><tr><td>Menu<td>{article}</table>"),
@@ -108,6 +109,7 @@ fn tables_keep_every_value_in_its_column() {
 fn small_signs_keep_their_meaning() {
     check("10<sup>6</sup> x<sup>n+1</sup> H<sub>2</sub>O V<sub>max</sub>", "10⁶ x^(n+1) H₂O V_max");
     check("the 5<sup>th</sup> end<sup>[2]</sup>", "the 5th end[2]");
+    check("2<sup>n</sup> 90<sup>o</sup>F 1<sup>er</sup>", "2^n 90^oF 1er");
     check("<time datetime=2024-05-01>3 days ago</time>", "3 days ago (2024-05-01)");
     check("<time datetime=2024-05-01>1 May 2024</time>", "1 May 2024");
     check(
@@ -183,21 +185,45 @@ fn menus_go_to_the_end() {
 #[test]
 fn hidden_articles_stay_and_hidden_controls_go() {
     let article = "The first paragraph of an article that a script shows as soon as the page has loaded.";
-    check(&format!("Now<div hidden>{article}</div>"), &format!("Now\n\n{article}"));
+    for names in ["", "class='subscriber-only terrorism'"] {
+        check(&format!("Now<div hidden {names}>{article}</div>"), &format!("Now\n\n{article}"));
+    }
     check("Now<div style='display: none'>Copied!</div>", "Now");
-    check(
-        &format!("Now<div hidden class=cookie-notice>{article}</div><dialog id=login-dialog>{article}</dialog>"),
-        "Now",
-    );
+    check(&format!("Now<div hidden class=cookies>{article}</div><dialog id=loginDialog>{article}</dialog>"), "Now");
     check("Now<script>a</script><style>b</style><template>c</template><noscript>d</noscript>", "Now");
+}
+
+#[test]
+fn answers_stay_and_menus_go_while_closed() {
+    check(
+        "<button aria-controls=a>Dogs?</button><div id=a hidden>Yes, on a <a href=#>lead</a>.</div>",
+        "Dogs?\nYes, on a lead.",
+    );
+    check("Dogs?<div hidden=until-found>On a lead.</div>", "Dogs?\nOn a lead.");
+    check("<button aria-controls=a>More</button><ul id=a hidden><li><a href=/b>About</a></ul>", "More");
+    check("<button aria-controls=a>Sort</button><div id=a hidden>By <button>date</button></div>", "Sort");
+}
+
+#[test]
+fn late_parts_replace_their_placeholders() {
+    let shell = "a<!--$?--><template id=B:0></template><p>Loading <!--$-->b<!--/$--></p>c<!--/$--><p>d";
+    let parts = "<div hidden id=S:0><p>1</p><template id=P:1></template><p>3</div><div hidden id=S:1><p>2</div>";
+    check(&format!("{shell}</p>{parts}"), "a\n\n1\n\n2\n\n3\n\nd");
 }
 
 #[test]
 fn articles_in_data_fill_gaps() {
     let article = "This sentence is only in the data that the page has for search engines.";
-    let data = format!("<script type=application/ld+json>[{{\"articleBody\":\"{article}\"}}]</script>");
-    check(&format!("<p>Subscribe</p>{data}"), &format!("Subscribe\n\n{article}"));
-    check(&format!("<p>{article}</p>{data}"), article);
+    let with_data = |shown: &str, article: &str| {
+        format!("<p>{shown}</p><script type=application/ld+json>[{{\"articleBody\":\"{article}\"}}]</script>")
+    };
+    check(&with_data("Subscribe", article), &format!("Subscribe\n\n{article}"));
+    check(&with_data(article, article), article);
+    check(
+        &with_data("Subscribe", "A <script> runs.\\nThen it ends."),
+        "Subscribe\n\nA <script> runs.\n\nThen it ends.",
+    );
+    check(&with_data("Subscribe", "<p>A <b>script</b>\\nruns.</p>"), "Subscribe\n\nA **script** runs.");
 }
 
 #[test]

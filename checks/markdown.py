@@ -15,6 +15,8 @@ TAGS_INSIDE_A_WORD = set("b big del em font i ins mark nobr rb rt ruby s small s
 TAGS_THAT_MAY_SPLIT_WORDS = set(
     "a abbr acronym bdi bdo cite code data dfn kbd label q samp span sub sup time tt var".split()
 )
+# React replaces what follows such a template once the rest of the page has arrived.
+NEVER_OR_BRIEFLY_SHOWN = re.compile(r'(?is)<noscript\b.*?</noscript>|<template id="B:[^>]*></template>.*?<!--/\$-->')
 MAY_SPLIT_HERE = "\0"
 INVISIBLE_OR_SYNTAX = dict.fromkeys([*b"*~`", *range(0x80, 0xA0), 0xAD, *range(0x200B, 0x2010), 0x2060, 0xFEFF])
 ADDRESS = r"\((?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))*\)"
@@ -35,8 +37,7 @@ class Comparison:
 
 
 def compare(source: str, markdown: str) -> Comparison:
-    # A browser doesn't even parse these.
-    body = LexborHTMLParser(re.sub(r"(?is)<noscript\b.*?</noscript>", " ", source)).body
+    body = LexborHTMLParser(NEVER_OR_BRIEFLY_SHOWN.sub(" ", source)).body
     if body is None:
         return Comparison(0, 0, [])
     made = _words(_plain(markdown))

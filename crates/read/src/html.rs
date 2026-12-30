@@ -1,4 +1,5 @@
 mod facts;
+mod late_parts;
 mod markdown;
 
 use html5ever::{ParseOpts, parse_document, tendril::TendrilSink, tree_builder::TreeBuilderOpts};
@@ -14,6 +15,8 @@ impl Html {
     pub fn parse(html: &str) -> Self {
         let tree_builder = TreeBuilderOpts { scripting_enabled: true, ..Default::default() };
         let options = ParseOpts { tree_builder, ..Default::default() };
-        Self { document: parse_document(dom_query::Document::default(), options).one(html) }
+        let document = parse_document(dom_query::Document::default(), options).one(html);
+        late_parts::put_in_place(document.root());
+        Self { document }
     }
 }

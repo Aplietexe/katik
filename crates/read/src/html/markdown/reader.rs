@@ -6,9 +6,22 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use url::{Position, Url};
 
+/// From the HTML standard.
+const MOST_COLUMNS_IN_A_CELL: usize = 1000;
+
 pub fn read(root: NodeRef<'_>, address: &Url, base: &Url) -> Outline {
-    let mut reader =
-        Reader { address, base, nodes: Vec::new(), steps: Vec::new(), lists: Vec::new(), explained: HashSet::new() };
+    let mut reader = Reader {
+        address,
+        base,
+        nodes: Vec::new(),
+        steps: Vec::new(),
+        lists: Vec::new(),
+        explained: HashSet::new(),
+        controlled: HashSet::new(),
+    };
+    for ids in root.descendants_it().filter_map(|node| node.attr("aria-controls")) {
+        reader.controlled.extend(ids.split_whitespace().map(str::to_owned));
+    }
     let page = reader.open(Kind::Paragraph, None);
     reader.steps.push(Step::Close(Close { node: Some(page), ..Close::default() }));
     reader.push_children(root);
@@ -59,6 +72,7 @@ struct Reader<'a> {
     steps: Vec<Step<'a>>,
     lists: Vec<Option<Numbers>>,
     explained: HashSet<StrTendril>,
+    controlled: HashSet<String>,
 }
 
 impl<'a> Reader<'a> {
@@ -95,8 +109,9 @@ impl<'a> Reader<'a> {
         }
         let first = self.nodes.len();
         self.read_element(name, &element, node);
-        if hidden && let Some(node) = self.nodes.get_mut(first) {
-            node.hidden = true;
+        let is_answer = element.id().is_some_and(|id| self.controlled.contains(&*id)) && holds_mostly_text(node);
+        if !is_answer && let Some(node) = self.nodes.get_mut(first) {
+            node.hidden = hidden;
         }
     }
 
@@ -183,7 +198,11 @@ impl<'a> Reader<'a> {
             "td" | "th" => {
                 let span = |name: &str| attribute(name).and_then(|value| value.trim().parse().ok()).unwrap_or(1);
                 let to_the_end = |rows: usize| if rows == 0 { usize::MAX } else { rows };
-                Kind::Cell { header: name == "th", columns: span("colspan").max(1), rows: to_the_end(span("rowspan")) }
+                Kind::Cell {
+                    header: name == "th",
+                    columns: span("colspan").clamp(1, MOST_COLUMNS_IN_A_CELL),
+                    rows: to_the_end(span("rowspan")),
+                }
             }
             "body" | "html" | "div" | "center" | "summary" | "legend" | "figcaption" | "hgroup" | "search"
             | "optgroup" | "frameset" => Kind::Block,
@@ -454,7 +473,8 @@ fn hides(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
     if matches!(name, "html" | "body") || element.attr("role").is_some_and(|role| &*role == "tabpanel") {
         return false;
     }
-    if element.attr("hidden").is_some() || name == "dialog" && element.attr("open").is_none() {
+    let hidden = element.attr("hidden").is_some_and(|value| !value.eq_ignore_ascii_case("until-found"));
+    if hidden || name == "dialog" && element.attr("open").is_none() {
         return true;
     }
     let Some(style) = element.attr("style") else { return false };
@@ -464,38 +484,58 @@ fn hides(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
     hidden && !node.first_element_child().is_some_and(|child| child.has_name("math"))
 }
 
+fn holds_mostly_text(node: NodeRef<'_>) -> bool {
+    let letters = |node: NodeRef<'_>| node.text().chars().filter(|c| c.is_alphanumeric()).count();
+    let mut letters_in_links = 0;
+    for inside in node.descendants_it() {
+        match inside.node_name().as_deref() {
+            Some("button" | "input" | "select" | "textarea") => return false,
+            Some("a") => letters_in_links += letters(inside),
+            _ => {}
+        }
+    }
+    letters_in_links * 2 < letters(node)
+}
+
 fn is_popup(element: &Element) -> bool {
-    const WORDS: [&str; 22] = [
-        "cookie",
+    const NAMES: [&str; 17] = [
         "consent",
         "cmplz",
         "gdpr",
-        "privacy",
         "modal",
         "dialog",
         "popup",
         "popover",
         "overlay",
-        "lightbox",
         "tooltip",
-        "toast",
         "warning",
         "error",
         "alert",
         "browser",
         "newsletter",
         "subscribe",
-        "login",
         "signin",
         "banner",
     ];
     let role =
         element.attr("role").is_some_and(|role| matches!(&*role, "dialog" | "alertdialog" | "alert" | "tooltip"));
-    let named = [element.id(), element.class()].into_iter().flatten().any(|name| {
-        let name = name.to_ascii_lowercase();
-        WORDS.iter().any(|word| name.contains(word))
+    let named = [element.id(), element.class()].into_iter().flatten().any(|names| {
+        let names = with_words_apart(&names);
+        let mut words = names.split(|c: char| !c.is_alphabetic());
+        words.any(|word| word.starts_with("cookie") || NAMES.contains(&word))
     });
     role || named || element.attr("popover").is_some()
+}
+
+fn with_words_apart(names: &str) -> String {
+    let mut apart = String::new();
+    for c in names.chars() {
+        if c.is_uppercase() && apart.ends_with(char::is_lowercase) {
+            apart.push(' ');
+        }
+        apart.push(c);
+    }
+    apart.to_lowercase()
 }
 
 fn treatment<'n>(name: &'n str, element: &Element) -> (&'n str, Option<Region>) {
