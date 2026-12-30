@@ -123,7 +123,7 @@ impl<'a> Reader<'a> {
             self.say(&address);
             return;
         }
-        let (treated_as, region) = treatment(name, element);
+        let (treated_as, region) = treatment(name, element, node);
         match treated_as {
             "math" => return math::read(node, element, &mut self.steps),
             "msup" | "msub" | "msubsup" | "mover" | "munder" | "munderover" | "mfrac" | "msqrt" | "mroot" | "mtr"
@@ -549,7 +549,7 @@ fn with_words_apart(names: &str) -> String {
     apart.to_lowercase()
 }
 
-fn treatment<'n>(name: &'n str, element: &Element) -> (&'n str, Option<Region>) {
+fn treatment<'n>(name: &'n str, element: &Element, node: NodeRef<'_>) -> (&'n str, Option<Region>) {
     let role = element.attr("role");
     let role = role.as_deref().unwrap_or("");
     let region = match (role, name) {
@@ -561,7 +561,9 @@ fn treatment<'n>(name: &'n str, element: &Element) -> (&'n str, Option<Region>) 
         ("article", _) | ("", "article") => Some(Region::Article),
         _ => None,
     };
-    (if role == "heading" { "heading" } else { name }, region)
+    // Lobsters calls each comment a heading.
+    let is_heading = role == "heading" && !node.descendants_it().any(|inside| inside.has_name("p"));
+    (if is_heading { "heading" } else { name }, region)
 }
 
 fn level(name: &str, element: &Element) -> usize {

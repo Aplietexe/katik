@@ -23,6 +23,7 @@ fn blocks_get_lines_of_their_own() {
     check("<div>(a)</div><div>the first case</div>", "(a) the first case");
     check("<ul><li><span>•</span><div>x</div></ul>", "- x");
     check("a<hr><hr>b", "a\n\n---\n\nb");
+    check("<div role=heading aria-level=3>Title</div><div role=heading><p>a<p>b</div>", "### Title\na\n\nb");
 }
 
 #[test]
