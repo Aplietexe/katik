@@ -153,7 +153,7 @@ fn caseless(character: char) -> impl Iterator<Item = char> {
     character.to_lowercase().flat_map(char::to_uppercase).flat_map(char::to_lowercase)
 }
 
-const FIRST_UNSPACED: char = '\u{2e80}';
+pub const FIRST_UNSPACED: char = '\u{2e80}';
 
 /// Chinese and Japanese put no blanks between words.
 fn is_unspaced(character: char) -> bool {
@@ -163,7 +163,7 @@ fn is_unspaced(character: char) -> bool {
     )
 }
 
-fn is_invisible(character: char) -> bool {
+pub fn is_invisible(character: char) -> bool {
     const SOFT_HYPHEN: char = '\u{ad}';
     const ZERO_WIDTH_SPACE: char = '\u{200b}';
     const WORD_JOINER: char = '\u{2060}';

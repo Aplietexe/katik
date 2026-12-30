@@ -18,13 +18,13 @@ struct Cell {
 }
 
 fn rows_and_captions(outline: &Outline, table: usize) -> impl Iterator<Item = usize> {
-    outline.find(table, |kind| matches!(kind, Kind::Row { .. } | Kind::Caption))
+    outline.outermost(table, |kind| matches!(kind, Kind::Row { .. } | Kind::Caption))
 }
 
 fn rows(outline: &Outline, table: usize) -> impl Iterator<Item = Row> {
     rows_and_captions(outline, table).filter_map(|row| {
         let Kind::Row { group, header } = outline.nodes[row].kind else { return None };
-        let cells = outline.find(row, |kind| matches!(kind, Kind::Cell { .. })).filter_map(|node| {
+        let cells = outline.outermost(row, |kind| matches!(kind, Kind::Cell { .. })).filter_map(|node| {
             let Kind::Cell { header, columns, rows } = outline.nodes[node].kind else { return None };
             Some(Cell { node, header, columns, rows })
         });
@@ -36,19 +36,19 @@ pub fn is_data(outline: &Outline, node: usize) -> bool {
     if !matches!(outline.nodes[node].kind, Kind::Table { layout: false }) {
         return false;
     }
-    let (mut filled, mut widest, mut unfit, mut long) = (0, 0, 0, 0);
+    let (mut filled_cells, mut most_side_by_side, mut unfit_cells, mut characters_in_long_cells) = (0, 0, 0, 0);
     for row in rows(outline, node) {
-        let mut width = 0;
+        let mut side_by_side = 0;
         for cell in row.cells {
-            let text = outline.text(cell.node);
-            width += usize::from(text > 0);
-            unfit += usize::from(text > LONGEST_VALUE || outline.is_heavy(cell.node));
-            long += if text > LONGEST_VALUE { text } else { 0 };
+            let characters = outline.characters(cell.node);
+            side_by_side += usize::from(characters > 0);
+            unfit_cells += usize::from(characters > LONGEST_VALUE || outline.overflows_a_cell(cell.node));
+            characters_in_long_cells += if characters > LONGEST_VALUE { characters } else { 0 };
         }
-        filled += width;
-        widest = widest.max(width);
+        filled_cells += side_by_side;
+        most_side_by_side = most_side_by_side.max(side_by_side);
     }
-    widest >= 2 && unfit * 4 < filled && long * 2 <= outline.text(node)
+    most_side_by_side >= 2 && unfit_cells * 4 < filled_cells && characters_in_long_cells * 2 <= outline.characters(node)
 }
 
 pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
@@ -58,7 +58,7 @@ pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
 
     let mut texts: Vec<String> = Vec::new();
     let mut grid: Vec<Vec<Option<usize>>> = vec![Vec::new(); rows.len()];
-    let mut used: Vec<bool> = Vec::new();
+    let mut starts_text: Vec<bool> = Vec::new();
     for (y, row) in rows.iter().enumerate() {
         let mut x = 0;
         for cell in &row.cells {
@@ -75,14 +75,14 @@ pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
                 }
             }
             let text = inline::cell(outline, cell.node);
-            used.resize(used.len().max(end), false);
-            used[x] |= !text.is_empty();
+            starts_text.resize(starts_text.len().max(end), false);
+            starts_text[x] |= !text.is_empty();
             texts.push(text);
             x = end;
         }
     }
 
-    let columns: Vec<usize> = (0..used.len()).filter(|x| used[*x]).collect();
+    let columns_with_text: Vec<usize> = (0..starts_text.len()).filter(|x| starts_text[*x]).collect();
     let captions = rows_and_captions(outline, table)
         .filter(|node| matches!(outline.nodes[*node].kind, Kind::Caption))
         .map(|caption| inline::one_line(outline, caption, " "));
@@ -91,24 +91,26 @@ pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
     for (row, slots) in rows.iter().zip(&grid) {
         let slot = |x: &usize| slots.get(*x).copied().flatten();
         let text = |x: &usize| slot(x).map_or("", |text| texts[text].as_str());
-        let own = &columns[..columns.partition_point(|x| *x < slots.len())];
-        if own.iter().all(|x| text(x).is_empty()) {
+        let columns_in_row = &columns_with_text[..columns_with_text.partition_point(|x| *x < slots.len())];
+        if columns_in_row.iter().all(|x| text(x).is_empty()) {
             continue;
         }
-        let first = columns.first().and_then(slot);
-        if columns.len() > 1 && first.is_some() && columns.iter().all(|x| slot(x) == first) {
-            let text = columns.first().map_or("", text);
+        let first = columns_with_text.first().and_then(slot);
+        let is_one_cell_across_the_table =
+            columns_with_text.len() > 1 && first.is_some() && columns_with_text.iter().all(|x| slot(x) == first);
+        if is_one_cell_across_the_table {
+            let text = columns_with_text.first().map_or("", text);
             lines.push(if started { format!("| {text} |") } else { text.to_owned() });
             continue;
         }
         let mut line = String::from("|");
-        for x in own {
+        for x in columns_in_row {
             let text = text(x);
             line.extend([if text.is_empty() { "" } else { " " }, text, " |"]);
         }
         lines.push(line);
         if !started && (row.header || row.cells.iter().all(|cell| cell.header)) {
-            lines.push(format!("|{}", " --- |".repeat(columns.len())));
+            lines.push(format!("|{}", " --- |".repeat(columns_with_text.len())));
         }
         started = true;
     }

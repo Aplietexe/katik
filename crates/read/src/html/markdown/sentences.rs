@@ -1,12 +1,12 @@
 use super::inline::Paragraph;
 use std::ops::Range;
 
-const LINE: usize = 241;
-const SENTENCE: usize = 481;
+const LINE_CHARACTERS: usize = 241;
+const WHOLE_SENTENCE_CHARACTERS: usize = 481;
 
 struct Stop {
     byte: usize,
-    character: usize,
+    characters_before: usize,
     end: End,
 }
 
@@ -19,25 +19,26 @@ pub fn lines(paragraph: &Paragraph) -> Vec<&str> {
     let mut lines = Vec::new();
     let mut start = 0;
     for part in paragraph.text.split('\n') {
-        let solid = paragraph.solid.iter().filter(|range| (start..start + part.len()).contains(&range.start));
-        let solid: Vec<Range<usize>> = solid.map(|range| range.start - start..range.end - start).collect();
-        lines.extend(break_line(part, &solid).into_iter().map(str::trim).filter(|line| !line.is_empty()));
+        let unbreakable =
+            paragraph.unbreakable.iter().filter(|range| (start..start + part.len()).contains(&range.start));
+        let unbreakable: Vec<Range<usize>> = unbreakable.map(|range| range.start - start..range.end - start).collect();
+        lines.extend(break_line(part, &unbreakable).into_iter().map(str::trim).filter(|line| !line.is_empty()));
         start += part.len() + 1;
     }
     lines
 }
 
-fn break_line<'a>(text: &'a str, solid: &[Range<usize>]) -> Vec<&'a str> {
+fn break_line<'a>(text: &'a str, unbreakable: &[Range<usize>]) -> Vec<&'a str> {
     let mut left = text.chars().count();
-    if left <= LINE {
+    if left <= LINE_CHARACTERS {
         return vec![text];
     }
-    let stops = stops(text, solid);
+    let stops = stops(text, unbreakable);
     let mut stops = stops.as_slice();
     let mut lines = Vec::new();
     let (mut start, mut passed) = (0, 0);
-    while left > LINE
-        && let Some(byte) = cut(stops, passed, left)
+    while left > LINE_CHARACTERS
+        && let Some(byte) = best_stop(stops, passed, left)
     {
         lines.push(&text[start..byte]);
         let next = text.len() - text[byte..].trim_start().len();
@@ -49,30 +50,30 @@ fn break_line<'a>(text: &'a str, solid: &[Range<usize>]) -> Vec<&'a str> {
     lines
 }
 
-fn cut(stops: &[Stop], passed: usize, left: usize) -> Option<usize> {
-    let length = |stop: &Stop| stop.character - passed;
+fn best_stop(stops: &[Stop], passed: usize, left: usize) -> Option<usize> {
+    let length = |stop: &Stop| stop.characters_before - passed;
     let is_sentence = |stop: &&Stop| matches!(stop.end, End::Sentence);
-    let (within, beyond) = stops.split_at(stops.partition_point(|stop| length(stop) < LINE));
-    let mut whole = beyond.iter().take_while(|stop| length(stop) <= SENTENCE);
-    let sentence = within.iter().rfind(is_sentence).or_else(|| whole.find(is_sentence));
-    let pause = || within.last().or_else(|| beyond.iter().find(|stop| length(stop) >= SENTENCE));
-    let stop = sentence.or_else(|| if left > SENTENCE { pause() } else { None });
+    let (fitting, beyond) = stops.split_at(stops.partition_point(|stop| length(stop) < LINE_CHARACTERS));
+    let mut ending_soon = beyond.iter().take_while(|stop| length(stop) <= WHOLE_SENTENCE_CHARACTERS);
+    let sentence = fitting.iter().rfind(is_sentence).or_else(|| ending_soon.find(is_sentence));
+    let pause = || fitting.last().or_else(|| beyond.iter().find(|stop| length(stop) >= WHOLE_SENTENCE_CHARACTERS));
+    let stop = sentence.or_else(|| if left > WHOLE_SENTENCE_CHARACTERS { pause() } else { None });
     stop.map(|stop| stop.byte)
 }
 
-fn stops(text: &str, solid: &[Range<usize>]) -> Vec<Stop> {
-    let mut passed = 0;
-    let stops = text.char_indices().enumerate().filter_map(|(character, (at, c))| {
+fn stops(text: &str, unbreakable: &[Range<usize>]) -> Vec<Stop> {
+    let mut ranges_passed = 0;
+    let stops = text.char_indices().enumerate().filter_map(|(characters_before, (at, c))| {
         let byte = if c.is_whitespace() { at } else { at + c.len_utf8() };
-        passed += solid[passed..].iter().take_while(|range| range.end <= at).count();
-        let is_held = solid.get(passed).is_some_and(|range| range.start < byte);
-        let end = if is_held { None } else { end(text, at, c, &solid[..passed]) };
-        Some(Stop { byte, character, end: end? })
+        ranges_passed += unbreakable[ranges_passed..].iter().take_while(|range| range.end <= at).count();
+        let is_unbreakable = unbreakable.get(ranges_passed).is_some_and(|range| range.start < byte);
+        let end = if is_unbreakable { None } else { end(text, at, c, &unbreakable[..ranges_passed]) };
+        Some(Stop { byte, characters_before, end: end? })
     });
     stops.collect()
 }
 
-fn end(text: &str, at: usize, c: char, solid: &[Range<usize>]) -> Option<End> {
+fn end(text: &str, at: usize, c: char, unbreakable_before: &[Range<usize>]) -> Option<End> {
     let after = &text[at + c.len_utf8()..];
     match c {
         '。' | '！' | '？' | '｡' | '．' | '」' | '』' | '”' | '’' | '）' => {
@@ -85,7 +86,8 @@ fn end(text: &str, at: usize, c: char, solid: &[Range<usize>]) -> Option<End> {
         c if c.is_whitespace() => {
             // French has a space after an opening quote.
             let next = after.trim_start_matches(|c: char| "\"'“‘«([*_~`¿¡".contains(c)).trim_start();
-            let sentence = !next.starts_with(char::is_lowercase) && ends_sentence(&text[..at], solid, next);
+            let sentence =
+                !next.starts_with(char::is_lowercase) && ends_sentence(&text[..at], unbreakable_before, next);
             Some(if sentence { End::Sentence } else { End::Pause })
         }
         _ => None,
@@ -96,16 +98,15 @@ fn closes(c: char) -> bool {
     matches!(c, '"' | '\'' | '”' | '’' | '»' | '」' | '』' | '）' | ')' | ']' | '*' | '_' | '~')
 }
 
-fn ends_sentence(mut before: &str, solid: &[Range<usize>], next: &str) -> bool {
-    let number = next.starts_with(|c: char| c.is_ascii_digit());
-    if number && next.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(']') {
+fn ends_sentence(mut before: &str, unbreakable_before: &[Range<usize>], next: &str) -> bool {
+    if starts_with_rest_of_note(next) {
         return false;
     }
-    let mut solid = solid.iter().rev().peekable();
+    let mut unbreakable = unbreakable_before.iter().rev().peekable();
     let mut after_space = false;
     let text = loop {
         let text = before.trim_end_matches(|c| closes(c) || "⁰¹²³⁴⁵⁶⁷⁸⁹".contains(c));
-        if let Some(range) = solid.next_if(|range| range.end == before.len() || range.end == text.len()) {
+        if let Some(range) = unbreakable.next_if(|range| range.end == before.len() || range.end == text.len()) {
             before = &before[..range.start];
         } else if let Some(end) = before.strip_suffix(']').and_then(before_note)
             && !(after_space && end.ends_with(char::is_whitespace))
@@ -121,14 +122,25 @@ fn ends_sentence(mut before: &str, solid: &[Range<usize>], next: &str) -> bool {
     }
     let Some(text) = text.strip_suffix('.') else { return false };
     let word = text.rsplit(|c: char| c.is_whitespace() || "([“\"".contains(c)).next().unwrap_or("");
-    let short = ["Mr", "Mrs", "Ms", "Dr", "Prof", "St", "No", "vs", "Fig", "Eq", "Vol", "cf", "approx"].contains(&word);
     let letters = if word.chars().all(char::is_alphabetic) { word.chars().count() } else { 0 };
-    let cut = letters == 1 || number && (2..=4).contains(&letters) && word.starts_with(char::is_uppercase);
-    !word.is_empty() && !short && !cut && !word.contains('.')
+    let is_initial = letters == 1;
+    let is_month_or_section = next.starts_with(|c: char| c.is_ascii_digit())
+        && (2..=4).contains(&letters)
+        && word.starts_with(char::is_uppercase);
+    let is_abbreviation = is_initial || is_month_or_section || ABBREVIATIONS.contains(&word);
+    !word.is_empty() && !is_abbreviation && !word.contains('.')
+}
+
+const ABBREVIATIONS: [&str; 13] =
+    ["Mr", "Mrs", "Ms", "Dr", "Prof", "St", "No", "vs", "Fig", "Eq", "Vol", "cf", "approx"];
+
+fn starts_with_rest_of_note(text: &str) -> bool {
+    let after_number = text.trim_start_matches(|c: char| c.is_ascii_digit());
+    after_number.len() < text.len() && after_number.starts_with(']')
 }
 
 fn before_note(text: &str) -> Option<&str> {
-    const LONGEST: usize = 3;
-    let note = text.char_indices().rev().take(LONGEST + 1).find(|(_, c)| !c.is_alphanumeric());
-    note.filter(|(_, c)| *c == '[').map(|(at, _)| &text[..at])
+    const LONGEST_NOTE: usize = 3;
+    let bracket = text.char_indices().rev().take(LONGEST_NOTE + 1).find(|(_, c)| !c.is_alphanumeric());
+    bracket.filter(|(_, c)| *c == '[').map(|(at, _)| &text[..at])
 }

@@ -51,14 +51,14 @@ impl Html {
             // A line break in the data ends a paragraph.
             let article = Self::parse(&article.replace('\n', "<p>"));
             let article = reader::read(article.document.root(), address, base);
-            if !shows(&outline, &article) {
+            if !shows_most_of(&outline, &article) {
                 page.add(&article, 0..article.nodes.len(), &[]);
             }
         }
         if !menus.is_empty() {
             page.rule();
             for menu in &menus {
-                page.add(&outline, *menu..outline.nodes[*menu].end, &[]);
+                page.add(&outline, *menu..outline.nodes[*menu].subtree_end, &[]);
             }
         }
         Markdown { text: Remote::new(&page.text), menus_moved: !menus.is_empty() }
@@ -98,7 +98,7 @@ impl Html {
     }
 }
 
-fn shows(page: &Outline, article: &Outline) -> bool {
+fn shows_most_of(page: &Outline, article: &Outline) -> bool {
     const SAMPLES: usize = 20;
     const LENGTH: usize = 40;
     let (page, article) = (letters(page), letters(article).chars().collect::<Vec<_>>());
