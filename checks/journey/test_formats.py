@@ -147,7 +147,8 @@ def test_pdf(web: Web, katik: Katik) -> None:
                 (drawn.width // 4, drawn.height // 2, drawn.width // 2, drawn.height * 3 // 4)
             )
             assert part.getextrema() == (((255, 255),) * 3 if is_white else ((255, 255), (0, 0), (0, 0)))
-    assert katik.open(f"{page.reference}:p4", format="image").error
+    for nowhere in ("p4", "L999"):
+        assert katik.open(f"{page.reference}:{nowhere}", format="image").error
     raw = katik.open(page.reference, format="raw")
     assert not raw.lines
     assert f"{len(survey_pdf()):,} bytes." in "".join(raw.notes)
