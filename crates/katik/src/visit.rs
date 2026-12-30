@@ -221,6 +221,8 @@ impl Visitor {
         };
         let Reading { kind, title, text, notes } = reading;
         let files = self.files(copy);
+        // The browser wraps other files in a page of its own.
+        let rendered = rendered.filter(|_| kind.kind == Kind::Html);
         let ran_scripts = rendered.is_some();
         let write = || {
             let original = files.write(&kind.extension, &response.body)?;

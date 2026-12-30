@@ -156,6 +156,12 @@ def test_a_check_that_clears_without_a_cookie(web: Web, katik: Katik) -> None:
         assert "The lock opens at nine." in katik.open(url).text
     assert agents(web, later[-1]) == ["Chrome"], "Katik's own name didn't help before."
 
+    data = "https://git.example.org/notes.json"
+    web[data] = lambda request: answer('{"opens": 9}' if "cleared" in request.url else CHECK, kind="")
+    raw = katik.open(data, format="raw")
+    assert raw.text == '{"opens": 9}'
+    assert not raw.notes, "No script changed the file."
+
 
 def test_a_check_that_clears_although_katik_gets_an_error(web: Web, katik: Katik) -> None:
     url = "https://git.example.org/notes/1"
