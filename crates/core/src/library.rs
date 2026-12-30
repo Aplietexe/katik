@@ -4,7 +4,7 @@ use std::{collections::HashMap, time::Duration};
 /// Time since the session started.
 pub type Now = Duration;
 
-const WINDOW: Duration = Duration::from_secs(15 * 60);
+const REUSE_WINDOW: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -24,74 +24,76 @@ pub enum Ending {
 /// Dropping a `T` must delete its files.
 #[derive(Debug)]
 pub struct Library<T> {
-    limit: u64,
-    bytes: fn(&T) -> u64,
+    most_bytes: u64,
+    bytes_of: fn(&T) -> u64,
     copies: HashMap<CopyId, Entry<T>>,
-    current: HashMap<String, Current>,
-    running: HashMap<CopyId, String>,
-    numbers: u32,
+    current_by_url: HashMap<String, Current>,
+    running_urls: HashMap<CopyId, String>,
+    last_number: u32,
     uses: u64,
 }
 
 #[derive(Debug)]
 struct Entry<T> {
     content: T,
-    used: u64,
+    last_use: u64,
 }
 
 #[derive(Debug)]
 struct Current {
     copy: CopyId,
     readable: bool,
-    opened: Now,
+    last_opened: Now,
 }
 
 impl<T> Library<T> {
-    pub fn new(limit: u64, bytes: fn(&T) -> u64) -> Self {
-        let (copies, current, running) = (HashMap::new(), HashMap::new(), HashMap::new());
-        Self { limit, bytes, copies, current, running, numbers: 0, uses: 0 }
+    pub fn new(most_bytes: u64, bytes_of: fn(&T) -> u64) -> Self {
+        let (copies, current_by_url, running_urls) = (HashMap::new(), HashMap::new(), HashMap::new());
+        Self { most_bytes, bytes_of, copies, current_by_url, running_urls, last_number: 0, uses: 0 }
     }
 
     pub fn open(&mut self, url: &str, refresh: bool, now: Now) -> Answer {
         if !refresh {
-            if let Some(current) = self.current.get_mut(url).filter(|current| current.answers(&self.copies, now)) {
-                current.opened = now;
+            if let Some(current) = self.current_by_url.get_mut(url).filter(|current| current.answers(&self.copies, now))
+            {
+                current.last_opened = now;
                 let copy = current.copy;
                 self.touch(copy);
                 return Answer::Reuse(copy);
             }
-            let newest = self.running.iter().filter(|(_, other)| *other == url).max_by_key(|(copy, _)| copy.number);
+            let newest =
+                self.running_urls.iter().filter(|(_, other)| *other == url).max_by_key(|(copy, _)| copy.number);
             if let Some((copy, _)) = newest {
                 return Answer::Join(*copy);
             }
         }
-        let copy = self.number(Kind::Page);
-        self.running.insert(copy, url.to_owned());
+        let copy = self.next_id(Kind::Page);
+        self.running_urls.insert(copy, url.to_owned());
         Answer::Start(copy)
     }
 
     pub fn finish(&mut self, copy: CopyId, ending: Ending, content: T, now: Now) {
-        if let Some(url) = self.running.remove(&copy).filter(|_| ending != Ending::Partial) {
+        if let Some(url) = self.running_urls.remove(&copy).filter(|_| ending != Ending::Partial) {
             let readable = ending == Ending::Readable;
-            let is_better = |old: &Current| old.readable && (!readable || old.copy.number > copy.number);
-            if !self.current.get(&url).is_some_and(|old| is_better(old) && old.answers(&self.copies, now)) {
-                self.current.insert(url, Current { copy, readable, opened: now });
+            let is_better = |old: &Current| old.readable && (!readable || old.copy.started_after(copy));
+            if !self.current_by_url.get(&url).is_some_and(|old| is_better(old) && old.answers(&self.copies, now)) {
+                self.current_by_url.insert(url, Current { copy, readable, last_opened: now });
             }
         }
         self.add(copy, content);
     }
 
     pub fn abandon(&mut self, copy: CopyId) {
-        self.running.remove(&copy);
+        self.running_urls.remove(&copy);
     }
 
-    pub fn number(&mut self, kind: Kind) -> CopyId {
-        self.numbers += 1;
-        CopyId { kind, number: self.numbers }
+    pub fn next_id(&mut self, kind: Kind) -> CopyId {
+        self.last_number += 1;
+        CopyId { kind, number: self.last_number }
     }
 
     pub fn add(&mut self, copy: CopyId, content: T) {
-        self.copies.insert(copy, Entry { content, used: 0 });
+        self.copies.insert(copy, Entry { content, last_use: 0 });
         self.grow(copy);
     }
 
@@ -104,9 +106,9 @@ impl<T> Library<T> {
     /// this one, even if it's over the limit alone.
     pub fn grow(&mut self, copy: CopyId) {
         self.touch(copy);
-        let bytes = |entry: &Entry<T>| (self.bytes)(&entry.content);
-        while self.copies.len() > 1 && self.copies.values().map(bytes).sum::<u64>() > self.limit {
-            let oldest = self.copies.iter().min_by_key(|(_, entry)| entry.used).map(|(copy, _)| *copy);
+        let bytes = |entry: &Entry<T>| (self.bytes_of)(&entry.content);
+        while self.copies.len() > 1 && self.copies.values().map(bytes).sum::<u64>() > self.most_bytes {
+            let oldest = self.copies.iter().min_by_key(|(_, entry)| entry.last_use).map(|(copy, _)| *copy);
             oldest.and_then(|copy| self.copies.remove(&copy));
         }
     }
@@ -114,14 +116,14 @@ impl<T> Library<T> {
     fn touch(&mut self, copy: CopyId) {
         self.uses += 1;
         if let Some(entry) = self.copies.get_mut(&copy) {
-            entry.used = self.uses;
+            entry.last_use = self.uses;
         }
     }
 }
 
 impl Current {
     fn answers<T>(&self, copies: &HashMap<CopyId, Entry<T>>, now: Now) -> bool {
-        now < self.opened + WINDOW && copies.contains_key(&self.copy)
+        now < self.last_opened + REUSE_WINDOW && copies.contains_key(&self.copy)
     }
 }
 
@@ -198,7 +200,7 @@ mod tests {
                                 let (u, _, ending, _) = finished.next().expect("a finished download");
                                 prop_assert!(*u == url && *ending != Ending::Partial);
                                 let is_replaced = finished.any(|(u, later, ending, _)| {
-                                    *u == url && *ending == Ending::Readable && later.number > copy.number
+                                    *u == url && *ending == Ending::Readable && later.started_after(copy)
                                 });
                                 prop_assert!(!is_replaced);
                                 history.reused.push((copy, now));
@@ -269,7 +271,7 @@ mod tests {
             let mut library = Library::new(1000, |bytes| *bytes);
             let first = start(&mut library, false, Now::ZERO);
             library.finish(first, Ending::Readable, 1, Now::ZERO);
-            let now = if expired { WINDOW } else { WINDOW / 2 };
+            let now = if expired { REUSE_WINDOW } else { REUSE_WINDOW / 2 };
             let second = start(&mut library, true, now);
             library.finish(second, ending, 1, now);
             let expected = if reuses_new { second } else { first };
@@ -280,7 +282,7 @@ mod tests {
     #[test]
     fn the_least_recently_used_copy_goes_first() {
         let mut library = Library::new(10, Cell::get);
-        let copies = [(); 3].map(|()| library.number(Kind::Search));
+        let copies = [(); 3].map(|()| library.next_id(Kind::Search));
         library.add(copies[0], Cell::new(4));
         library.add(copies[1], Cell::new(4));
         library.get(copies[0]);

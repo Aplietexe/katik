@@ -3,16 +3,19 @@ use std::{fmt, num::NonZeroUsize, str::FromStr};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Session([u8; 4]);
 
-const ALPHABET: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
+const UNAMBIGUOUS_CHARACTERS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
 
 impl Session {
     pub fn new(random: u32) -> Self {
-        Self([0, 5, 10, 15].map(|shift| ALPHABET[(random >> shift) as usize % ALPHABET.len()]))
+        Self(
+            [0, 5, 10, 15]
+                .map(|shift| UNAMBIGUOUS_CHARACTERS[(random >> shift) as usize % UNAMBIGUOUS_CHARACTERS.len()]),
+        )
     }
 
     fn parse(text: &str) -> Option<Self> {
         let bytes: [u8; 4] = text.as_bytes().try_into().ok()?;
-        bytes.iter().all(|b| ALPHABET.contains(b)).then_some(Self(bytes))
+        bytes.iter().all(|b| UNAMBIGUOUS_CHARACTERS.contains(b)).then_some(Self(bytes))
     }
 }
 
@@ -33,6 +36,12 @@ pub enum Kind {
 pub struct CopyId {
     pub kind: Kind,
     pub number: u32,
+}
+
+impl CopyId {
+    pub fn started_after(self, other: Self) -> bool {
+        self.number > other.number
+    }
 }
 
 /// The name of the copy's files, such as `p4`.

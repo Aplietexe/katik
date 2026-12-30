@@ -149,7 +149,7 @@ impl Session {
     }
 
     pub fn save_search(&self, listing: Listing, results: Vec<Address>) -> Result<Arc<Saved>, String> {
-        let copy = lock(&self.shelf).library.number(Kind::Search);
+        let copy = lock(&self.shelf).library.next_id(Kind::Search);
         let files = self.visitor.files(copy);
         let file = files.write("txt", listing.file().as_bytes());
         let saved = Arc::new(Saved {
