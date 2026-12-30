@@ -564,8 +564,9 @@ fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
     if !is_blank || page.frames > 0 {
         return None;
     }
-    if let Some(found) = refused_data(page, arrival) {
-        return Some(found);
+    // Other requests may still bring the content.
+    if let Some(found) = checked_data(arrival).or_else(|| refused_data(arrival)) {
+        return Some(found.scripts(page.can_still_change()));
     }
     let title = page.title.trim();
     let cause = if title.is_empty() && !page.can_still_change() { Cause::Unclear } else { Cause::Page };
@@ -581,16 +582,15 @@ fn checked_data(arrival: &Arrival<'_>) -> Option<Obstacle> {
     Some(Obstacle { stage: Stage::Rendered, ..found })
 }
 
-/// Did the site turn down what the scripts of a page asked for? Other requests may still bring the content.
-fn refused_data(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
+/// Did the site turn down what the scripts of a page asked for?
+fn refused_data(arrival: &Arrival<'_>) -> Option<Obstacle> {
     let Refusal { address, status, .. } = arrival.browser?.refused.first()?;
     let (reason, cause) = match status {
         429 => (Reason::RateLimit, Cause::Client),
         _ => (Reason::Refused, Cause::Unclear),
     };
     let finding = "The page lacks its content because the site refused its requests for data.";
-    let found = Obstacle::new(reason, cause, Stage::Rendered, finding).quote(format!("{status} {address}"));
-    Some(found.scripts(page.can_still_change()))
+    Some(Obstacle::new(reason, cause, Stage::Rendered, finding).quote(format!("{status} {address}")))
 }
 
 /// Do readers pay for this page, or for the rest of it?

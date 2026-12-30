@@ -443,6 +443,7 @@ fn pages_after_their_scripts_ran() {
         (&RENDERED, &format!("<title>Tide tables</title><p>{}</p>", PARAGRAPHS.concat()), "readable"),
         (&forbidden, shell, "Refused Unclear, other identity, scripts"),
         (&limited, shell, "RateLimit Client, other identity, scripts"),
+        (&checked, shell, "Check Client, other identity, scripts"),
         (&forbidden, &article(4), "readable"),
         (&RENDERED, gone, "readable"),
         // Many sites refuse to say who the visitor is before a sign-in.
