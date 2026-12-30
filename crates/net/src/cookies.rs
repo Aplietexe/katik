@@ -1,6 +1,8 @@
 //! The cookies of one visit, by the rules of RFC 6265 and its successor.
 
+use jiff::civil;
 use katik_core::judge::Headers;
+use serde::{Deserialize, Serialize};
 use std::{
     cmp::Reverse,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -27,7 +29,7 @@ pub struct Cookie {
     pub expires: Option<SystemTime>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SameSite {
     Strict,
     Lax,
@@ -165,32 +167,27 @@ fn date(text: &str) -> Option<SystemTime> {
     const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
     let (mut time, mut day, mut month, mut year) = (None, None, None, None);
     for word in text.split(|c: char| !c.is_ascii_alphanumeric() && c != ':') {
-        let digits = word.len() - word.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-        let number = word[..digits].parse::<i64>().ok();
+        let number = &word[..word.len() - word.trim_start_matches(|c: char| c.is_ascii_digit()).len()];
         if time.is_none() && word.contains(':') {
-            let mut parts = word.split(':').map(str::parse::<i64>);
+            let mut parts = word.split(':').map(str::parse);
             time = Some((parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?));
-        } else if day.is_none() && (1..=2).contains(&digits) {
-            day = number;
-        } else if let Some(at) = MONTHS.iter().position(|name| word.to_ascii_lowercase().starts_with(name)) {
-            month = month.or(Some(at as i64 + 1));
-        } else if year.is_none() && (2..=4).contains(&digits) {
-            year = number.map(|year| match year {
+        } else if day.is_none() && (1..=2).contains(&number.len()) {
+            day = number.parse().ok();
+        } else if let Some((at, _)) = (1..).zip(MONTHS).find(|(_, name)| word.to_ascii_lowercase().starts_with(name)) {
+            month = month.or(Some(at));
+        } else if year.is_none() && (2..=4).contains(&number.len()) {
+            year = number.parse().ok().map(|year| match year {
                 70..=99 => year + 1900,
                 0..=69 => year + 2000,
                 _ => year,
             });
         }
     }
-    let ((hour, minute, second), day, month, year) = (time?, day?, month?, year?);
-    if !(1..=31).contains(&day) || year < 1601 || hour > 23 || minute > 59 || second > 59 {
-        return None;
-    }
-    // Counts days with years that start in March, so that a leap day comes last.
-    let (year, month) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
-    let days = year * 365 + year / 4 - year / 100 + year / 400 + (month * 153 + 2) / 5 + day - 719_469;
-    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second;
-    Some(UNIX_EPOCH + Duration::from_secs(u64::try_from(seconds).unwrap_or(0)))
+    let (hour, minute, second) = time?;
+    let date = civil::DateTime::new(year?, month?, day?, hour, minute, second, 0).ok()?;
+    let since = date.duration_since(civil::date(1970, 1, 1).into());
+    // Anything earlier is over just the same.
+    Some(UNIX_EPOCH + Duration::try_from(since).unwrap_or_default())
 }
 
 #[cfg(test)]
