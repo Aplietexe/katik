@@ -168,7 +168,6 @@ mod tests {
     #[tokio::test]
     async fn each_client_refuses_to_connect_to_this_computer() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
         let here = listener.local_addr().unwrap();
         let http = Http::new().unwrap();
         let until = Instant::now() + Duration::from_secs(1);
@@ -184,8 +183,8 @@ mod tests {
         assert!(matches!(chrome, Err(NoResponse::Site(Silence::Unreachable(_)))), "{chrome:?}");
         let katik = http.katik.send(request, until).await;
         assert!(matches!(katik, Err(NoResponse::Site(Silence::Unreachable(_)))), "{katik:?}");
-        assert!(listener.accept().is_err(), "a client connected");
-        let _visitor = TcpStream::connect(here).unwrap();
-        assert!(listener.accept().is_ok());
+        let visitor = TcpStream::connect(here).unwrap();
+        let (_, first) = listener.accept().unwrap();
+        assert_eq!(first, visitor.local_addr().unwrap(), "a client connected");
     }
 }
