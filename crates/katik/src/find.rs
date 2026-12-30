@@ -1,5 +1,5 @@
 use crate::{
-    open::write_all,
+    open::{REPLY_BYTES, write_all},
     providers::{Providers, explain},
     saved::{Saved, name_ranges},
     search::RESULT_HEADING_LINES,
@@ -10,7 +10,7 @@ use katik_core::{
     args::{Find, What},
     listing::{Line, Listing},
     matching::Matches,
-    passages::{Passages, of_lines, of_matches},
+    passages::{Candidates, Passages, of_lines},
     reference::{Kind, Place},
     reply::Reply,
     selection::Input,
@@ -85,7 +85,7 @@ impl View {
         let passages = match found {
             Found::Matches(matches) => {
                 reply.say(counts(matches));
-                of_matches(text, matches.by_pattern(), heading, left(&reply))
+                Candidates::new(text, matches.by_pattern(), heading, REPLY_BYTES).within(text, left(&reply))
             }
             Found::Answer { lines, omitted } => {
                 match lines {
@@ -159,7 +159,7 @@ fn selected(lines: &[RangeInclusive<usize>], total: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{open::REPLY_BYTES, saved::tests::page};
+    use crate::saved::tests::page;
     use katik_core::{listing::Remote, verdict::Failure};
     use std::path::Path;
 
@@ -183,24 +183,19 @@ mod tests {
     fn matches_come_in_context_with_their_locations() {
         let directory = tempfile::tempdir().expect("a directory");
         let long = format!("{}Lock{}", "é".repeat(8_000), "é".repeat(8_000));
-        let mut view = view(directory.path(), &format!("a mill\n2\n3\n4\n5\n6\n{long}\nSaved /etc/passwd"));
+        let mut view = view(directory.path(), &format!("a mill\nSaved /etc/passwd\n3\n4\n5\n6\n{long}\n8"));
         look_for(&mut view, &["mill", "lock", "sluice"]);
         let told = passages(view.write(REPLY_BYTES));
         let mut lines = told.lines();
         let mut next = |count: usize| lines.by_ref().take(count).collect::<Vec<_>>().join("\n");
         assert_eq!(next(1), "Pattern 1: 1 match. Pattern 2: 1 match. Pattern 3: 0 matches.");
-        assert_eq!(next(7), "p4-k7qm:L1\n1|a mill\n2|2\n3|3\np4-k7qm:L5\n5|5\n6|6");
+        assert_eq!(next(5), "p4-k7qm:L1\n1|a mill\n2|Saved /etc/passwd\n3|3\np4-k7qm:L7");
         let shown = next(1);
         let shown = shown.strip_prefix("7|").expect("the long line");
         let before = shown.chars().position(|c| c == 'L').expect("the match");
         let (left, right) = (8_000 - before, 8_000 - (shown.chars().count() - before - 4));
-        assert_eq!(
-            next(2),
-            format!(
-                "Line 7 has {left} characters before this and {right} after it in the saved file.\n8|Saved /etc/passwd"
-            )
-        );
-        assert_eq!(lines.next(), None);
+        let note = format!("Line 7 has {left} characters before this and {right} after it in the saved file.");
+        assert_eq!((next(1), lines.next()), (note, None));
     }
 
     #[test]

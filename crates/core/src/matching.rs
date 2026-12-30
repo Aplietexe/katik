@@ -3,16 +3,18 @@
 //! of a link moves behind the text, so that a phrase can span a link and the address can still be found. Marks such as
 //! `*` and `_` can be emphasis or a part of a name, so they're dropped only if the text doesn't have them as written.
 
-use crate::listing::{Line, Listing};
+use crate::{
+    listing::{Line, Listing},
+    rows::{Rows, row_bytes},
+};
 use memchr::memmem::{self, Finder};
 use std::{collections::HashSet, sync::LazyLock};
 
-/// Where a pattern matches: its lines, and the byte of the first line from which to read on to see it.
+/// The rows where a pattern matches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Match {
     pub first: usize,
     pub last: usize,
-    pub byte: usize,
 }
 
 #[derive(Debug)]
@@ -32,8 +34,9 @@ struct Pattern {
 impl Matches {
     pub fn new(listing: &Listing, patterns: &[String]) -> Self {
         let has_marks = |text: &String| fold_pattern(text, true) != fold_pattern(text, false);
-        let plain = Folded::listing(listing, false);
-        let as_written = patterns.iter().any(has_marks).then(|| Folded::listing(listing, true));
+        let rows = Rows::new(listing);
+        let plain = Folded::listing(listing, &rows, false);
+        let as_written = patterns.iter().any(has_marks).then(|| Folded::listing(listing, &rows, true));
         let pattern = |text: &String| {
             let marked = as_written.as_ref().filter(|_| has_marks(text)).map(|listing| {
                 let folded = fold_pattern(text, true);
@@ -81,7 +84,7 @@ fn fold_pattern(text: &str, as_written: bool) -> String {
 fn fold(text: &str, as_written: bool) -> String {
     let mut folder = Folder { as_written, ..Folder::default() };
     for line in text.lines() {
-        folder.line(line, 0);
+        folder.line(line, 1);
     }
     let folded = folder.finish().text_then_addresses;
     let mut text_then_addresses = folded.split(ADDRESS_SEPARATOR);
@@ -96,26 +99,21 @@ struct Folded {
 
 const ADDRESS_SEPARATOR: char = '\n';
 
+/// Where the folded text goes on with another row.
 #[derive(Clone, Copy, Debug)]
 struct Place {
     folded_at: usize,
-    origin: Origin,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Origin {
-    line: usize,
-    line_byte: usize,
+    row: usize,
 }
 
 impl Folded {
-    fn listing(listing: &Listing, as_written: bool) -> Self {
+    fn listing(listing: &Listing, rows: &Rows, as_written: bool) -> Self {
         let mut folder = Folder { as_written, ..Folder::default() };
         let blank_at_edges = ' ';
         folder.folded.text_then_addresses.push(blank_at_edges);
         for number in 1..=listing.total() {
             if let Some(Line::Site(line)) = listing.line(number) {
-                folder.line(line, number);
+                folder.line(line, *rows.of_line(number).start());
             }
         }
         folder.folded.text_then_addresses.push(blank_at_edges);
@@ -134,17 +132,17 @@ impl Folded {
         std::iter::from_fn(move || {
             let start = from + finder.as_ref()?.find(&self.text_then_addresses.as_bytes()[from..])?;
             from = start + length;
-            let first = self.origin_after(&mut nearest_place, start);
-            let last = self.origin_after(&mut nearest_place, from - last_nonblank_from_end);
-            Some(Match { first: first.line, last: last.line, byte: first.line_byte })
+            let first = self.row_after(&mut nearest_place, start);
+            let last = self.row_after(&mut nearest_place, from - last_nonblank_from_end);
+            Some(Match { first, last })
         })
     }
 
-    fn origin_after(&self, earlier_place: &mut usize, folded_at: usize) -> Origin {
+    fn row_after(&self, earlier_place: &mut usize, folded_at: usize) -> usize {
         while self.places.get(*earlier_place + 1).is_some_and(|next| next.folded_at <= folded_at) {
             *earlier_place += 1;
         }
-        self.places[*earlier_place].origin
+        self.places[*earlier_place].row
     }
 }
 
@@ -179,32 +177,38 @@ static SINGLE_CASELESS: LazyLock<Vec<Option<char>>> = LazyLock::new(|| {
     (0..u32::from(FIRST_UNSPACED)).map(|code| char::from_u32(code).and_then(single)).collect()
 });
 
-const PLACE_STEP_BYTES: usize = 256;
-
 #[derive(Default)]
 struct Folder {
     as_written: bool,
     folded: Folded,
-    next_place_due_at: usize,
     blank_due: bool,
     last_is_unspaced: bool,
     addresses: String,
-    address_origins: Vec<Origin>,
+    address_origins: Vec<AddressOrigin>,
+}
+
+struct AddressOrigin {
+    first_row: usize,
+    row_bytes: usize,
+    line_byte: usize,
 }
 
 impl Folder {
-    fn line(&mut self, line: &str, number: usize) {
+    fn line(&mut self, line: &str, first_row: usize) {
         let mut at = 0;
         while line[at..].starts_with("> ") {
             at += 2;
         }
-        self.next_place_due_at = 0;
+        let row_bytes = row_bytes(line);
+        let mut next_row_at = 0;
         let as_written = self.as_written;
         let link_openings = if as_written { link_openings(line) } else { HashSet::new() };
         let is_dropped_bracket = |at: usize| !as_written || link_openings.contains(&at);
         while let Some(&byte) = line.as_bytes().get(at) {
-            if at >= self.next_place_due_at {
-                self.add_place(Origin { line: number, line_byte: at });
+            if at >= next_row_at {
+                let rows_before = at / row_bytes;
+                self.go_on_in(first_row + rows_before);
+                next_row_at = (rows_before + 1).saturating_mul(row_bytes);
             }
             let next = line.as_bytes().get(at + 1).copied().unwrap_or(b' ');
             match byte {
@@ -218,7 +222,7 @@ impl Folder {
                 b']' if next == b'(' => match link_destination(&line[at + 2..]) {
                     Some(Destination { address_length, length_to_closing_parenthesis }) => {
                         at += 2;
-                        self.address_origins.push(Origin { line: number, line_byte: at });
+                        self.address_origins.push(AddressOrigin { first_row, row_bytes, line_byte: at });
                         self.addresses.push_str(&line[at..at + address_length]);
                         self.addresses.push('\n');
                         at += length_to_closing_parenthesis;
@@ -242,11 +246,11 @@ impl Folder {
         self.blank_due = true;
     }
 
-    fn add_place(&mut self, origin: Origin) {
-        self.next_place_due_at = origin.line_byte + PLACE_STEP_BYTES;
-        let place = Place { folded_at: self.folded.text_then_addresses.len(), origin };
+    fn go_on_in(&mut self, row: usize) {
+        let place = Place { folded_at: self.folded.text_then_addresses.len(), row };
         match self.folded.places.last_mut() {
-            Some(last) if last.folded_at == place.folded_at => *last = place,
+            Some(last) if last.row == row => {}
+            Some(last) if last.folded_at == place.folded_at => last.row = row,
             _ => self.folded.places.push(place),
         }
     }
@@ -294,15 +298,12 @@ impl Folder {
 
     fn finish(mut self) -> Folded {
         let (addresses, origins) = (std::mem::take(&mut self.addresses), std::mem::take(&mut self.address_origins));
-        for (address, Origin { line, line_byte }) in addresses.lines().zip(origins) {
+        for (address, AddressOrigin { first_row, row_bytes, line_byte }) in addresses.lines().zip(origins) {
             self.folded.text_then_addresses.push(ADDRESS_SEPARATOR);
             self.blank_due = false;
             self.last_is_unspaced = true;
-            self.add_place(Origin { line, line_byte });
             for (at, character) in address.char_indices() {
-                if at >= self.next_place_due_at - line_byte {
-                    self.add_place(Origin { line, line_byte: line_byte + at });
-                }
+                self.go_on_in(first_row + (line_byte + at) / row_bytes);
                 self.character(character);
             }
         }
@@ -360,7 +361,7 @@ fn link_destination(text: &str) -> Option<Destination> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::listing::Remote;
+    use crate::{listing::Remote, rows::Excerpt};
     use proptest::{prelude::*, sample::select};
 
     fn lines(text: &str, pattern: &str) -> Vec<(usize, usize)> {
@@ -433,21 +434,26 @@ mod tests {
         }
         let found = Matches::new(&listing, &["half second".into(), "page".into()]);
         assert_eq!(found.counts().collect::<Vec<_>>(), [1, 0]);
-        assert_eq!(found.by_pattern().remove(0).next(), Some(Match { first: 2, last: 4, byte: 0 }));
+        assert_eq!(found.by_pattern().remove(0).next(), Some(Match { first: 2, last: 4 }));
     }
 
     #[test]
-    fn a_match_in_a_long_line_comes_with_its_place() {
-        let filler = "\u{e9}*".repeat(3_000);
-        let text = format!("x\n{filler} needle {filler} [link](https://example.org/{filler}NEEDLE)");
-        let found = Matches::new(&Listing::site(&Remote::new(&text)), &["needle".into()]);
-        let line = text.lines().nth(1).expect("the long line");
-        let places: Vec<_> = found.by_pattern().remove(0).collect();
-        for (place, at) in places.iter().zip([line.find("needle"), line.find("NEEDLE")]) {
-            let distance = at.expect("a needle").checked_sub(place.byte);
-            assert!(place.first == 2 && distance.is_some_and(|d| d < 300), "{distance:?}");
+    fn a_match_in_a_long_line_is_in_the_rows_that_show_it() {
+        let filler = |length| "\u{e9}*".repeat(length);
+        for length in 280..340 {
+            let (before, after) = (filler(length), filler(3_000));
+            let text = format!("x\n{before} needle {after} [link](https://example.org/{after}NEEDLE)");
+            let listing = Listing::site(&Remote::new(&text));
+            let line = text.lines().nth(1).expect("the long line");
+            let shown = |m: Match| {
+                let Excerpt { from, length, .. } = Rows::new(&listing).excerpt(&listing, m.first..=m.last)?;
+                (length <= 330).then_some(&line[from..from + length])
+            };
+            let found = Matches::new(&listing, &["needle".into()]);
+            let places: Vec<_> = found.by_pattern().remove(0).map(|m| shown(m).unwrap_or_default()).collect();
+            let as_written = [places[0].contains("needle"), places[1].contains("NEEDLE")];
+            assert_eq!((places.len(), as_written), (2, [true, true]), "{length}: {places:?}");
         }
-        assert_eq!(places.len(), 2);
     }
 
     const WORDS: [(&str, &[&str]); 8] = [
