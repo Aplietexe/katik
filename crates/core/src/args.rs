@@ -117,6 +117,8 @@ impl Search {
     }
 }
 
+pub const MAX_PATTERNS: usize = 8;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum What {
     Patterns(Vec<String>),
@@ -133,7 +135,7 @@ impl Find {
     pub fn parse(sources: &[String], patterns: Option<Vec<String>>, question: Option<String>) -> Result<Self, String> {
         let what = match (patterns, question) {
             (Some(patterns), None) => {
-                count(&patterns, 8, "patterns")?;
+                count(&patterns, MAX_PATTERNS, "patterns")?;
                 if patterns.iter().any(|p| p.trim().is_empty()) {
                     return Err("Patterns can't be empty.".into());
                 }

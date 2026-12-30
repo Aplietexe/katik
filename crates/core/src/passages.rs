@@ -1,4 +1,5 @@
 use crate::{
+    args::MAX_PATTERNS,
     listing::{Line, Listing},
     matching::Match,
 };
@@ -7,10 +8,12 @@ use std::{
     ops::RangeInclusive,
 };
 
-const CONTEXT: usize = 2;
-const MOST: usize = 20;
+const CONTEXT_LINES: usize = 2;
+const MAX_PASSAGES: usize = 20;
 
-const LOCATION: usize = 28;
+const LOCATION_BYTES: usize = 28;
+const NUMBER_AND_MARK_BYTES: usize = 10;
+const CUT_LINE_NOTE_BYTES: usize = 120;
 
 /// Lines to show. Matches whose contexts overlap or touch belong to one passage, and so do neighboring chosen lines.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -31,24 +34,26 @@ pub struct Excerpt {
 }
 
 /// Matches in context, in at most `room` bytes of a reply. Patterns take turns, so that many matches of one leave room
-/// for the others. `heading` is how many lines introduce a PDF page or a search result. They come along with a match.
+/// for the others. The lines that introduce a PDF page or a search result come along with a match.
 pub fn of_matches(
     listing: &Listing,
     mut patterns: Vec<impl Iterator<Item = Match> + Clone>,
-    heading: usize,
+    heading_lines: usize,
     room: usize,
 ) -> Passages {
     let mut wanted = vec![false; listing.total() + 1];
     for matches in &patterns {
         matches.clone().for_each(|m| wanted[m.first..=m.last].fill(true));
     }
-    let starts: Vec<usize> = separate(&numbers(&wanted), CONTEXT).map(|passage| passage[0]).collect();
+    let passage_starts: Vec<usize> =
+        split_into_passages(&numbers(&wanted), CONTEXT_LINES).map(|passage| passage[0]).collect();
     let mut begun = BTreeSet::new();
     let mut admits = |m: &Match| {
-        let passage = starts.partition_point(|start| *start <= m.first);
-        begun.contains(&passage) || begun.len() < MOST && begun.insert(passage)
+        let passage = passage_starts.partition_point(|start| *start <= m.first);
+        begun.contains(&passage) || begun.len() < MAX_PASSAGES && begun.insert(passage)
     };
-    let mut choice = Choice::new(listing, room, room / 16);
+    let room_for_first_matches = room / 2;
+    let mut choice = Choice::new(listing, room, room_for_first_matches / MAX_PATTERNS);
     for m in patterns.iter().filter_map(|matches| matches.clone().next()) {
         if admits(&m) {
             choice.add(m.first..=m.last, m.byte);
@@ -61,98 +66,103 @@ pub fn of_matches(
                 choice.full |= !choice.has_room_for(&around(&m));
                 choice.add(m.first..=m.last, m.byte);
                 choice.add(around(&m), 0);
-                choice.add_heading(m.first, heading);
+                choice.add_heading(m.first, heading_lines);
             }
             true
         });
     }
-    choice.finish(&wanted, CONTEXT)
+    choice.finish(&wanted, CONTEXT_LINES)
 }
 
 fn around(m: &Match) -> RangeInclusive<usize> {
-    m.first.saturating_sub(CONTEXT)..=m.last + CONTEXT
+    m.first.saturating_sub(CONTEXT_LINES)..=m.last + CONTEXT_LINES
 }
 
 fn numbers(wanted: &[bool]) -> Vec<usize> {
     (1..wanted.len()).filter(|line| wanted[*line]).collect()
 }
 
-fn separate(lines: &[usize], context: usize) -> impl Iterator<Item = &[usize]> {
+fn split_into_passages(lines: &[usize], context: usize) -> impl Iterator<Item = &[usize]> {
     lines.chunk_by(move |a, b| b - a <= 2 * context + 1)
 }
 
 /// Chosen lines without context. The first ranges matter most.
-pub fn of_lines(listing: &Listing, ranges: &[RangeInclusive<usize>], heading: usize, room: usize) -> Passages {
+pub fn of_lines(listing: &Listing, ranges: &[RangeInclusive<usize>], heading_lines: usize, room: usize) -> Passages {
     let mut wanted = vec![false; listing.total() + 1];
     let mut choice = Choice::new(listing, room, room / 2);
     for range in ranges {
         wanted[range.clone()].fill(true);
         choice.add(range.clone(), 0);
-        choice.add_heading(*range.start(), heading);
+        choice.add_heading(*range.start(), heading_lines);
     }
     choice.finish(&wanted, 0)
 }
 
 struct Choice<'a> {
     listing: &'a Listing,
-    left: usize,
-    most_per_line: usize,
+    bytes_left: usize,
+    most_bytes_per_line: usize,
     lines: BTreeMap<usize, Excerpt>,
     full: bool,
 }
 
 impl<'a> Choice<'a> {
-    fn new(listing: &'a Listing, room: usize, most_per_line: usize) -> Self {
-        Self { listing, left: room, most_per_line, lines: BTreeMap::new(), full: false }
+    fn new(listing: &'a Listing, room: usize, most_bytes_per_line: usize) -> Self {
+        Self { listing, bytes_left: room, most_bytes_per_line, lines: BTreeMap::new(), full: false }
     }
 
-    fn add_heading(&mut self, line: usize, lines: usize) {
+    fn add_heading(&mut self, line: usize, heading_lines: usize) {
         if let Some(start) = self.listing.part_of(line).and_then(|part| self.listing.part_start(part)) {
-            self.add(start..=start + lines - 1, 0);
+            self.add(start..=start + heading_lines - 1, 0);
         }
     }
 
-    fn add(&mut self, lines: RangeInclusive<usize>, byte: usize) {
+    fn add(&mut self, lines: RangeInclusive<usize>, first_line_byte_to_show: usize) {
         let first = *lines.start();
         for line in lines {
-            let Some((excerpt, cost)) = self.cost(line, if line == first { byte } else { 0 }) else { continue };
+            let byte_to_show = if line == first { first_line_byte_to_show } else { 0 };
+            let Some((excerpt, cost)) = self.excerpt_and_cost(line, byte_to_show) else { continue };
             let is_near = self.lines.range(line - 1..=line + 1).next().is_some();
-            let location = if is_near { 0 } else { LOCATION };
-            self.full |= cost + location > self.left;
+            let location = if is_near { 0 } else { LOCATION_BYTES };
+            self.full |= cost + location > self.bytes_left;
             if self.full {
                 return;
             }
-            self.left -= cost + location;
+            self.bytes_left -= cost + location;
             self.lines.insert(line, excerpt);
         }
     }
 
     fn has_room_for(&self, lines: &RangeInclusive<usize>) -> bool {
-        lines.clone().filter_map(|line| self.cost(line, 0)).map(|(_, cost)| cost).sum::<usize>() + LOCATION <= self.left
+        lines.clone().filter_map(|line| self.excerpt_and_cost(line, 0)).map(|(_, cost)| cost).sum::<usize>()
+            + LOCATION_BYTES
+            <= self.bytes_left
     }
 
-    fn cost(&self, line: usize, byte: usize) -> Option<(Excerpt, usize)> {
+    fn excerpt_and_cost(&self, line: usize, byte_to_show: usize) -> Option<(Excerpt, usize)> {
         let (Line::Site(text) | Line::Katik(text)) = self.listing.line(line)?;
-        let excerpt = cut(line, text, byte, self.most_per_line);
-        let cost = excerpt.length + 10 + if excerpt.length < text.len() { 120 } else { 0 };
+        let excerpt = cut(line, text, byte_to_show, self.most_bytes_per_line);
+        let note = if excerpt.length < text.len() { CUT_LINE_NOTE_BYTES } else { 0 };
+        let cost = NUMBER_AND_MARK_BYTES + excerpt.length + note;
         (!self.lines.contains_key(&line)).then_some((excerpt, cost))
     }
 
     fn finish(self, wanted: &[bool], context: usize) -> Passages {
         let is_shown = |line: &usize| self.lines.contains_key(line);
         let mut missing = numbers(wanted);
-        let shown = separate(&missing, context).filter(|passage| passage.iter().any(is_shown)).count();
+        let shown = split_into_passages(&missing, context).filter(|passage| passage.iter().any(is_shown)).count();
         missing.retain(|line| !is_shown(line));
-        let total = shown + separate(&missing, context).count();
+        let total = shown + split_into_passages(&missing, context).count();
         Passages { lines: self.lines.into_values().collect(), shown, total }
     }
 }
 
-fn cut(line: usize, text: &str, byte: usize, most: usize) -> Excerpt {
+fn cut(line: usize, text: &str, byte_to_show: usize, most: usize) -> Excerpt {
     if text.len() <= most {
         return Excerpt { line, from: 0, length: text.len() };
     }
-    let from = text.floor_char_boundary(byte.saturating_sub(most / 4).min(text.len() - most));
+    let context_before = most / 4;
+    let from = text.floor_char_boundary(byte_to_show.saturating_sub(context_before).min(text.len() - most));
     Excerpt { line, from, length: text.floor_char_boundary(from + most) - from }
 }
 
@@ -242,7 +252,10 @@ mod tests {
             prop_assert!(shown.iter().all(|line| windows.contains(line)));
             prop_assert_eq!(found.total - found.shown, count(&around(&matched.difference(&shown).copied().collect())));
             let separate = count(&windows);
-            if lengths.iter().all(|length| *length <= room / 16) && lengths.iter().sum::<usize>() + 60 * lengths.len() < room {
+            let no_line_is_cut = lengths.iter().all(|length| *length <= room / 16);
+            let number_and_location_bytes = 60;
+            let all_lines_fit = lengths.iter().sum::<usize>() + number_and_location_bytes * lengths.len() < room;
+            if no_line_is_cut && all_lines_fit {
                 prop_assert_eq!((found.shown, found.total), (separate.min(20), separate));
                 prop_assert!(separate > 20 || numbers(&found) == windows);
             }
