@@ -15,7 +15,11 @@ case "${1-}" in
     cargo test --quiet --workspace
     wait $!
     ;;
-journey | pages | chrome | reach)
+chrome)
+    cargo build --quiet --package katik-net --example send
+    python checks/chrome/world.py
+    ;;
+journey | pages | reach)
     echo "Not built yet: $1" >&2
     exit 1
     ;;

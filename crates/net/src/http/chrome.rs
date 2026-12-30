@@ -148,14 +148,16 @@ fn transfer(request: &Request, addresses: &[IpAddr], certificates: &CStr, until:
 }
 
 fn outcome(host: &str, transfer: Transfer, code: c_int) -> Answer {
-    let connected = transfer.connected();
-    let Incoming { status, headers, begun, body, too_long, refused } = transfer.take();
+    let (connected, reset) = (transfer.sent(), transfer.reset());
+    let Incoming { status, headers, begun, open_ended, body, too_long, refused } = transfer.take();
     if too_long {
         return Err(NoResponse::too_long());
     }
     if begun {
         let end = match code {
             curl::OK => End::Complete,
+            // Many servers end the connection without the farewell that TLS asks for, and browsers accept that.
+            curl::RECEIVE if open_ended && !reset => End::Complete,
             curl::TIMED_OUT => End::Late,
             _ => End::Cut,
         };
@@ -164,6 +166,7 @@ fn outcome(host: &str, transfer: Transfer, code: c_int) -> Answer {
     Err(NoResponse::Site(match code {
         curl::COULDNT_CONNECT => match refused {
             Some(address) => return Err(NoResponse::blocked(host, address)),
+            None if reset => Silence::Cut,
             None => Silence::Unreachable("The site didn't accept a connection.".into()),
         },
         curl::TIMED_OUT => Silence::Timeout { connected },
