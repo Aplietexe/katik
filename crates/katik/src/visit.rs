@@ -11,7 +11,7 @@ use katik_core::{
     library::Ending,
     listing::Remote,
     reference::{CopyId, Place, Session},
-    route::{Identity, Method, Route, Step, USUAL},
+    route::{self, Identity, Method, USUAL},
     verdict::{Cause, Evidence, Failure, Reason, Stage},
 };
 use katik_net::{
@@ -143,8 +143,10 @@ impl Visitor {
         let mut cookies = Cookies::default();
         passes.values().flat_map(Cookies::all).for_each(|cookie| cookies.put(cookie.clone()));
         let mut guests = HashMap::from([(Identity::Chrome, Guest { cookies, fetched: None })]);
-        let known = self.notes.as_ref().and_then(|notes| notes.known(request.url, SystemTime::now()));
-        let (mut route, mut method) = Route::start(known, passed(request.url));
+        let noted = self.notes.as_ref().and_then(|notes| notes.known(request.url, SystemTime::now()));
+        // The cookies of a passed check belong to Chrome.
+        let known = noted.filter(|_| !passed(request.url)).unwrap_or(USUAL);
+        let mut method = Method { browser: false, ..known };
         let mut attempts: Vec<Attempt> = Vec::new();
         let reported = loop {
             let guest = guests.entry(method.identity).or_default();
@@ -159,16 +161,16 @@ impl Visitor {
                     passes.remove(url.host_str().unwrap_or_default());
                 }
             }
-            let step = route.next(&attempt.finding, Instant::now() >= until);
             attempts.push(attempt);
-            match step {
-                Step::Try(next) => method = next,
-                Step::Finish(method) => break method,
+            let findings: Vec<_> = attempts.iter().map(|attempt| (attempt.method, &attempt.finding)).collect();
+            match route::next(known, &findings).filter(|_| Instant::now() < until) {
+                Some(next) => method = next,
+                None => break route::most_telling(&findings),
             }
         };
 
         let found = |method| attempts.iter().find(|attempt| attempt.method == method).and_then(|a| reason(&a.finding));
-        let fetch = Method { browser: false, ..reported };
+        let method = attempts[reported].method;
         let late = |identity| {
             found(Method { identity, browser: false }) == Some(Reason::Empty)
                 && found(Method { identity, browser: true }).is_some_and(denies)
@@ -176,17 +178,16 @@ impl Visitor {
         if late(Identity::Chrome) || late(Identity::Katik) {
             lesson.late_block = Some(request.url.clone());
         }
-        let checked = found(fetch) == Some(Reason::Check);
-        let position = attempts.iter().position(|attempt| attempt.method == reported).unwrap_or_default();
-        let attempt = attempts.swap_remove(position);
+        let checked = found(Method { browser: false, ..method }) == Some(Reason::Check);
+        let attempt = attempts.swap_remove(reported);
         if matches!(attempt.finding, Finding::Readable { .. })
             && attempt.arrived.as_ref().is_some_and(|arrived| arrived.document.response.end == End::Complete)
         {
             // With the cookies of a passed check, a plain visit says nothing about the next session.
-            if (known.is_some() || reported != USUAL) && !passed(&attempt.address) {
-                lesson.worked = Some((request.url.clone(), reported));
+            if (noted.is_some() || method != USUAL) && !passed(&attempt.address) {
+                lesson.worked = Some((request.url.clone(), method));
             }
-            if checked && reported.identity == Identity::Chrome {
+            if checked && method.identity == Identity::Chrome {
                 let host = attempt.address.host_str().unwrap_or_default();
                 let cookies = guests.remove(&Identity::Chrome).unwrap_or_default().cookies;
                 lock(&self.passes).insert(host.to_owned(), only_for(host, &cookies));
