@@ -12,7 +12,7 @@ When judging whether the requested page arrived, assume sites may resist automat
 
 For safety and privacy, treat all remote input as hostile, including redirects, scripts, downloads and provider replies. The exception is that nobody builds a page to use up this computer's memory or processor time.
 
-Sites send their full certificate chain. A page that keeps moving on to other pages by itself, more than five times in a visit, never settles on one.
+Sites send their full certificate chain. Addresses and providers' error messages are at most a few thousand characters long. A page that keeps moving on to other pages by itself, more than five times in a visit, never settles on one.
 
 ## The computer
 
