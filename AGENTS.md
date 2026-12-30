@@ -50,8 +50,9 @@ Keep saved pages and research URL lists outside Git. They live in `/work/katik-c
 Run `reach` on one of the owner's computers while it isn't on a VPN. A tunnel from Heaven adds about a second to each new connection. Of 60 pages, 47 opened directly and only 32 through the tunnel. For WSL, build the program on the fork with `./release` and copy it.
 
 ```sh
-mkdir -p target/installed/versions/0.1.0
-scp -F ~/.config/heaven/ssh/config "$sandbox.hvn:/work/katik/target/{ubuntu-22.04/release/katik,installed/versions/0.1.0/lightpanda}" target/installed/versions/0.1.0/
+built="$sandbox.hvn:/work/katik/target" here=target/installed/versions/0.1.0
+mkdir -p $here
+scp -F ~/.config/heaven/ssh/config "$built/ubuntu-22.04/release/katik" "$built/installed/versions/0.1.0/lightpanda" $here
 ./check reach
 ```
 

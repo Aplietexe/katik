@@ -10,7 +10,7 @@ If a page can't be read, the agent learns why, so that it doesn't mistake a logi
 
 ## Install
 
-You need Linux on x86-64 or a Mac with Apple silicon, [Rust](https://rustup.rs) and a C compiler. On Windows, install Katik in WSL with Ubuntu 22.04 or later. Setup also registers it with the clients on the Windows side.
+You need Linux on x86-64 or a Mac with Apple silicon, [Rust](https://rustup.rs), a C compiler and `curl`. On Windows, install Katik in WSL with Ubuntu 22.04 or later. Setup also registers it with the clients on the Windows side.
 
 There is no public download yet, so build Katik from this repository and let it install itself.
 
