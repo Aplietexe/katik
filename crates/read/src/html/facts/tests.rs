@@ -285,6 +285,7 @@ fn pages_without_the_requested_content() {
         Visit { requested, address, html, ..VISIT }.check("Empty Page");
     }
     other(LOG, HOME, museum);
+    Visit { address: HOME, html: shell, ..VISIT }.check("Empty Page, scripts");
     for front in [HOME, "https://ferry.example/en/"] {
         other(LOG, front, "<title>Crossings to Marrow Island</title><p>Book your summer crossing here.</p>");
     }

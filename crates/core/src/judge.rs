@@ -431,8 +431,9 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
 
     // The status is fine. Is it the page that was asked for, and all of it?
     if address::leads_elsewhere(requested, address, page) || address::names_another(requested, address, page) {
-        let finding = "The site answered with a page about something else.";
-        return Some(Obstacle::new(Reason::Empty, Cause::Page, Stage::Redirect, finding).quote(address.as_str()));
+        let found = "The site answered with a page about something else.";
+        let found = Obstacle::new(Reason::Empty, Cause::Page, Stage::Redirect, found);
+        return Some(found.quote(address.as_str()).scripts(is_shell));
     }
     if let Some(found) = unfinished(page, arrival.end) {
         return Some(found);
