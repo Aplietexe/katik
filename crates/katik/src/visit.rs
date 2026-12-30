@@ -146,7 +146,9 @@ impl Visitor {
             }
             if checked && method.identity == Identity::Chrome {
                 let host = attempt.final_url.host_str().unwrap_or_default();
-                lock(&self.check_cookies_by_host).insert(host.to_owned(), cookies[&Identity::Chrome].only_for(host));
+                if let Some(cookies) = cookies[&Identity::Chrome].only_for(host) {
+                    lock(&self.check_cookies_by_host).insert(host.to_owned(), cookies);
+                }
             }
         }
         Ok(attempt)

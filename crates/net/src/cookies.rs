@@ -63,9 +63,11 @@ impl Cookies {
         }
     }
 
-    pub fn only_for(&self, host: &str) -> Self {
+    /// None if there is none for this host.
+    pub fn only_for(&self, host: &str) -> Option<Self> {
         let own = |cookie: &Cookie| Cookie { domain: host.into(), ..cookie.clone() };
-        Self(self.0.iter().filter(|cookie| cookie.goes_to(host)).map(own).collect())
+        let cookies: Vec<_> = self.0.iter().filter(|cookie| cookie.goes_to(host)).map(own).collect();
+        (!cookies.is_empty()).then_some(Self(cookies))
     }
 
     pub fn extend(&mut self, others: &Self) {
