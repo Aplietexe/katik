@@ -45,9 +45,9 @@ pub enum Line<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Listing {
     text: String,
-    lines: Vec<usize>,
-    own: Vec<usize>,
-    parts: Vec<usize>,
+    line_starts: Vec<usize>,
+    katik_lines: Vec<usize>,
+    part_starts: Vec<usize>,
 }
 
 impl Listing {
@@ -65,41 +65,41 @@ impl Listing {
 
     pub fn push_katik(&mut self, line: &str) {
         self.push(line);
-        self.own.push(self.total());
+        self.katik_lines.push(self.total());
     }
 
     /// Starts another PDF page or search result with a line of Katik's.
     pub fn start_part(&mut self, heading: &str) {
         self.push_katik(heading);
-        self.parts.push(self.total());
+        self.part_starts.push(self.total());
     }
 
     pub fn total(&self) -> usize {
-        self.lines.len()
+        self.line_starts.len()
     }
 
     pub fn line(&self, number: usize) -> Option<Line<'_>> {
-        let start = *self.lines.get(number.checked_sub(1)?)?;
-        let end = self.lines.get(number).map_or(self.text.len(), |next| *next);
+        let start = *self.line_starts.get(number.checked_sub(1)?)?;
+        let end = self.line_starts.get(number).map_or(self.text.len(), |next| *next);
         let line = self.text[start..end].trim_end_matches('\n');
-        Some(match self.own.binary_search(&number) {
+        Some(match self.katik_lines.binary_search(&number) {
             Ok(_) => Line::Katik(line),
             Err(_) => Line::Site(line),
         })
     }
 
     pub fn part_start(&self, part: usize) -> Option<usize> {
-        self.parts.get(part.checked_sub(1)?).copied()
+        self.part_starts.get(part.checked_sub(1)?).copied()
     }
 
     pub fn part_of(&self, line: usize) -> Option<usize> {
-        let part = self.parts.partition_point(|start| *start <= line);
+        let part = self.part_starts.partition_point(|start| *start <= line);
         (part > 0 && line <= self.total()).then_some(part)
     }
 
     /// The lines as a file. Remote lines are marked if some lines are Katik's.
     pub fn file(&self) -> String {
-        if self.own.is_empty() {
+        if self.katik_lines.is_empty() {
             return self.text.clone();
         }
         let mut file = String::with_capacity(self.text.len() + self.total());
@@ -114,7 +114,7 @@ impl Listing {
     }
 
     fn push(&mut self, line: &str) {
-        self.lines.push(self.text.len());
+        self.line_starts.push(self.text.len());
         self.text.push_str(line);
         self.text.push('\n');
     }
@@ -132,7 +132,7 @@ mod tests {
     }
 
     #[test]
-    fn parts_and_own_lines_keep_their_numbers() {
+    fn parts_and_katik_lines_keep_their_numbers() {
         let mut listing = Listing::default();
         for page in ["one\ntwo\n", "", "\nfour"] {
             listing.start_part("Page");
