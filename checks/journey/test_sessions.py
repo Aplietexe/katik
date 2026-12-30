@@ -1,14 +1,18 @@
 """Several callers, cancelled calls, deadlines and sessions that end badly."""
 
+import time
 from collections.abc import Callable
 from itertools import count
+from pathlib import Path
 
 import pytest
 from providers import Hit, Providers
 from samples import PROSE, article
+from test_copies import Clock
 from test_visits import SHELL
 
-from client import Katik, ended
+from client import Call, Katik, ended
+from reply import Entry
 from web import Gate, Inconclusive, Web, answer
 
 GAUGE = "https://river.example.org/gauge"
@@ -100,11 +104,14 @@ def halves(page: str, gate: Gate) -> list[bytes | Gate]:
     return [page[:-20].encode(), gate, page[-20:].encode()]
 
 
-def test_deadlines(web: Web, providers: Providers, katik: Katik) -> None:
+def test_deadlines(web: Web, providers: Providers, start: Callable[..., Katik], tmp_path: Path) -> None:
+    clock = Clock(tmp_path)
+    katik = start(**clock.environment)
     held = [Gate() for _ in range(4)]
     web["https://slow.example.org/"] = answer(article("Slow", "Too late."), before=held[0])
     web["https://half.example.org/"] = answer([*halves(article("Half", *PROSE), held[1])])
     web["https://fast.example.org/"] = answer(article("Fast", "The ferry leaves at nine."))
+    web["https://tick.example.org/"] = answer("tick", kind="text/plain")
     providers.openai["ferry"] = [Hit("https://ferry.example.org/", "The ferry", "It leaves at nine.")]
     providers.brave["ferry"] = answer("{}", before=held[2])
     providers.model = answer("{}", before=held[3])
@@ -116,18 +123,25 @@ def test_deadlines(web: Web, providers: Providers, katik: Katik) -> None:
     for gate in held:
         gate.reached()
 
-    result = searched.entry()
-    assert searched.seconds <= 15
+    def entries(call: Call, limit: int) -> list[Entry]:
+        """The reply, with the clock running fast until the last two seconds."""
+        while call.waits(0.02) and clock.seconds + time.monotonic() - call.started < limit - 2:
+            clock.pass_seconds(1)
+            # All parts of the program look at the clock again once there's a new visit.
+            katik.open("https://tick.example.org/", refresh=True)
+        replied = call.entries()
+        assert call.seconds + clock.seconds <= limit
+        return replied
+
+    (result,) = entries(searched, 15)
     assert result.hits
     assert "Brave" in result.provider_errors
-    slow, half, fast = opened.entries()
-    assert opened.seconds <= 25
+    slow, half, fast = entries(opened, 25)
     assert slow.failure["reason"] == "timeout"
     assert half.incomplete
     assert PROSE[-1] in half.text
     assert "The ferry leaves at nine." in fast.text
-    answered = asked.entry()
-    assert asked.seconds <= 50
+    (answered,) = entries(asked, 50)
     assert answered.model_error
     assert answered.reference == fast.reference
     assert answered.saved

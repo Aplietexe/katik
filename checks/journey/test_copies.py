@@ -111,8 +111,11 @@ class Clock:
         os.pwrite(self.file, bytes(8), 0)
         self.environment = {"LD_PRELOAD": str(library), "CLOCK_AHEAD": str(folder / "ahead")}
 
-    def pass_minutes(self, minutes: float) -> None:
-        self.seconds += int(minutes * 60)
+    def pass_minutes(self, minutes: int) -> None:
+        self.pass_seconds(minutes * 60)
+
+    def pass_seconds(self, seconds: int) -> None:
+        self.seconds += seconds
         os.pwrite(self.file, self.seconds.to_bytes(8, "little"), 0)
 
 
