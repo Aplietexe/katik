@@ -242,8 +242,7 @@ def _model(lines: _Lines, entry: Entry) -> None:
 
 
 def _passages(lines: _Lines, entry: Entry) -> None:
-    blank = ", since it has only blanks or Markdown syntax"
-    if found := lines.take_own_line(rf"(?:(?:^| )Pattern \d+: \d+ match(?:es)?(?:{blank})?\.)+"):
+    if found := lines.take_own_line(r"(?:(?:^| )Pattern \d+: \d+ match(?:es)?\.)+"):
         entry.counts = {int(n): int(total) for n, total in re.findall(r"Pattern (\d+): (\d+)", found[0])}
     if found := lines.take_own_line(r"Showing (\d+) of (\d+) passages\."):
         entry.passages_shown = int(found[1]), int(found[2])

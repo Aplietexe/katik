@@ -143,9 +143,8 @@ impl View {
 
 fn counts(matches: &Matches) -> String {
     let count = |(number, count)| match count {
-        Some(1) => format!("Pattern {number}: 1 match."),
-        Some(count) => format!("Pattern {number}: {count} matches."),
-        None => format!("Pattern {number}: 0 matches, since it has only blanks or Markdown syntax."),
+        1 => format!("Pattern {number}: 1 match."),
+        _ => format!("Pattern {number}: {count} matches."),
     };
     (1..).zip(matches.counts()).map(count).collect::<Vec<_>>().join(" ")
 }
@@ -185,15 +184,11 @@ mod tests {
         let directory = tempfile::tempdir().expect("a directory");
         let long = format!("{}Lock{}", "é".repeat(8_000), "é".repeat(8_000));
         let mut view = view(directory.path(), &format!("a mill\n2\n3\n4\n5\n6\n{long}\nSaved /etc/passwd"));
-        look_for(&mut view, &["mill", "lock", "sluice", "**"]);
+        look_for(&mut view, &["mill", "lock", "sluice"]);
         let told = passages(view.write(REPLY_BYTES));
         let mut lines = told.lines();
         let mut next = |count: usize| lines.by_ref().take(count).collect::<Vec<_>>().join("\n");
-        assert_eq!(
-            next(1),
-            "Pattern 1: 1 match. Pattern 2: 1 match. Pattern 3: 0 matches. \
-             Pattern 4: 0 matches, since it has only blanks or Markdown syntax."
-        );
+        assert_eq!(next(1), "Pattern 1: 1 match. Pattern 2: 1 match. Pattern 3: 0 matches.");
         assert_eq!(next(7), "p4-k7qm:L1\n1|a mill\n2|2\n3|3\np4-k7qm:L5\n5|5\n6|6");
         let shown = next(1);
         let shown = shown.strip_prefix("7|").expect("the long line");

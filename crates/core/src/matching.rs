@@ -1,10 +1,11 @@
-//! The listing and the patterns are folded alike, and then compared byte by byte. Folding drops emphasis, escapes and
-//! the brackets of links, turns every run of blanks and line breaks into one space, and unifies case, quotes and dashes.
-//! The address of a link moves behind the text, so that a phrase can span a link and the address can still be found.
+//! The listing and the patterns are folded alike, and then compared byte by byte. Folding drops escapes and the brackets
+//! of links, turns every run of blanks and line breaks into one space, and unifies case, quotes and dashes. The address
+//! of a link moves behind the text, so that a phrase can span a link and the address can still be found. Marks such as
+//! `*` and `_` can be emphasis or a part of a name, so they're dropped only if the text doesn't have them as written.
 
 use crate::listing::{Line, Listing};
 use memchr::memmem::{self, Finder};
-use std::sync::LazyLock;
+use std::{collections::HashSet, sync::LazyLock};
 
 /// Where a pattern matches: its lines, and the byte of the first line from which to read on to see it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,28 +31,27 @@ struct Pattern {
 
 impl Matches {
     pub fn new(listing: &Listing, patterns: &[String]) -> Self {
-        let has_name_marks = |text: &String| fold_pattern(text, true).contains(['_', ']']);
+        let has_marks = |text: &String| fold_pattern(text, true) != fold_pattern(text, false);
         let plain = Folded::listing(listing, false);
-        let as_written = patterns.iter().any(has_name_marks).then(|| Folded::listing(listing, true));
-        let name_found_as_written = |text: &String| {
-            let listing = as_written.as_ref().filter(|_| has_name_marks(text))?;
-            let folded = fold_pattern(text, true);
-            let count = listing.count(&folded);
-            (count > 0).then_some(Pattern { folded, as_written: true, count })
-        };
-        let without_marks = |text: &String| {
+        let as_written = patterns.iter().any(has_marks).then(|| Folded::listing(listing, true));
+        let pattern = |text: &String| {
+            let marked = as_written.as_ref().filter(|_| has_marks(text)).map(|listing| {
+                let folded = fold_pattern(text, true);
+                Pattern { count: listing.count(&folded), folded, as_written: true }
+            });
             let folded = fold_pattern(text, false);
-            let count = plain.count(&folded);
-            Pattern { folded, as_written: false, count }
+            match marked {
+                Some(marked) if marked.count > 0 || !folded.contains(char::is_alphanumeric) => marked,
+                _ => Pattern { count: plain.count(&folded), folded, as_written: false },
+            }
         };
-        let patterns =
-            patterns.iter().map(|text| name_found_as_written(text).unwrap_or_else(|| without_marks(text))).collect();
+        let patterns = patterns.iter().map(pattern).collect();
         Self { plain, as_written, patterns }
     }
 
-    /// How often each pattern matches without overlap. None if folding leaves nothing of the pattern.
-    pub fn counts(&self) -> impl Iterator<Item = Option<usize>> {
-        self.patterns.iter().map(|pattern| (!pattern.folded.is_empty()).then_some(pattern.count))
+    /// How often each pattern matches without overlap.
+    pub fn counts(&self) -> impl Iterator<Item = usize> {
+        self.patterns.iter().map(|pattern| pattern.count)
     }
 
     /// The matches of each pattern in order. Those in addresses of links come last.
@@ -199,6 +199,9 @@ impl Folder {
             at += 2;
         }
         self.next_place_due_at = 0;
+        let as_written = self.as_written;
+        let link_openings = if as_written { link_openings(line) } else { HashSet::new() };
+        let is_dropped_bracket = |at: usize| !as_written || link_openings.contains(&at);
         while let Some(&byte) = line.as_bytes().get(at) {
             if at >= self.next_place_due_at {
                 self.add_place(Origin { line: number, line_byte: at });
@@ -209,8 +212,9 @@ impl Folder {
                     self.ascii(next);
                     at += 2;
                 }
-                b'~' if next == b'~' => at += 2,
-                b'!' if next == b'[' => at += 1,
+                b'~' if next == b'~' && !as_written => at += 2,
+                b'!' if next == b'[' && is_dropped_bracket(at + 1) => at += 1,
+                b'[' if is_dropped_bracket(at) => at += 1,
                 b']' if next == b'(' => match link_destination(&line[at + 2..]) {
                     Some(Destination { address_length, length_to_closing_parenthesis }) => {
                         at += 2;
@@ -249,8 +253,7 @@ impl Folder {
 
     fn ascii(&mut self, byte: u8) {
         match byte {
-            b'*' | b'`' | b'[' => {}
-            b'_' | b']' if !self.as_written => {}
+            b'*' | b'`' | b'_' | b'[' | b']' if !self.as_written => {}
             b'-' => self.push_dash_once(),
             _ if byte.is_ascii_whitespace() => self.blank_due = true,
             _ => self.push(char::from(byte.to_ascii_lowercase()), false),
@@ -307,6 +310,23 @@ impl Folder {
     }
 }
 
+fn link_openings(line: &str) -> HashSet<usize> {
+    let (mut open, mut openings) = (Vec::new(), HashSet::new());
+    let mut bytes = line.bytes().enumerate();
+    while let Some((at, byte)) = bytes.next() {
+        match byte {
+            b'\\' => drop(bytes.next()),
+            b'[' => open.push(at),
+            b']' => {
+                let after = line[at + 1..].strip_prefix('(');
+                openings.extend(open.pop().filter(|_| after.and_then(link_destination).is_some()));
+            }
+            _ => {}
+        }
+    }
+    openings
+}
+
 struct Destination {
     address_length: usize,
     length_to_closing_parenthesis: usize,
@@ -346,7 +366,7 @@ mod tests {
     fn lines(text: &str, pattern: &str) -> Vec<(usize, usize)> {
         let found = Matches::new(&Listing::site(&Remote::new(text)), &[pattern.to_owned()]);
         let lines: Vec<_> = found.by_pattern().remove(0).map(|m| (m.first, m.last)).collect();
-        assert_eq!(found.counts().next().flatten().unwrap_or(0), lines.len());
+        assert_eq!(found.counts().next(), Some(lines.len()));
         lines
     }
 
@@ -375,17 +395,33 @@ mod tests {
         assert_eq!(lines("Part 1\nPart 12. 3 parts", "part 1 "), [(1, 1)], "a blank at the end counts");
         assert_eq!(lines("a part\npart apart", " part"), [(1, 1), (2, 2)], "and one at the start");
         assert_eq!(lines("part\n\nsmall part", " part "), [(1, 1), (3, 3)]);
-        assert_eq!(lines(page, "**"), []);
-        assert_eq!(Matches::new(&Listing::default(), &["`*`".into()]).counts().collect::<Vec<_>>(), [None]);
     }
 
     #[test]
-    fn marks_in_names_count_if_the_text_has_them() {
+    fn marks_count_if_the_text_has_them() {
         let code = "def __init__(self): init()\nself.a[0](x) = a0\n**init** \\_\\_init\\_\\_";
         assert_eq!(lines(code, "__init__"), [(1, 1), (3, 3)]);
         assert_eq!(lines(code, "init").len(), 4);
         assert_eq!(lines(code, "a[0](x)"), [(2, 2)]);
         assert_eq!(lines(code, "_init_()"), [(1, 1)], "emphasis in the pattern");
+
+        let request = "Accept: */*\nAccept: text/* \\*\nhttps://example.org/a/b and `a/b`\n\
+                       a = [[10], []]; ~~b~~\nsee [the_a [0]](https://example.org/) and ![1]";
+        for (pattern, expected) in [
+            ("*/*", vec![(1, 1)]),
+            ("*", vec![(1, 1), (1, 1), (2, 2), (2, 2)]),
+            ("`a/b`", vec![(3, 3)]),
+            ("[]", vec![(4, 4)]),
+            ("[0]", vec![(5, 5)]),
+            ("![", vec![(5, 5)]),
+            ("~~", vec![(4, 4), (4, 4)]),
+            ("see the_a", vec![(5, 5)]),
+            ("**accept**: *text*", vec![(2, 2)]),
+            ("**", vec![]),
+            ("`/`", vec![]),
+        ] {
+            assert_eq!(lines(request, pattern), expected, "{pattern}");
+        }
     }
 
     #[test]
@@ -396,7 +432,7 @@ mod tests {
             listing.push_site(&Remote::new(page));
         }
         let found = Matches::new(&listing, &["half second".into(), "page".into()]);
-        assert_eq!(found.counts().collect::<Vec<_>>(), [Some(1), Some(0)]);
+        assert_eq!(found.counts().collect::<Vec<_>>(), [1, 0]);
         assert_eq!(found.by_pattern().remove(0).next(), Some(Match { first: 2, last: 4, byte: 0 }));
     }
 
@@ -460,7 +496,7 @@ mod tests {
         fn every_match_is_counted_in_its_place(words in words(), start: prop::sample::Index, length in 1..4usize, other in words(), edges: [bool; 2]) {
             let start = start.index(words.len());
             let mut phrase: Vec<_> = words[start..].iter().take(length).zip(&other).map(|((word, ..), (choice, written, blank))| {
-                let ways: Vec<_> = WORDS[*word].1.iter().filter(|way| !way.contains('_')).collect();
+                let ways: Vec<_> = WORDS[*word].1.iter().filter(|way| !way.contains(['*', '`', '~', '_'])).collect();
                 (*word, *ways[(choice + written.len()) % ways.len()], *blank)
             }).collect();
             let edge = |at: usize| if edges[at] { " \n" } else { "" };
