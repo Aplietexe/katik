@@ -47,13 +47,14 @@ impl Html {
         reader.walk(self.document.root());
         let paid = std::mem::take(&mut reader.paid);
         let mut page = reader.page;
-        // The site names the part that it sells.
-        for part in
-            paid.iter().filter_map(|selector| self.document.try_select(selector)).flat_map(|s| s.nodes().to_vec())
-        {
-            let mut reader = Reader::new(address);
-            reader.walk(part);
-            page.sold += reader.page.prose + reader.page.hidden;
+        if !paid.is_empty() {
+            let parts = paid.iter().filter_map(|selector| self.document.try_select(selector));
+            let weights = parts.flat_map(|part| part.nodes().to_vec()).map(|part| {
+                let mut reader = Reader::new(address);
+                reader.walk(part);
+                reader.page.prose + reader.page.hidden
+            });
+            page.sold = Some(weights.sum());
         }
         page
     }

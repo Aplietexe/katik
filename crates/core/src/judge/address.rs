@@ -33,7 +33,7 @@ pub(super) fn is_check(url: &Url) -> bool {
 }
 
 /// The front page of a site, perhaps in one of its languages.
-pub(super) fn is_home(url: &Url) -> bool {
+fn is_home(url: &Url) -> bool {
     match segments(url)[..] {
         [] => true,
         [part] => part.len() == 2 || part.len() == 5 && part.as_bytes()[2] == b'-',
@@ -41,11 +41,20 @@ pub(super) fn is_home(url: &Url) -> bool {
     }
 }
 
+/// Does a query name an item by its number, as `/?p=1936` does?
+fn names_item(url: &Url) -> bool {
+    let is_number = |value: &str| value.len() >= 3 && value.bytes().all(|byte| byte.is_ascii_digit());
+    url.query_pairs().any(|(name, value)| is_number(&value) && !name.starts_with("utm_"))
+}
+
 /// After a redirect, is the final page about something other than what was asked for?
 pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bool {
     let (from, to) = (segments(requested), segments(address));
     let last = from.last().map(|part| decode(part)).unwrap_or_default();
     let words = words(&last, requested);
+    if is_home(requested) && is_home(address) && names_item(requested) && !names_item(address) {
+        return true;
+    }
     let shallower = to.len() < from.len() && to.len() <= 1 && !is_home(requested);
     if shallower {
         // An opaque number can lead to an article with a longer name.

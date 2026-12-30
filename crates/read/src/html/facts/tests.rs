@@ -90,6 +90,12 @@ fn article(paragraphs: usize) -> String {
     format!("<title>Winter crossings, 1936</title><h1>Winter crossings</h1>{text}")
 }
 
+/// How sites tell search engines that readers pay for an article, or for the part that a selector names.
+const PAID: &str =
+    r#"<script type="application/ld+json">{"@type": "NewsArticle", "isAccessibleForFree": false}</script>"#;
+const PAID_PART: &str = r#"<script type="application/ld+json">{"@type": "NewsArticle", "isAccessibleForFree": "False",
+    "hasPart": {"@type": "WebPageElement", "isAccessibleForFree": "False", "cssSelector": ".rest"}}</script>"#;
+
 const ANUBIS: &str = r#"<title>Making sure you're not a bot!</title>
 <script id="anubis_challenge" type="application/json">{"rules":{"algorithm":"fast","difficulty":5}}</script>
 <main><h1>Making sure you're not a bot!</h1><p id="status">Loading...</p>
@@ -134,6 +140,11 @@ fn checks() {
     )
     .check("Check Client, other identity");
     check(
+        "<title>Checking your browser - reCAPTCHA</title><p>Checking your browser before accessing ferry.example...</p>
+         <script src='https://www.google.com/recaptcha/enterprise.js'></script>",
+        "Check Client, other identity",
+    );
+    check(
         "<title>DuckDuckGo</title><p>Unfortunately, bots use DuckDuckGo too.</p><p>Please complete the following
          challenge to confirm this search was made by a human.</p><p>Select all squares containing a duck:</p>
          <form action=/anomaly.js></form><script src=/duck.js></script>",
@@ -174,8 +185,19 @@ fn accounts_and_payments() {
     check(&format!("{}{offer}<p>{}</p>", article(1), PARAGRAPHS[1]), "Payment Page");
     // A preview can say that something wasn't found.
     check(&format!("<h1>A lost hat</h1><p>It was never found.</p>{offer}"), "Payment Page");
-    let paid = r#"<script type="application/ld+json">{"@type": "NewsArticle", "isAccessibleForFree": false}</script>"#;
-    check(&format!("{paid}{}", article(3)), "Payment Page");
+    // Some previews are long.
+    check(&format!("{}<p>This post is for paid subscribers</p>", article(70)), "Payment Page");
+    let japanese = "<title>冬の渡し船</title><p>港が凍った九日間を除いて、船は毎朝…</p><p>この記事は会員限定です。</p>";
+    check(japanese, "Payment Page");
+
+    check(&format!("{PAID}{}", article(3)), "Payment Page");
+    // Without a preview, scripts can still load the article.
+    let menu = "<a href=/log>Log</a>".repeat(40);
+    check(&format!("{PAID}<h1>Winter crossings</h1>{menu}<script src=/main.js></script>"), "Payment Page, scripts");
+    // The part that the site sells is missing, or holds only the preview.
+    let preview = article(6);
+    check(&format!("{PAID_PART}{}<script></script>", article(14)), "Payment Page");
+    check(&format!("{PAID_PART}<article class=rest>{preview}</article>"), "Payment Page");
 }
 
 #[test]
@@ -191,6 +213,7 @@ fn pages_without_the_requested_content() {
     let museum = "<title>Ferry Museum</title><h1>Welcome aboard</h1><p>We are open from Tuesday to Sunday. Children
         and members of the crew get in free. Dogs are welcome on the upper deck, except in the restaurant.</p>";
     Visit { address: HOME, html: museum, ..VISIT }.check("Empty Page");
+    Visit { requested: "https://ferry.example/?p=1936", address: HOME, html: museum, ..VISIT }.check("Empty Page");
     Visit { requested: "https://ferry.example/plans/engine-room-1936.pdf", html: museum, ..VISIT }.check("Empty Page");
     let search = "https://ferry.example/?s=frozen+harbor";
     Visit { requested: search, address: search, html: museum, ..VISIT }.check("Empty Page");
@@ -221,10 +244,13 @@ fn pages_after_their_scripts_ran() {
     let [forbidden, limited] = [403, 429].map(|status| Scripts { refused: vec![(data.clone(), status)] });
     for (browser, html, expected) in [
         (&RENDERED, shell, "Empty Page"),
+        (&RENDERED, "<title>Winter crossings</title><h1>Winter crossings</h1><p>Loading…</p>", "Empty Page"),
+        (&RENDERED, "<title>Winter log</title><p>Winter log</p><p>Please wait while the log loads.</p>", "Empty Page"),
         (
             &RENDERED,
-            "<title>Winter crossings</title><p>Winter crossings</p><p>Loading…</p><script></script>",
-            "Empty Page",
+            "<title>Brass bell - Search</title><p>There are no results for brass bell.</p><p>Check your spelling.</p>
+             <p>Loading…</p>",
+            "readable",
         ),
         (&forbidden, shell, "Refused Unclear, other identity"),
         (&limited, shell, "RateLimit Client, other identity"),
@@ -253,10 +279,8 @@ fn pages_that_only_look_like_failures() {
     Visit { address: HOME, html: missing, ..VISIT }.check("readable");
 
     let short = "https://heeeeeeeey.com/";
-    let hey = Visit { requested: short, address: short, html: "<title>heeeeeeeey</title><b>heeeeeeeey</b>", ..VISIT };
-    hey.check("readable");
-    let html = "<title>heeeeeeeey</title><b>heeeeeeeey</b><script></script>";
-    Visit { browser: Some(&RENDERED), html, ..hey }.check("readable");
+    Visit { requested: short, address: short, html: "<title>heeeeeeeey</title><b>heeeeeeeey</b>", ..VISIT }
+        .check("readable");
 
     let login = "https://ferry.example/join/login-popup/";
     let form = "<title>Log in</title><h1>Log in</h1><p>Welcome back to the crew.</p><input type=password>";
@@ -281,10 +305,8 @@ fn pages_that_only_look_like_failures() {
 fn articles_sent_in_full_behind_a_payment_notice() {
     let offer = "<p>To read the rest of this article, subscribe for 5 euros a month.</p>";
     let [preview, all] = [article(1), article(14)];
-    let paid = r#"<script type="application/ld+json">{"@type": "NewsArticle", "isAccessibleForFree": "False",
-        "hasPart": {"@type": "WebPageElement", "isAccessibleForFree": "False", "cssSelector": ".rest"}}</script>"#;
-    check(&format!("{paid}{all}"), "readable, paywall");
-    check(&format!("{paid}{preview}<div class=rest>{}</div>", article(4)), "readable, paywall");
+    check(&format!("{PAID}{all}"), "readable, paywall");
+    check(&format!("{PAID_PART}{preview}<div class=rest>{all}</div>"), "readable, paywall");
     check(&format!("{preview}{offer}<div style='display: none'>{all}</div>"), "readable, paywall");
     let data = format!(
         r#"<script type="application/ld+json">{{"articleBody": "{}"}}</script>"#,
@@ -361,7 +383,7 @@ const TRACE_HEADERS: [(&str, &str); 8] = [
 ];
 
 /// Pages around an article, which is missing between the two parts.
-const FRAMES: [(Visit<'_>, &str, &str); 15] = {
+const FRAMES: [(Visit<'_>, &str, &str); 17] = {
     const OFFER: &str = "<p>To read the rest of this article, subscribe for 5 euros a month.</p>";
     const SCRIPT: &str = "<script src=/main.js></script>";
     const SEARCH: &str = "https://ferry.example/?s=frozen+harbor";
@@ -373,11 +395,9 @@ const FRAMES: [(Visit<'_>, &str, &str); 15] = {
         (VISIT, OFFER, ""),
         (VISIT, "<p>A brass bell is the pride of the museum, and visitors may ring it at noon.</p>", OFFER),
         (VISIT, "<div hidden>", "</div><p>To read the rest of this article, subscribe for 5 euros a month.</p>"),
-        (
-            VISIT,
-            r#"<script type="application/ld+json">{"@type": "Article", "isAccessibleForFree": false}</script>"#,
-            "",
-        ),
+        (VISIT, PAID, ""),
+        (VISIT, PAID_PART, ""),
+        (VISIT, "<div class=rest>", PAID_PART),
         (Visit { status: 403, ..VISIT }, "<title>Winter crossings, 1936</title>", ""),
         (Visit { status: 404, ..VISIT }, "", SCRIPT),
         (Visit { status: 500, ..VISIT }, "<title>Winter crossings, 1936</title>", ""),

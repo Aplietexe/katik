@@ -43,8 +43,8 @@ pub struct Page {
     pub refresh: bool,
     /// The site says that readers pay for this page, or for a part of it.
     pub paid: bool,
-    /// The weight of that part.
-    pub sold: usize,
+    /// The weight of that part, if the site names it. 0 if it didn't send it.
+    pub sold: Option<usize>,
     pub canonical: Option<Url>,
 }
 
@@ -345,16 +345,20 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
     if arrival.end != End::Complete {
         return unfinished(page, arrival.end);
     }
-    if let Some(offer) = offer.filter(|offer| !offer.stands_beside_everything(page)) {
+    if let Some(offer) = offer.as_ref().filter(|offer| !offer.stands_beside_everything(page)) {
         let finding = "The site offers the rest of the page to readers who pay.";
         return Some(Obstacle::new(Reason::Payment, Cause::Page, Stage::Document, finding).quote(offer.line));
     }
     if let Some(found) = blank(page, arrival) {
         return Some(found);
     }
-    if page.paid && page.own + page.hidden + page.data < 2000 && page.sold < 500 {
-        let finding = "The site marks the page as paid and shows little of it.";
-        return Some(Obstacle::new(Reason::Payment, Cause::Page, Stage::Document, finding).scripts(scripted));
+    // The article stands in the part that the site names, or else in the page, or in the data for search engines.
+    let sent = page.sold.unwrap_or(page.prose + page.hidden).max(page.data);
+    if page.paid && offer.is_none() && sent < 1500 {
+        let finding = "The site marks the page as paid and shows only a part of it.";
+        let found = Obstacle::new(Reason::Payment, Cause::Page, Stage::Document, finding);
+        // Scripts never added to a preview.
+        return Some(found.scripts(scripted && page.prose < 200));
     }
     let is_pdf = requested.path().to_ascii_lowercase().ends_with(".pdf");
     if is_pdf && !address::is_named(requested, page) {
@@ -423,8 +427,8 @@ fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
     let is_short = content < 200 && !is_list;
     let loading = page.text.lines().find(|line| wording::says_loading(line));
     let is_blank = match arrival.browser {
-        // A page that is short by nature says what its title says.
-        Some(_) => is_short && (loading.is_some() || !address::repeats_title(arrival.address, page)),
+        // A page that is short by nature still says something about its title, and more than a menu or a button.
+        Some(_) => is_short && (said(page) < 36 || !address::repeats_title(arrival.address, page)),
         // Scripts can still fill the page.
         None if scripted => is_short || content < 1000 && (!is_named || !is_list && loading.is_some()),
         None => page.own + page.hidden + page.data + page.links == 0 && (page.media == 0 || !is_named),
@@ -449,6 +453,12 @@ fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
     Some(Obstacle::new(Reason::Empty, cause, Stage::Document, finding).quote(told).scripts(scripted))
 }
 
+/// How much a page says apart from its headings and from signs that it's still loading.
+fn said(page: &Page) -> usize {
+    let is_heading = |line: &str| page.headings.lines().any(|heading| heading == line);
+    page.text.lines().filter(|line| !is_heading(line) && !wording::says_loading(line)).map(weight).sum()
+}
+
 /// A line that offers the rest of the page to readers who pay, and how much stands above and below it.
 struct Offer<'a> {
     line: &'a str,
@@ -457,13 +467,10 @@ struct Offer<'a> {
 }
 
 impl<'a> Offer<'a> {
-    /// Nobody gives that much away as a preview.
-    const WHOLE: usize = 10_000;
-
     fn find(page: &'a Page) -> Option<Self> {
         let (mut before, mut last) = (0, "");
         let mut lines = page.text.lines();
-        while let Some(line) = lines.next().filter(|_| before <= Self::WHOLE) {
+        while let Some(line) = lines.next() {
             let breaks_off = last.ends_with('…') || last.ends_with("...");
             if wording::sells(line) || breaks_off && wording::asks_subscribers(line) {
                 return Some(Self { line, before, after: lines.map(weight).filter(|own| *own >= 80).sum() });
@@ -476,12 +483,10 @@ impl<'a> Offer<'a> {
         None
     }
 
-    /// Did the site send everything anyway? The article can stand below the offer, in the part marked as paid, in hidden
-    /// parts or in the data for search engines.
+    /// Did the site send everything anyway? The article can stand below the offer, in hidden parts or in the data for
+    /// search engines.
     fn stands_beside_everything(&self, page: &Page) -> bool {
-        self.after > Self::WHOLE
-            || page.sold >= 500
-            || page.hidden + page.data > 1000.max(self.before + self.before / 4)
+        self.after > 10_000 || page.hidden + page.data > 1000.max(self.before + self.before / 4)
     }
 }
 

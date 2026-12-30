@@ -160,18 +160,25 @@ const MISSING: [&str; 9] = [
 
 const SUBSCRIBING: &str = "subscribe|subscribing|subscriber|subscribers|subscription";
 const WHOLE_ARTICLE: &str = "read|view|see|access|unlock|finish .. rest|full|entire|whole|complete|this .. article|story|post|essay|interview|piece";
-const FOR_SUBSCRIBERS: [&str; 5] = [
+const FOR_SUBSCRIBERS: [&str; 7] = [
     "keep|continue reading .. subscribe|subscription",
     "subscribe|subscription .. keep|continue reading",
     "only available|for|to .. subscribers",
     "exclusive|exclusively|reserved for|to .. subscribers",
     "available|exclusive|reserved .. subscribers only",
+    "is for paid|paying subscribers",
+    "purchase a paid subscription",
 ];
+/// "Only for members", which Japanese sites put on articles that they show in part.
+const FOR_MEMBERS: &str = "会員限定";
 
 /// Does a line offer the rest of the page to readers who pay?
 pub(super) fn sells(line: &str) -> bool {
     if line.len() > 300 {
         return false;
+    }
+    if !names_subscribers(line) {
+        return line.contains(FOR_MEMBERS);
     }
     let words = words(line);
     let whole = || says(&words, SUBSCRIBING) && says(&words, WHOLE_ARTICLE);
@@ -181,7 +188,12 @@ pub(super) fn sells(line: &str) -> bool {
 
 /// Does a line ask readers who already have a subscription to sign in?
 pub(super) fn asks_subscribers(line: &str) -> bool {
-    says(&words(line), "already a|an|have .. subscriber|subscription")
+    names_subscribers(line) && says(&words(line), "already a|an|have .. subscriber|subscription")
+}
+
+/// All phrases about payments contain this. It spares long pages a comparison word by word.
+fn names_subscribers(line: &str) -> bool {
+    line.to_ascii_lowercase().contains("subscri")
 }
 
 /// The countries that a line names after "only in" or "outside".
@@ -230,8 +242,8 @@ pub(super) fn names_login(title: &str) -> bool {
 pub(super) fn says_loading(line: &str) -> bool {
     let trails_off = line.ends_with('…') || line.ends_with("...");
     let words = words(line);
-    matches!(words.join(" ").as_str(), "loading" | "please wait" | "loading please wait")
-        || trails_off && matches!(words.first().map(String::as_str), Some("loading" | "opening"))
+    let starts = matches!(words.first().map(String::as_str), Some("loading" | "opening" | "redirecting"));
+    words.len() < 15 && (words == ["loading"] || trails_off && starts || says(&words, "please wait"))
 }
 
 /// Does the site say that what was asked for isn't there?
