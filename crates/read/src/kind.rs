@@ -183,7 +183,10 @@ pub fn identify(address: &Url, content_type: Option<&str>, body: &[u8]) -> Type 
         None if extension.is_empty() => "txt",
         None => &extension,
     };
-    of(Kind::Text, "Text", extension)
+    match extension {
+        "json" => of(Kind::Json, "JSON", extension),
+        _ => of(Kind::Text, "Text", extension),
+    }
 }
 
 /// The address's own, if it could be one.
@@ -295,7 +298,7 @@ mod tests {
         check("README.md", Some("application/octet-stream"), b"<p align=center>Hi</p>\n\n# A", Kind::Text, "md");
         check("robots", Some("text/html"), b"User-agent: *\nDisallow: /\n", Kind::Text, "txt");
         check("a", Some("text/html"), b"<p>one\ntwo", Kind::Html, "html");
-        check("log", Some("application/json"), b"{\"a\": 1}\n{\"a\": 2}\n", Kind::Text, "json");
+        check("log", Some("application/json"), b"{\"a\": 1}\n{\"a\": 2}\n", Kind::Json, "json");
         check("feed.php", Some("text/html"), b"<?xml version=\"1.0\"?>\n<rss version=\"2.0\"/>", Kind::Text, "xml");
         check("a.svg", Some("image/svg+xml"), b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>", Kind::Text, "svg");
         check("a", Some("text/xml"), b"<?xml version=\"1.0\"?>\n<html xmlns=\"\">", Kind::Html, "html");

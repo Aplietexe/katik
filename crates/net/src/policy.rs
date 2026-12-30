@@ -1,17 +1,32 @@
 //! Which destinations are public. Every connection of a visit passes this check.
 
+use if_addrs::{IfAddr, get_if_addrs};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// False for this computer, its networks and any address that isn't globally reachable.
 pub fn is_public(address: IpAddr) -> bool {
+    is_global(address) && !is_nearby(address)
+}
+
+/// Whether one of this computer's networks holds the address. With IPv6, devices at home have global addresses too.
+fn is_nearby(address: IpAddr) -> bool {
+    let holds = |network: &IfAddr| match (network, address.to_canonical()) {
+        (IfAddr::V4(own), IpAddr::V4(address)) => own.ip & own.netmask == address & own.netmask,
+        (IfAddr::V6(own), IpAddr::V6(address)) => own.ip & own.netmask == address & own.netmask,
+        _ => false,
+    };
+    get_if_addrs().map_or(true, |interfaces| interfaces.iter().any(|interface| holds(&interface.addr)))
+}
+
+fn is_global(address: IpAddr) -> bool {
     match address {
-        IpAddr::V4(address) => is_public_v4(address),
-        IpAddr::V6(address) => is_public_v6(address),
+        IpAddr::V4(address) => is_global_v4(address),
+        IpAddr::V6(address) => is_global_v6(address),
     }
 }
 
 /// Follows IANA's registry of special-purpose addresses.
-fn is_public_v4(address: Ipv4Addr) -> bool {
+fn is_global_v4(address: Ipv4Addr) -> bool {
     let [a, b, c, _] = address.octets();
     !matches!(
         (a, b, c),
@@ -28,11 +43,11 @@ fn is_public_v4(address: Ipv4Addr) -> bool {
     )
 }
 
-fn is_public_v6(address: Ipv6Addr) -> bool {
+fn is_global_v6(address: Ipv6Addr) -> bool {
     match address.segments() {
         // An IPv4 address, written as IPv6 or reached through the NAT64 gateway of a network without IPv4.
         [0, 0, 0, 0, 0, 0xffff, high, low] | [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
-            is_public_v4(Ipv4Addr::from(u32::from(high) << 16 | u32::from(low)))
+            is_global_v4(Ipv4Addr::from(u32::from(high) << 16 | u32::from(low)))
         }
         // Protocol assignments with Teredo and benchmarking, documentation, 6to4, and documentation again.
         [0x2001, 0..=0x1ff | 0xdb8, ..] | [0x2002, ..] | [0x3fff, 0..=0xfff, ..] => false,
@@ -76,12 +91,12 @@ mod tests {
             // Private, link-local and multicast are inside.
             ("3fff:ffff::", "4000::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", ""),
         ];
-        let is_public = |text: &str| is_public(text.parse().unwrap());
+        let is_global = |text: &str| is_global(text.parse().unwrap());
         for (before, first, last, after) in v4.into_iter().chain(v6) {
-            assert!(before.is_empty() || is_public(before), "{before}");
-            assert!(!is_public(first), "{first}");
-            assert!(!is_public(last), "{last}");
-            assert!(after.is_empty() || is_public(after), "{after}");
+            assert!(before.is_empty() || is_global(before), "{before}");
+            assert!(!is_global(first), "{first}");
+            assert!(!is_global(last), "{last}");
+            assert!(after.is_empty() || is_global(after), "{after}");
         }
         // The IPv4 address inside decides.
         for (public, wrapped) in [
@@ -89,7 +104,7 @@ mod tests {
             (false, ["::ffff:127.0.0.1", "64:ff9b::127.0.0.1"]),
             (false, ["::ffff:192.168.1.1", "64:ff9b::192.168.1.1"]),
         ] {
-            assert_eq!(wrapped.map(is_public), [public; 2], "{wrapped:?}");
+            assert_eq!(wrapped.map(is_global), [public; 2], "{wrapped:?}");
         }
     }
 }

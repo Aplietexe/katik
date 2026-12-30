@@ -16,8 +16,11 @@ type Send = Callable[..., list[dict]]
 @pytest.fixture(scope="session")
 def site() -> Site:
     """Give this network its addresses and start the server."""
-    for address in [SITE, SITE_V6, OTHER, *PRIVATE]:
+    for address in PRIVATE:
         subprocess.run(["ip", "address", "add", address, "dev", "lo"], check=True)
+    # Packets to these arrive here too, but they aren't addresses of this computer.
+    for address in [SITE, SITE_V6, OTHER]:
+        subprocess.run(["ip", "route", "add", "local", address, "dev", "lo"], check=True)
     # Packets to this address leave and nobody answers.
     subprocess.run(["ip", "route", "add", SILENT, "dev", "lo"], check=True)
     return Site(Path(os.environ["WORLD"]))

@@ -96,7 +96,7 @@ fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Render
                 _ => Some(Listing::site(&Remote::new(&sent))),
             };
             if converted.is_none() {
-                notes.push(format!("Katik couldn't read this {}, so here it is as sent.", kind.name));
+                notes.push("This isn't valid JSON, so here it is as sent.".into());
             }
             let text = has_text(&finding).then(|| converted.unwrap_or_else(|| Listing::site(&Remote::new(&sent))));
             (finding, text.ok_or(NOTHING.into()))
