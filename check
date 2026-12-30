@@ -26,7 +26,7 @@ journey)
     python pytest -p no:cacheprovider --tx "8*popen//python=$PWD/checks/inside" --dist worksteal checks/journey "$@"
     ;;
 chrome)
-    cargo build --quiet --package katik-net --example send
+    cargo build --quiet --package katik-net --example send --example render
     python checks/chrome/world.py
     ;;
 reach)

@@ -47,7 +47,9 @@ def main() -> int:
             *("--ro-bind", f"{folder}/hosts", "/etc/hosts", "--ro-bind", f"{folder}/authorities.pem", AUTHORITIES),
             *(sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(HERE), *sys.argv[1:]),
         ]
-        environment = os.environ | {"WORLD": folder, "SEND": str(ROOT / "target/debug/examples/send")}
+        examples = ROOT / "target/debug/examples"
+        environment = os.environ | {"WORLD": folder, "SEND": str(examples / "send"), "RENDER": str(examples / "render")}
+        environment.setdefault("BROWSER", "/usr/local/bin/lightpanda")
         return subprocess.run(inside, env=environment, cwd=ROOT, check=False).returncode
 
 

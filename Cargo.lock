@@ -1157,6 +1157,7 @@ name = "katik-net"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "futures-util",
  "if-addrs",
  "katik-core",
  "proptest",
@@ -1164,6 +1165,7 @@ dependencies = [
  "reqwest",
  "rustls",
  "rustls-native-certs",
+ "serde",
  "serde_json",
  "sha2",
  "socket2",
@@ -2597,6 +2599,7 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]

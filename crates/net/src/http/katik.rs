@@ -24,6 +24,9 @@ use tokio::{
 use tower::util::MapFutureLayer;
 use url::Host;
 
+// What a page's scripts read has to agree with this.
+pub(crate) const USER_AGENT: &str = "Katik/0.1";
+
 task_local! {
     /// The request of this task is waiting for a new connection.
     static CONNECTING: Cell<bool>;
@@ -43,7 +46,7 @@ impl Katik {
             connection
         });
         Client::builder()
-            .user_agent("Katik/0.1")
+            .user_agent(USER_AGENT)
             .http1_only()
             .no_proxy()
             .no_gzip()

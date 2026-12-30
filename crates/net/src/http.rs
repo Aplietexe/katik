@@ -3,7 +3,7 @@
 mod body;
 pub(crate) mod chrome;
 mod curl;
-mod katik;
+pub(crate) mod katik;
 mod names;
 
 use katik_core::{
