@@ -15,12 +15,18 @@ pub struct Keys {
 
 impl Keys {
     pub fn load() -> Self {
+        let from_environment = |name| env::var(name).ok().filter(|value| !value.is_empty());
+        let file = Self::from_file();
+        Self { open_ai: from_environment(OPEN_AI).or(file.open_ai), brave: from_environment(BRAVE).or(file.brave) }
+    }
+
+    /// Only what every client gets. Some don't pass on keys from the environment.
+    pub fn from_file() -> Self {
         let file = read_file().unwrap_or_else(|problem| {
             eprintln!("{problem}");
             String::new()
         });
-        let key = |name| env::var(name).ok().filter(|value| !value.is_empty()).or_else(|| find(&file, name));
-        Self { open_ai: key(OPEN_AI), brave: key(BRAVE) }
+        Self { open_ai: find(&file, OPEN_AI), brave: find(&file, BRAVE) }
     }
 }
 
