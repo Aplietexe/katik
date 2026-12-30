@@ -149,7 +149,7 @@ def _page_or_search(lines: _Lines, entry: Entry) -> None:
     _failure(lines, entry)
     if found := lines.take_own_line(r"Status (\d{3})"):
         entry.status = int(found[1])
-    if found := lines.take_own_line(r"Fetched (.+) ago\. Set refresh to fetch it again\."):
+    if found := lines.take_own_line(r"Fetched (.+) ago\. Open it with refresh to fetch it again\."):
         entry.age = found[1]
     _notes(lines, entry)
     _range(lines, entry)

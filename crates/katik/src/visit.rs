@@ -287,9 +287,9 @@ impl Visitor {
 }
 
 async fn read_pdf(saved: &mut Saved, until: Instant) {
-    let pdf = tokio::time::timeout_at(until, pdf::text(&saved.auto_file))
-        .await
-        .unwrap_or_else(|_| Err("Time ran out while Katik was reading this PDF. Set refresh to try again.".into()));
+    let pdf = tokio::time::timeout_at(until, pdf::text(&saved.auto_file)).await.unwrap_or_else(|_| {
+        Err("Time ran out while Katik was reading this PDF. Open it with refresh to try again.".into())
+    });
     saved.text = pdf.map(|pdf| {
         let sparse = pdf.sparse_pages();
         if let Some(first) = sparse.first().and_then(|page| NonZeroUsize::new(*page)) {

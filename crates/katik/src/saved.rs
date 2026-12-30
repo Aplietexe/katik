@@ -83,7 +83,10 @@ impl Saved {
             (None, _) => {}
         }
         if reused {
-            reply.say(format_args!("Fetched {} ago. Set refresh to fetch it again.", age(self.fetched.elapsed())));
+            reply.say(format_args!(
+                "Fetched {} ago. Open it with refresh to fetch it again.",
+                age(self.fetched.elapsed())
+            ));
         }
     }
 
@@ -323,7 +326,7 @@ pub mod tests {
         assert_eq!(
             told(&saved, true),
             "Incomplete\np4-k7qm\n|River survey\n|https://example.org/survey\nStatus 404\n\
-             Fetched 4 minutes ago. Set refresh to fetch it again.\nSaved DIR/p4.md\n"
+             Fetched 4 minutes ago. Open it with refresh to fetch it again.\nSaved DIR/p4.md\n"
         );
         saved.title = Some(Remote::new(&"é".repeat(TITLE_CHARS + 7)));
         assert!(
