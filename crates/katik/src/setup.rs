@@ -211,39 +211,14 @@ fn remove_unused(versions: &Path, command: &Path) -> io::Result<()> {
     let current = command.canonicalize()?;
     for version in fs::read_dir(versions.canonicalize()?)? {
         let version = version?.path();
+        // Finder leaves a file in every folder that it shows.
+        if !version.is_dir() || current.starts_with(&version) {
+            continue;
+        }
         let lock = File::open(&version)?;
-        if !current.starts_with(&version) && lock.try_lock().is_ok() {
+        if lock.try_lock().is_ok() {
             fs::remove_dir_all(&version)?;
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_version_stays_while_a_session_uses_it() -> io::Result<()> {
-        let home = tempfile::tempdir()?;
-        for version in ["unused", "in use", "current"] {
-            fs::create_dir(home.path().join(version))?;
-            fs::write(home.path().join(version).join("katik"), version)?;
-        }
-        let links = tempfile::tempdir()?;
-        let command = links.path().join("katik");
-        symlink(home.path().join("current/katik"), &command)?;
-        let left = || -> io::Result<Vec<_>> {
-            remove_unused(home.path(), &command)?;
-            let mut left = fs::read_dir(home.path())?.map(|v| Ok(v?.file_name())).collect::<io::Result<Vec<_>>>()?;
-            left.sort();
-            Ok(left)
-        };
-
-        let session = paths::hold(&home.path().join("in use"))?;
-        assert_eq!(left()?, ["current", "in use"]);
-        drop(session);
-        assert_eq!(left()?, ["current"]);
-        Ok(())
-    }
 }

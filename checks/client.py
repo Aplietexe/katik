@@ -3,13 +3,17 @@
 import base64
 import io
 import json
+import logging
 import os
 import select
 import signal
 import subprocess
+import tempfile
 import threading
 import time
+from collections.abc import Generator
 from concurrent.futures import Future, wait
+from contextlib import contextmanager
 from itertools import count
 from pathlib import Path
 from typing import Any, Self
@@ -27,6 +31,8 @@ BRAVE_KEY = "BSA-brave-91d2e4"
 SESSIONS = Path(f"/tmp/katik-{os.getuid()}")
 # No tool may take longer than 50 seconds. After this long the program hangs.
 PATIENCE = 60
+
+_log = logging.getLogger("katik")
 
 
 class Rejected(Exception):
@@ -73,7 +79,7 @@ class Call:
                 raise Rejected(block["text"])
             else:
                 # Pytest shows it when the scenario fails.
-                print(f"\n[call {self.number}, {self.seconds:.1f} s]\n{block['text'][:3000]}")
+                _log.info("call %d, %.1f s\n%s", self.number, self.seconds, block["text"][:3000])
                 entries.append(reply.read(block["text"]))
         size = sum(len(block["text"].encode()) for block in result["content"] if block["type"] == "text")
         assert size <= 32 * 1024, f"A reply holds up to 32 KiB of text, not {size} bytes."
@@ -88,17 +94,16 @@ class Call:
 class Katik:
     """One session of the installed program."""
 
-    def __init__(self, home: Path, **environment: str) -> None:
+    def __init__(self, home: Path, *options: str, **environment: str) -> None:
         self.home = home
         self.log = home / f"stderr-{time.monotonic_ns()}"
         self.transcript: list[str] = []
         self._numbers = count(1)
         self._calls: dict[int, Call] = {}
         self._writing = threading.Lock()
-        before = _sessions()
         with self.log.open("w") as log:
             self.process = subprocess.Popen(
-                [home / ".local/bin/katik"],
+                [home / ".local/bin/katik", *options],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=log,
@@ -116,7 +121,9 @@ class Katik:
         ).reply.result(10)
         self.notify("notifications/initialized")
         self.tools = self.request("tools/list").reply.result(10)["result"]["tools"]
-        (self.directory,) = _sessions() - before
+        # The program holds a lock on the directory of its session.
+        held = {file.readlink() for file in Path(f"/proc/{self.process.pid}/fd").iterdir()}
+        (self.directory,) = [path for path in held if path.parent == SESSIONS]
 
     def __enter__(self) -> Self:
         return self
@@ -185,6 +192,10 @@ class Katik:
     def ask(self, source: str, question: str) -> Entry:
         return self.begin("web_find", sources=[source], question=question).entry()
 
+    def ran_scripts(self, page: Entry) -> bool:
+        notes = self.open(page.reference, format="raw", max_lines=1).notes if page.reference else []
+        return "Scripts changed this page after it loaded. auto shows the result." in notes
+
     # The end
 
     def leave(self, seconds: float = 5) -> float:
@@ -225,10 +236,6 @@ def ended(processes: list[int], seconds: float) -> bool:
     return all(select.select([process], [], [], seconds)[0] for process in processes)
 
 
-def _sessions() -> set[Path]:
-    return set(SESSIONS.iterdir()) if SESSIONS.exists() else set()
-
-
 def install(home: Path, versions: Path, openai: str = OPENAI_KEY, brave: str = BRAVE_KEY) -> None:
     """Lays out a home directory the way `katik setup` leaves it."""
     (home / ".local/share/katik").mkdir(parents=True)
@@ -239,3 +246,12 @@ def install(home: Path, versions: Path, openai: str = OPENAI_KEY, brave: str = B
     (home / ".config/katik").mkdir(parents=True)
     keys = {"OPENAI_API_KEY": openai, "BRAVE_API_KEY": brave}
     (home / ".config/katik/keys.env").write_text("".join(f"{name}={key}\n" for name, key in keys.items() if key))
+
+
+@contextmanager
+def stranger(versions: Path) -> Generator[Katik]:
+    """A session that remembers nothing and has no keys."""
+    with tempfile.TemporaryDirectory() as home:
+        install(Path(home), versions, openai="", brave="")
+        with Katik(Path(home)) as katik:
+            yield katik

@@ -6,12 +6,24 @@ import struct
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import h2.config
 import h2.connection
 import h2.events
+import trustme
 
+SITE, SITE_V6, OTHER = "151.101.0.1", "2a04:4e42::1", "151.101.0.2"
+# Packets to this address leave and nobody answers.
+SILENT = "198.41.0.4"
+NAMES = {
+    "site.example": [SITE],
+    "www.site.example": [SITE],
+    "both.example": [SITE, SITE_V6],
+    "other.example": [OTHER],
+    "silent.example": [SILENT],
+    "closed.example": [OTHER],
+    "untrusted.example": [SITE],
+}
 PLAIN, SECURE, SECURE_HTTP1 = 80, 443, 8443
 PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
@@ -80,11 +92,12 @@ class Answer:
 class Site:
     """Listens on every address of this network. `answers` holds one entry per path."""
 
-    def __init__(self, world: Path) -> None:
+    def __init__(self, certificate: trustme.LeafCert, untrusted: trustme.LeafCert) -> None:
+        self.certificate = certificate.cert_chain_pems[0].bytes()
         self.connections: list[Connection] = []
         self.answers: dict[str, Answer | Callable[[Exchange], None]] = {}
         self.greet: Callable[[socket.socket, Connection], bool] = lambda _socket, _connection: False
-        self.contexts = {port: self.context(world, port) for port in (SECURE, SECURE_HTTP1)}
+        self.contexts = {port: self.context(certificate, untrusted, port) for port in (SECURE, SECURE_HTTP1)}
         for family, everywhere in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
             for port in (PLAIN, SECURE, SECURE_HTTP1):
                 listener = socket.socket(family)
@@ -96,20 +109,18 @@ class Site:
                 threading.Thread(target=self.accept, args=(listener, port), daemon=True).start()
 
     @staticmethod
-    def context(world: Path, port: int) -> ssl.SSLContext:
-        contexts = {}
-        for name in ("site", "untrusted"):
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.load_cert_chain(world / f"{name}.pem", world / f"{name}.key")
+    def context(certificate: trustme.LeafCert, untrusted: trustme.LeafCert, port: int) -> ssl.SSLContext:
+        usual, other = (ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER) for _ in range(2))
+        for context, shown in ((usual, certificate), (other, untrusted)):
+            shown.configure_cert(context)
             context.set_alpn_protocols(["h2", "http/1.1"] if port == SECURE else ["http/1.1"])
-            contexts[name] = context
 
         def choose(connection: ssl.SSLObject | ssl.SSLSocket, name: str | None, _: ssl.SSLContext) -> None:
             if name == "untrusted.example":
-                connection.context = contexts["untrusted"]
+                connection.context = other
 
-        contexts["site"].sni_callback = choose
-        return contexts["site"]
+        usual.sni_callback = choose
+        return usual
 
     def accept(self, listener: socket.socket, port: int) -> None:
         while True:

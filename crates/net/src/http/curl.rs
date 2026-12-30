@@ -372,11 +372,16 @@ impl<T> Multi<T> {
         Ok((Self { raw: raw.clone(), running: Vec::new() }, Waker(raw)))
     }
 
-    pub fn add(&mut self, transfer: Transfer, tag: T) {
-        // SAFETY: both handles are live. `running` keeps the transfer until it is removed. curl refuses only a handle that
-        // is dead or already added.
-        unsafe { curl_multi_add_handle(self.raw.0, transfer.easy) };
-        self.running.push((transfer, tag));
+    /// Hands the tag back if curl can't take the transfer, for lack of memory.
+    pub fn add(&mut self, transfer: Transfer, tag: T) -> Result<(), (String, T)> {
+        // SAFETY: both handles are live, and `running` keeps the transfer until it is removed.
+        match check(unsafe { curl_multi_add_handle(self.raw.0, transfer.easy) }, "a request") {
+            Ok(()) => {
+                self.running.push((transfer, tag));
+                Ok(())
+            }
+            Err(problem) => Err((problem, tag)),
+        }
     }
 
     /// Stops the transfers whose tag doesn't pass.

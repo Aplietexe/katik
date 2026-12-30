@@ -61,6 +61,13 @@ CASES = {
         {"status": "429"},
         "The daily quota of this API is used up.",
     ),
+    "text-sent-as-json": Case(
+        answer("Too many requests. Try again in a minute.", 429, "application/json"),
+        "rate_limit",
+        {"client", "unclear"},
+        {"status": "429"},
+        "Too many requests. Try again in a minute.",
+    ),
     "cut": Case(CUT, "cut", {"client", "unclear"}, {"stage": "connection"}),
     "empty": Case(answer(short("Mill news", "").replace("<h1>Mill news</h1>", "")), "empty", {"page", "unclear"}),
     "login": Case(
@@ -114,6 +121,7 @@ def test_reason(web: Web, katik: Katik, name: str) -> None:
         assert value in page.failure.get(part, ""), part
     assert page.failure["tier"] in {"1", "2"}
     assert not page.lines
+    assert not page.notes, "What is wrong with the file of an error page doesn't matter."
     if name == "cut":
         assert not page.reference
         return
@@ -170,5 +178,5 @@ def test_a_page_too_big_for_katik(web: Web, katik: Katik) -> None:
     page = katik.open("https://files.example.org/log.txt")
     assert page.failure["reason"] == "katik"
     assert "cause" not in page.failure
-    assert page.failure["evidence"]
+    assert "256 MiB" in page.failure["evidence"]
     assert katik.open("https://files.example.org/small.txt").text == "The river rises.", "The session goes on."

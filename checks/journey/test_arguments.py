@@ -20,13 +20,19 @@ WRONG = {
     "no queries": ("web_search", {"queries": []}),
     "five queries": ("web_search", {"queries": ["a", "b", "c", "d", "e"]}),
     "both kinds of domains": ("web_search", {"queries": ["a"], "domains": ["a.org"], "exclude_domains": ["b.org"]}),
-    "a URL as domain": ("web_search", {"queries": ["a"], "domains": ["https://a.org/path"]}),
+    **{
+        f"{domain!r} as domain": ("web_search", {"queries": ["a"], "domains": [domain]})
+        for domain in (
+            *("https://a.org/path", "a.org/path", "a.org:8080", "a.org?b=c", "a.org#b", "user@a.org", ":secret@a.org"),
+            *("10.0.0.1", ""),
+        )
+    },
     "zero days": ("web_search", {"queries": ["a"], "max_age_days": 0}),
     "neither patterns nor question": ("web_find", {"sources": [URL]}),
     "patterns and question": ("web_find", {"sources": [URL], "patterns": ["a"], "question": "b"}),
     "nine patterns": ("web_find", {"sources": [URL], "patterns": list("abcdefghi")}),
     "no patterns": ("web_find", {"sources": [URL], "patterns": []}),
-    "an empty pattern": ("web_find", {"sources": [URL], "patterns": ["a", ""]}),
+    "a blank pattern": ("web_find", {"sources": [URL], "patterns": ["a", " "]}),
     "an empty question": ("web_find", {"sources": [URL], "question": "  "}),
 }
 
@@ -55,9 +61,15 @@ def test_nonsense(web: Web, katik: Katik) -> None:
     assert "The gauge read 41 metres." in katik.open(URL).text, "The session goes on."
 
 
+BAD = [
+    *("ftp://river.example.org/", "file:///etc/passwd", "river", "", "https://", "http://[::1"),
+    *("https://user@river.example.org/", "https://user:pass@river.example.org/"),
+]
+
+
 def test_one_bad_source(web: Web, providers: Providers, katik: Katik) -> None:
     web[URL] = answer(article("River", "The gauge read 41 metres."))
-    for bad in ("ftp://river.example.org/", "file:///etc/passwd", "river", "", "https://user:pass@river.example.org/"):
+    for bad in BAD:
         wrong, good = katik.open_all(bad, URL)
         assert wrong.error, bad
         assert "The gauge read 41 metres." in good.text

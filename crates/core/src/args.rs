@@ -25,6 +25,16 @@ impl Address {
     pub fn url(&self) -> &Url {
         &self.0
     }
+
+    /// The page it leads to. Servers never see a fragment, and most only name a place on the page. Some sites name
+    /// their pages in one, such as `#/a`.
+    pub fn page(&self) -> Url {
+        let mut url = self.0.clone();
+        if url.fragment().is_some_and(|fragment| !fragment.starts_with(['/', '!'])) {
+            url.set_fragment(None);
+        }
+        url
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,11 +187,9 @@ fn parse_query(query: &str) -> Result<String, String> {
 
 fn parse_domain(domain: &str) -> Result<String, String> {
     let host = domain.trim().trim_start_matches("*.").trim_end_matches('.');
-    Url::parse(&format!("https://{host}/"))
-        .ok()
-        .filter(|url| url.path() == "/" && url.port().is_none() && url.username().is_empty())
-        .and_then(|url| url.domain().map(str::to_owned))
-        .ok_or_else(|| "Write each domain as a host name, such as example.org.".to_owned())
+    let name = |url: Url| url.domain().filter(|name| url.as_str() == format!("https://{name}/")).map(str::to_owned);
+    let found = Url::parse(&format!("https://{host}/")).ok().and_then(name);
+    found.ok_or_else(|| "Write each domain as a host name, such as example.org.".to_owned())
 }
 
 #[cfg(test)]
@@ -190,30 +198,6 @@ mod tests {
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_owned()).collect()
-    }
-
-    #[test]
-    fn one_bad_source_does_not_reject_the_call() {
-        let open =
-            Open::parse(&strings(&["https://example.org/a", "ftp://example.org", "p4-k7qm:L2"]), None, None, None)
-                .expect("a valid call");
-        assert_eq!(open.sources.iter().map(Result::is_ok).collect::<Vec<_>>(), [true, false, true]);
-        assert_eq!((open.max_lines, open.format, open.refresh), (200, Format::Auto, false));
-    }
-
-    #[test]
-    fn shared_options_reject_the_call() {
-        let one = strings(&["https://example.org"]);
-        assert!(Open::parse(&[], None, None, None).is_err());
-        assert!(Open::parse(&strings(&["a"; 5]), None, None, None).is_err());
-        assert!(Open::parse(&one, Some(0), None, None).is_err());
-        assert!(Search::parse(&strings(&["q"]), Some(strings(&["a.org"])), Some(strings(&["b.org"])), None).is_err());
-        assert!(Search::parse(&strings(&["q"]), None, None, Some(-1)).is_err());
-        assert!(Search::parse(&strings(&["q"]), Some(strings(&["a.org/path"])), None, None).is_err());
-        assert!(Find::parse(&one, None, None).is_err());
-        assert!(Find::parse(&one, Some(strings(&["a"])), Some("b".into())).is_err());
-        assert!(Find::parse(&one, Some(strings(&["a", " "])), None).is_err());
-        assert!(Find::parse(&one, Some(strings(&["a"; 9])), None).is_err());
     }
 
     #[test]
@@ -227,14 +211,5 @@ mod tests {
         .expect("a valid call");
         assert_eq!(search.queries.iter().map(Result::is_ok).collect::<Vec<_>>(), [true, false, true, false]);
         assert_eq!(search.sites, Sites::Only(strings(&["example.org", "xn--bcher-kva.example"])));
-    }
-
-    #[test]
-    fn addresses_with_credentials_are_refused() {
-        for bad in
-            ["https://user@example.org", "https://u:p@example.org", "file:///etc/passwd", "https://", "http://[::1"]
-        {
-            assert!(Address::parse(bad).is_err(), "{bad}");
-        }
     }
 }

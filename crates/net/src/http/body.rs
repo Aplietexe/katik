@@ -11,6 +11,7 @@ const BROTLI: c_int = 4;
 const ZSTD: c_int = 5;
 
 const DONE: c_int = 1;
+const NEEDS_MORE_INPUT: c_int = 2;
 const NEEDS_MORE_OUTPUT: c_int = 3;
 
 #[repr(C)]
@@ -35,12 +36,11 @@ unsafe extern "C" {
 
 /// Keeps everything that can be decompressed of a body that ended early.
 pub fn decompress(mut response: Response) -> Result<Response, NoResponse> {
-    let Some(names) = response.headers.get("content-encoding").map(str::to_ascii_lowercase) else {
-        return Ok(response);
-    };
+    let names = response.headers.0.iter().filter(|(name, _)| name == "content-encoding");
+    let names: Vec<_> = names.flat_map(|(_, names)| names.split(',')).map(|name| name.trim().to_lowercase()).collect();
     // The one applied last is undone first.
-    for name in names.rsplit(',') {
-        let encoding = match name.trim() {
+    for name in names.iter().rev() {
+        let encoding = match name.as_str() {
             "gzip" | "x-gzip" => GZIP,
             // Some servers leave out the wrapper that the standard asks for. It starts with an 8 in the lower half.
             "deflate" if response.body.first().is_some_and(|first| first & 15 != 8) => DEFLATE,
@@ -59,8 +59,10 @@ pub fn decompress(mut response: Response) -> Result<Response, NoResponse> {
             response.end = End::Cut;
         }
     }
-    // Both describe the body as it was sent.
-    response.headers.0.retain(|(name, _)| name != "content-encoding" && name != "content-length");
+    if !names.is_empty() {
+        // Both describe the body as it was sent.
+        response.headers.0.retain(|(name, _)| name != "content-encoding" && name != "content-length");
+    }
     Ok(response)
 }
 
@@ -91,6 +93,7 @@ fn plain(encoding: c_int, body: &[u8]) -> Option<(Vec<u8>, bool)> {
             }
         };
         if status != DONE {
+            whole &= status != NEEDS_MORE_INPUT;
             break;
         }
         whole = true;

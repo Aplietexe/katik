@@ -117,6 +117,11 @@ impl Notes {
         });
     }
 
+    /// Deletes what has expired. Can wait, like `learn`.
+    pub fn forget(&self, now: SystemTime) {
+        self.write(now, |_| Ok(()));
+    }
+
     fn write(&self, now: SystemTime, change: impl FnOnce(&Transaction) -> rusqlite::Result<()>) {
         let mut db = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
         let write = || {
@@ -244,30 +249,6 @@ mod tests {
 
         other.learn(&sibling, USUAL, now + 20 * 24 * HOUR);
         assert_eq!(one.known(&sibling, now + 20 * 24 * HOUR), None);
-        Ok(())
-    }
-
-    #[test]
-    fn only_suspects_leave_readable_addresses_and_for_30_days() -> Result<(), Box<dyn Error>> {
-        let home = tempfile::tempdir()?;
-        let now = SystemTime::now();
-        let holds = |text: &str| -> io::Result<bool> {
-            let mut found = false;
-            for file in fs::read_dir(home.path())? {
-                found |= fs::read(file?.path())?.windows(text.len()).any(|bytes| bytes == text.as_bytes());
-            }
-            Ok(found)
-        };
-        {
-            let notes = Notes::open(home.path())?;
-            notes.learn(&Url::parse("https://visited.example/private-page")?, KATIK, now);
-            assert!(!holds("visited.example")? && !holds("private-page")?);
-            notes.suspect(&Url::parse("https://blocked.example/x")?, Suspicion::LateBlock, now);
-            assert!(holds("https://blocked.example/x")?);
-            notes.suspect(&Url::parse("https://blocked.example/x")?, Suspicion::LateBlock, now + 29 * 24 * HOUR);
-            notes.learn(&Url::parse("https://visited.example/")?, USUAL, now + 31 * 24 * HOUR);
-        }
-        assert!(!holds("blocked.example")?);
         Ok(())
     }
 

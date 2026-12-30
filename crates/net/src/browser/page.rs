@@ -24,7 +24,6 @@ use std::{
     hash::{BuildHasher, Hasher, RandomState},
     mem::take,
     pin::Pin,
-    time::Duration,
 };
 use tokio::time::{Instant, sleep_until, timeout_at};
 use tokio_tungstenite::tungstenite::{self, Message};
@@ -34,8 +33,6 @@ const SCRIPT: &str = include_str!("page.js");
 /// How often a page may leave for another one by itself. Checks that clear need one to three, and pages that reload
 /// themselves never stop.
 const DEPARTURES: usize = 5;
-/// What reading a page takes when time runs out.
-const LAST_READ: Duration = Duration::from_millis(500);
 
 pub struct Visit<'a, F> {
     pub http: &'a Http,
@@ -82,8 +79,6 @@ struct Page<'a, F> {
     answered: u64,
     asked: Option<(u32, Question)>,
     look_at: Option<Instant>,
-    /// Time is running out.
-    last: bool,
 }
 
 /// Ends with the page as it was last read.
@@ -118,7 +113,6 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
         answered: 1,
         asked: None,
         look_at: Some(now),
-        last: false,
     };
     loop {
         let look_at = page.look_at.filter(|_| page.asked.is_none());
@@ -134,10 +128,6 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
             },
             Some((paused, response)) = page.answers.next() => page.answers(&paused, response)?,
             () = sleep_until(look_at.unwrap_or(until)), if look_at.is_some() => page.look(),
-            () = sleep_until(until - LAST_READ), if !page.last => {
-                page.last = true;
-                page.look();
-            }
             () = sleep_until(until) => {
                 let silent = NoResponse::Site(Silence::Timeout { connected: true });
                 let read = !page.reading.is_empty();
@@ -248,7 +238,7 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
 
     fn look(&mut self) {
         self.look_at = None;
-        self.evaluate(&format!("look({})", self.answered), Question::Look);
+        self.evaluate(&format!("look({}, {})", self.answered, self.reading.is_good()), Question::Look);
     }
 
     fn evaluate(&mut self, call: &str, question: Question) {
@@ -280,13 +270,6 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
         let next = match &look {
             // The page was leaving.
             None => Next::Wait(MOMENT),
-            Some(look) if self.last => {
-                if self.reading.shows(look) {
-                    Next::End
-                } else {
-                    Next::Read
-                }
-            }
             // Something arrived in the meantime, or another document is about to.
             Some(_) if self.look_at.is_some() || self.leaving > 0 => Next::Wait(MOMENT),
             Some(look) => self.reading.next(look, !self.answers.is_empty(), now, self.visit.until - self.since),

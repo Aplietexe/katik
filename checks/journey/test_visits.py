@@ -80,10 +80,12 @@ for (let nonce = 0; ; nonce++) {
 </script></body></html>"""
 
 
-def guarded(web: Web, host: str, value: str) -> None:
-    """A site that lets a visitor in after a calculation in its browser."""
+def guarded(web: Web, host: str, value: str, for_katik: Answer | None = None) -> None:
+    """A site that lets a visitor in after a calculation in its browser. It can answer Katik's own name differently."""
 
     def pages(request: Request) -> Answer:
+        if for_katik and request.agent == "Katik":
+            return for_katik
         if f"{PASS}={value}" in request.headers.get("cookie", ""):
             return answer(article("Notes", f"Welcome to {request.url}, where the lock opens at nine."))
         return answer(CHECK)
@@ -93,7 +95,7 @@ def guarded(web: Web, host: str, value: str) -> None:
         assert found
         assert hashlib.sha256(f"5ca1ab1e{found[2]}".encode()).hexdigest() == found[1]
         (back,) = parse_qs(urlsplit(request.url).query)["redir"]
-        return redirect(back, set_cookie=f"{PASS}={value}; Path=/; Secure; HttpOnly")
+        return redirect(back, set_cookie=f"{PASS}={value}; Domain=example.org; Path=/; Secure; HttpOnly")
 
     for number in range(1, 4):
         web[f"https://{host}/notes/{number}"] = pages
@@ -122,6 +124,15 @@ def test_a_check_that_clears_by_itself(web: Web, start: Callable[[], Katik]) -> 
     kept = b"".join(file.read_bytes() for katik in (first, second) for file in katik.files() if file.is_file())
     assert b"secret-pass" not in kept
     assert "secret-pass" not in "".join(first.transcript + second.transcript)
+
+
+def test_a_check_that_clears_although_katik_gets_an_error(web: Web, katik: Katik) -> None:
+    url = "https://git.example.org/notes/1"
+    down = "<!doctype html><title>Service unavailable</title><h1>Service unavailable</h1><p>Try again later.</p>"
+    guarded(web, "git.example.org", "secret-pass-1", for_katik=answer(down, 503))
+    page = katik.open(url)
+    assert agents(web, url)[:2] == ["Chrome", "Katik"], "The error has to come before the browser's turn."
+    assert f"Welcome to {url}" in page.text
 
 
 def test_cookies_last_one_visit(web: Web, katik: Katik) -> None:

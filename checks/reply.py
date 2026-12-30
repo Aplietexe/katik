@@ -14,12 +14,12 @@ REFERENCE = r"[ps]\d+-[a-z0-9]{4}"
 PLACE = rf"{REFERENCE}(?::[Lpr]\d+)?"
 NUMBERS = r"\d+(?:(?: to |-)\d+)?(?:, \d+(?:(?: to |-)\d+)?)*(?: and \d+(?:(?: to |-)\d+)?)?"
 NOTES = (
-    r"The title has \d+ more characters\.",
     r"The site also shows a payment notice\.",
     r"Menus are at the end\.",
     rf"Pages? {NUMBERS} ha(?:s|ve) little text\. Open {PLACE} with format image to see (?:one|it)\.",
     r"Page \d+(?: of \d+)?\.",
     r"There is no text\.",
+    r"This isn't valid JSON, so here it is as sent\.",
     r"This file has no text to search\.",
     r"The visit failed, so there's no text to search\.",
     r"The connection ended early, so the text stops there\.",
@@ -156,6 +156,8 @@ def _page_or_search(lines: _Lines, entry: Entry) -> None:
         _search(lines, entry)
         return
     entry.heading = lines.marked()
+    if lines.own(r"The title has \d+ more characters\."):
+        entry.heading += lines.marked()
     _failure(lines, entry)
     if found := lines.own(r"Status (\d{3})"):
         entry.status = int(found[1])
@@ -186,7 +188,7 @@ def _range(lines: _Lines, entry: Entry, what: str = "Lines") -> None:
 def _saved(lines: _Lines, entry: Entry) -> None:
     if found := lines.own(r"Rendered (/.+)"):
         entry.rendered = Path(found[1])
-    if found := lines.own(r"Saved (/.+)"):
+    if found := lines.own(r"Saved ((?:/|\\\\).+)"):
         entry.saved = Path(found[1])
 
 

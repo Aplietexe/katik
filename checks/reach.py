@@ -20,15 +20,12 @@ from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from client import Katik, install
+from client import Katik, stranger
 
 INSTALLED = Path(__file__).parent.parent / "target/installed/versions"
 PAGES = Path("/work/katik-checks/reach.txt")
 # Shows the address that a site sees.
 TRACE = "https://www.cloudflare.com/cdn-cgi/trace"
-
-# A client finds the directory of its session by what's new in the folder of all sessions.
-_starting = threading.Lock()
 
 
 @dataclass
@@ -51,16 +48,11 @@ class Visit:
 
 
 def visit(versions: Path, version: str, url: str) -> Visit:
-    with tempfile.TemporaryDirectory() as folder:
-        home = Path(folder)
-        install(home, versions, openai="", brave="")
-        with _starting:
-            katik = Katik(home)
-        try:
-            with katik:
-                return ask(katik, version, url)
-        except AssertionError as surprise:
-            return Visit(url, version, "surprise", text=str(surprise))
+    try:
+        with stranger(versions) as katik:
+            return ask(katik, version, url)
+    except AssertionError as surprise:
+        return Visit(url, version, "surprise", text=str(surprise))
 
 
 def ask(katik: Katik, version: str, url: str) -> Visit:
@@ -73,14 +65,13 @@ def ask(katik: Katik, version: str, url: str) -> Visit:
         outcome = "blocked" if page.blocked else "error"
     else:
         outcome = "incomplete" if page.incomplete else "readable"
-    raw = katik.open(page.reference, format="raw", max_lines=1).notes if page.reference else []
     return Visit(
         url,
         version,
         outcome,
         seconds=call.seconds,
         cause=failure.get("cause", ""),
-        browser=failure.get("tier") == "2" or any(note.startswith("Scripts changed") for note in raw),
+        browser=failure.get("tier") == "2" or katik.ran_scripts(page),
         status=int(failure.get("status", page.status)),
         final_url=failure.get("final_url", page.url),
         title=page.title,

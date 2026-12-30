@@ -16,18 +16,24 @@
   replace(Function.prototype, "toString", (original, self, args) => apply(original, behind.get(self) || self, args));
 
   // News is a change to the page or an answer from the network. A timer that has run since the last news without
-  // causing any is only waiting for something that nothing else is going to bring.
+  // causing any is only waiting for something that nothing else is going to bring. But some pages take several timers
+  // to get going, so each gets another second after news and after the first run of a timer.
   let changes = 0;
   let news = 0;
+  let lately = 0;
   let answers = 0;
+  const progress = () => {
+    news++;
+    lately = performance.now();
+  };
   const observer = new MutationObserver(note);
   function note(records) {
     if (records.length) {
       changes++;
-      news++;
+      progress();
     }
   }
-  const observe = root => observer.observe(root, { childList: true, characterData: true, subtree: true });
+  const observe = root => observer.observe(root, { childList: true, characterData: true, subtree: true, attributeFilter: ["href"] });
   let observed = false;
 
   const shadows = new WeakMap();
@@ -61,6 +67,7 @@
         function (...values) {
           if (repeats) timer.due = performance.now() + wait;
           else timers.delete(id);
+          if (timer.ran < 0) lately = performance.now();
           timer.ran = news;
           carry(news);
           return apply(callback, this, values);
@@ -94,7 +101,7 @@
             silent.delete(other);
             // Connections always fail, and pages that dial again never stop.
             if (kind === "WebSocket") carry(ran);
-            else news++;
+            else progress();
           });
         }
         return other;
@@ -122,9 +129,10 @@
       port2.postMessage(0);
     });
 
-  // Resolves once the page has nothing to do at once. `total` counts the answers it has received so far. The browser
-  // hands over an answer one turn after the last command, and what the page does with it can take another.
-  const look = async total => {
+  // Resolves once the page has nothing to do at once. `total` counts the answers it has received so far, and `good`
+  // says whether Katik accepts what the page showed last. The browser hands over an answer one turn after the last
+  // command, and what the page does with it can take another.
+  const look = async (total, good) => {
     for (let quick = 0; quick < 3; ) {
       const start = performance.now();
       await turn();
@@ -133,13 +141,15 @@
     // Observing a long document while it's being parsed takes longer than the parsing itself.
     if (!observed || total !== answers) {
       answers = total;
-      news++;
+      progress();
     }
     if (!observed) observe(document);
     observed = true;
     note(observer.takeRecords());
     const now = performance.now();
-    const waits = [...timers.values()].filter(timer => timer.ran !== news).map(timer => Math.max(0, Math.ceil(timer.due - now)));
+    const waits = [...timers.values()]
+      .filter(timer => timer.ran !== news || (!good && timer.due < lately + 1000))
+      .map(timer => Math.max(0, Math.ceil(timer.due - now)));
     if (silent.size) waits.push(100);
     return { changes, waits };
   };

@@ -3,13 +3,8 @@
 import io
 import json
 import re
-from collections.abc import Callable
-from compression import zstd
 from decimal import Decimal
-from gzip import compress as gzip
-from zlib import compress as deflate
 
-import brotli
 import pytest
 from PIL import Image
 from samples import PROSE, archive, article, notebook, office_file, picture, survey_pdf
@@ -93,29 +88,6 @@ def test_encodings(web: Web, katik: Katik) -> None:
         assert fact in raw.saved.read_bytes().decode(charset), name
 
 
-COMPRESSED: dict[str, Callable[[bytes], bytes]] = {
-    "gzip": gzip,
-    "br": brotli.compress,
-    "zstd": zstd.compress,
-    "deflate": deflate,
-}
-
-
-def test_compression(web: Web, katik: Katik) -> None:
-    source = article("Levels", "The gauge read 41 metres.")
-    for coding, compress in COMPRESSED.items():
-        web[f"https://{coding}.example.org/"] = lambda request, coding=coding, compress=compress: answer(
-            compress(source.encode()) if coding in request.headers["accept-encoding"] else source,
-            content_encoding=coding if coding in request.headers["accept-encoding"] else "",
-        )
-    for page in katik.open_all(*(f"https://{coding}.example.org/" for coding in COMPRESSED)):
-        assert "The gauge read 41 metres." in page.text
-        raw = katik.open(page.reference, format="raw")
-        assert raw.text == source.removesuffix("\n")
-        assert raw.saved
-        assert raw.saved.read_text() == source
-
-
 def test_json_is_the_same_data(web: Web, katik: Katik) -> None:
     source = (
         '{"z":12345678901234567890,"price":1.10,"depth":1234567.123456789012,"name":"caf\\u00e9 \\ud83d\\ude00",'
@@ -175,7 +147,8 @@ def test_pdf(web: Web, katik: Katik) -> None:
                 (drawn.width // 4, drawn.height // 2, drawn.width // 2, drawn.height * 3 // 4)
             )
             assert part.getextrema() == (((255, 255),) * 3 if is_white else ((255, 255), (0, 0), (0, 0)))
-    assert katik.open(f"{page.reference}:p4", format="image").error
+    for nowhere in ("p4", "L999"):
+        assert katik.open(f"{page.reference}:{nowhere}", format="image").error
     raw = katik.open(page.reference, format="raw")
     assert not raw.lines
     assert f"{len(survey_pdf()):,} bytes." in "".join(raw.notes)

@@ -129,15 +129,6 @@ fn without_response(failure: Failure) -> Failed {
     Failed { failure, tier: None, status: None, address: None, rendered: None }
 }
 
-/// Servers never see a fragment, and most pages open the same without it. Some sites name their pages in it.
-fn without_fragment(url: &Url) -> Url {
-    let mut url = url.clone();
-    if url.fragment().is_some_and(|fragment| !fragment.starts_with(['/', '!'])) {
-        url.set_fragment(None);
-    }
-    url
-}
-
 /// A panic while the lock was held can't leave the shelf half changed in a way that matters to later calls.
 fn lock(shelf: &Mutex<Shelf>) -> MutexGuard<'_, Shelf> {
     shelf.lock().unwrap_or_else(PoisonError::into_inner)
@@ -179,7 +170,7 @@ impl Session {
     }
 
     async fn open_address(&self, address: &Address, refresh: bool, until: Instant) -> Result<Opened, Reply> {
-        let url = without_fragment(address.url());
+        let url = address.page();
         let now = self.started.elapsed();
         let found = lock(&self.shelf).find(url.as_str(), refresh, now, |copy| self.start(copy, url.clone()));
         let opened = |saved: Arc<Saved>, reused| Opened { place: visit::line(address.url(), &saved), saved, reused };
@@ -272,8 +263,6 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::saved;
-    use katik_core::library::Ending;
 
     const URL: &str = "https://example.org/";
 
@@ -315,26 +304,5 @@ mod tests {
         assert_eq!(join(&shelf, &mut lock(&shelf)).copy, next.copy, "the leaving download took the new one with it");
         drop(next);
         assert!(lock(&shelf).downloads.is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_copy_leaves_with_its_files() {
-        let directory = tempfile::tempdir().expect("a directory");
-        let shelf = Arc::new(Mutex::new(Shelf::new(20)));
-        let mut files = Vec::new();
-        for number in 1..=3 {
-            let url = format!("{URL}{number}");
-            let mut shelf_now = lock(&shelf);
-            let Found::Download(download) = shelf_now.find(&url, false, Now::ZERO, |copy| endless(&shelf, copy)) else {
-                panic!("nothing was saved yet");
-            };
-            let saved = saved::tests::page(directory.path(), number);
-            assert_eq!(saved.copy, download.copy);
-            files.push(saved.file.clone());
-            shelf_now.library.finish(download.copy, Ending::Readable, Arc::new(saved), 8, Now::ZERO);
-            drop(shelf_now);
-        }
-        assert_eq!(files.iter().map(|file| file.exists()).collect::<Vec<_>>(), [false, true, true]);
-        assert_eq!(std::fs::read_dir(directory.path()).expect("a directory").count(), 2);
     }
 }

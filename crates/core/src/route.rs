@@ -46,13 +46,13 @@ impl Route {
         (Self { known, now: first, failed: Vec::new() }, first)
     }
 
-    /// Takes what the last attempt found.
-    pub fn next(&mut self, finding: &Finding) -> Step {
+    /// Takes what the last attempt found. Nothing more starts once time is up.
+    pub fn next(&mut self, finding: &Finding, time_is_up: bool) -> Step {
         let Finding::Failed(failure, hope) = finding else {
             return Step::Finish(self.now);
         };
         self.failed.push((self.now, weight(failure), *hope));
-        match self.another(*hope) {
+        match self.another(*hope).filter(|_| !time_is_up) {
             Some(method) => {
                 self.now = method;
                 Step::Try(method)
@@ -65,9 +65,6 @@ impl Route {
     }
 
     fn another(&self, hope: Hope) -> Option<Method> {
-        if hope == Hope::default() {
-            return None;
-        }
         let new = |method: &Method| self.failed.iter().all(|(tried, ..)| tried != method);
         let scripts = |identity| {
             let hopeful = |(tried, _, hope): &(Method, u8, Hope)| tried.identity == identity && hope.scripts;
@@ -125,7 +122,7 @@ mod tests {
         let (mut route, first) = Route::start(known, passed);
         let mut tried = vec![first];
         for finding in findings {
-            match route.next(finding) {
+            match route.next(finding, false) {
                 Step::Try(method) => tried.push(method),
                 Step::Finish(method) => return (tried, method),
             }
@@ -140,6 +137,7 @@ mod tests {
         let refused = failed(Reason::Refused, true, false);
         let anubis = failed(Reason::Check, true, true);
         let login = failed(Reason::Login, false, false);
+        let error = failed(Reason::SiteError, false, false);
 
         assert_eq!(follow(None, false, &[&readable]), (vec![CHROME], CHROME));
         assert_eq!(follow(None, false, &[&shell, &readable]), (vec![CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS));
@@ -149,6 +147,11 @@ mod tests {
         // The check may clear, but only after the cheaper second identity failed as well.
         assert_eq!(
             follow(None, false, &[&anubis, &refused, &readable]),
+            (vec![CHROME, KATIK, CHROME_SCRIPTS], CHROME_SCRIPTS)
+        );
+        // An error under Katik's own name says nothing about the check that Chrome got.
+        assert_eq!(
+            follow(None, false, &[&anubis, &error, &readable]),
             (vec![CHROME, KATIK, CHROME_SCRIPTS], CHROME_SCRIPTS)
         );
         // The first check says more than the refusal and the silence after it.

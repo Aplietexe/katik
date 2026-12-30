@@ -12,12 +12,6 @@ from client import BRAVE_KEY, OPENAI_KEY, Katik, install
 from web import Web
 
 
-def pytest_configure(config: pytest.Config) -> None:
-    """The main process chose a folder for temporary files, but in its own /tmp."""
-    if config.option.basetemp:
-        Path(config.option.basetemp).parent.mkdir(parents=True, exist_ok=True)
-
-
 @pytest.fixture
 def web() -> Iterator[Web]:
     with Web() as web:
@@ -40,8 +34,8 @@ def start(web: Web, home: Path) -> Iterator[Callable[..., Katik]]:
     """Starts sessions of the program that share a home directory."""
     sessions: list[Katik] = []
 
-    def start(**environment: str) -> Katik:
-        sessions.append(Katik(home, **environment))
+    def start(*options: str, **environment: str) -> Katik:
+        sessions.append(Katik(home, *options, **environment))
         return sessions[-1]
 
     yield start

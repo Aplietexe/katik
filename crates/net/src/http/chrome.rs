@@ -117,13 +117,14 @@ fn run(mut multi: Multi<(String, oneshot::Sender<Answer>)>, authorities: &[u8], 
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => return,
             };
-            match transfer(&request, &addresses, authorities, until) {
-                Ok(transfer) => {
-                    let host = request.url.host_str().unwrap_or_default().to_owned();
-                    multi.add(transfer, (host, answer));
-                }
+            let tag = (request.url.host_str().unwrap_or_default().to_owned(), answer);
+            let added = match transfer(&request, &addresses, authorities, until) {
+                Ok(transfer) => multi.add(transfer, tag),
+                Err(problem) => Err((problem, tag)),
+            };
+            if let Err((problem, (_, answer))) = added {
                 // Sending fails only if nobody waits any more.
-                Err(problem) => drop(answer.send(Err(NoResponse::Katik(problem)))),
+                drop(answer.send(Err(NoResponse::Katik(problem))));
             }
         }
         let Ok(ended) = multi.work() else { return };

@@ -101,16 +101,10 @@ impl Visitor {
         browser: Browser,
         notes: Option<Notes>,
     ) -> Self {
-        Self {
-            session,
-            directory,
-            shown,
-            http,
-            browser,
-            notes: notes.map(Arc::new),
-            turns: Mutex::default(),
-            passes: Mutex::default(),
-        }
+        let (notes, turns, passes) = (notes.map(Arc::new), Mutex::default(), Mutex::default());
+        let visitor = Self { session, directory, shown, http, browser, notes, turns, passes };
+        visitor.with_notes(|notes| notes.forget(SystemTime::now()));
+        visitor
     }
 
     pub fn files(&self, copy: CopyId) -> Files {
@@ -159,15 +153,13 @@ impl Visitor {
                 Err(destination) => return (Err(destination), lesson),
             };
             if method == USUAL && reason(&attempt.finding) == Some(Reason::Check) {
-                lock(&self.passes).remove(attempt.address.host_str().unwrap_or_default());
-            }
-            let step = match &attempt.finding {
-                // Nothing that starts now can still arrive.
-                Finding::Failed(failure, _) if Instant::now() >= until => {
-                    route.next(&Finding::Failed(failure.clone(), Hope::default()))
+                // They no longer help, wherever the check stands.
+                let mut passes = lock(&self.passes);
+                for url in [request.url, &attempt.address] {
+                    passes.remove(url.host_str().unwrap_or_default());
                 }
-                finding => route.next(finding),
-            };
+            }
+            let step = route.next(&attempt.finding, Instant::now() >= until);
             attempts.push(attempt);
             match step {
                 Step::Try(next) => method = next,

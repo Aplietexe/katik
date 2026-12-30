@@ -104,7 +104,7 @@ impl Listing {
     /// The PDF page or search result that contains a line.
     pub fn part_of(&self, line: usize) -> Option<usize> {
         let part = self.parts.partition_point(|start| *start <= line);
-        (part > 0).then_some(part)
+        (part > 0 && line <= self.total()).then_some(part)
     }
 
     /// The lines as a file. Remote lines are marked if some lines are Katik's.
@@ -156,7 +156,7 @@ mod tests {
         assert_eq!(listing.line(6), Some(Line::Site("")));
         assert_eq!((listing.line(0), listing.line(8)), (None, None));
         assert_eq!([1, 2, 3, 4].map(|p| listing.part_start(p)), [Some(1), Some(4), Some(5), None]);
-        assert_eq!([1, 3, 4, 7].map(|l| listing.part_of(l)), [Some(1), Some(1), Some(2), Some(3)]);
+        assert_eq!([1, 3, 4, 7, 8].map(|l| listing.part_of(l)), [Some(1), Some(1), Some(2), Some(3), None]);
         assert_eq!(listing.file(), "Page\n|one\n|two\nPage\nPage\n|\n|four\n");
     }
 }
