@@ -1,4 +1,4 @@
-use super::{Request, chrome::sends_body, header};
+use super::{Request, chrome::sends_content_length, header};
 use crate::policy::is_public;
 use katik_core::judge::Headers;
 use reqwest::Method;
@@ -113,7 +113,7 @@ unsafe extern "C" {
 pub struct Incoming {
     pub status: u16,
     pub headers: Headers,
-    pub begun: bool,
+    pub headers_complete: bool,
     pub http1: bool,
     pub body: Vec<u8>,
     pub too_long: bool,
@@ -132,14 +132,14 @@ unsafe impl Send for Transfer {}
 
 impl Transfer {
     /// The headers go out in this order, in place of those of the request. curl leaves out `Priority` without HTTP/2.
-    /// `weight` says how much of an HTTP/2 connection the response should get next to others. `authorities` holds the
-    /// certificates to trust, one after the other in the PEM format.
+    /// `weight` says how much of an HTTP/2 connection the response should get next to others. `authorities_pem` holds
+    /// the certificates to trust, one after the other.
     pub fn new(
         request: &Request,
         headers: &[(String, String)],
         weight: u16,
         addresses: &[IpAddr],
-        authorities: &str,
+        authorities_pem: &str,
         until: Instant,
     ) -> Result<Self, String> {
         let easy = curl_easy_init();
@@ -153,7 +153,7 @@ impl Transfer {
         transfer.text(PROTOCOLS, c"http,https")?;
         // Empty, so that curl ignores proxies named in the environment.
         transfer.text(PROXY, c"")?;
-        transfer.authorities(authorities)?;
+        transfer.authorities(authorities_pem)?;
         transfer.number(NO_SIGNAL, 1)?;
         transfer.number(PATH_AS_IS, 1)?;
         transfer.number(HTTP_VERSION, HTTP2_OVER_TLS)?;
@@ -178,7 +178,7 @@ impl Transfer {
             transfer.number(NO_BODY, 1)?;
         } else {
             transfer.text(CUSTOM_REQUEST, &c_string(request.method.as_str())?)?;
-            if sends_body(request) {
+            if sends_content_length(request) {
                 transfer.body(&request.body)?;
                 // A name without a value stops curl from adding the header itself.
                 list.push("Expect:")?;
@@ -208,8 +208,8 @@ impl Transfer {
         check(unsafe { curl_easy_setopt(self.easy, COPY_POST_FIELDS, body.as_ptr()) }, "a body")
     }
 
-    fn authorities(&self, authorities: &str) -> Result<(), String> {
-        let blob = Blob { data: authorities.as_ptr(), length: authorities.len(), flags: COPY };
+    fn authorities(&self, authorities_pem: &str) -> Result<(), String> {
+        let blob = Blob { data: authorities_pem.as_ptr(), length: authorities_pem.len(), flags: COPY };
         // SAFETY: the handle is live, the pointer is valid for `length` bytes and curl copies them.
         check(unsafe { curl_easy_setopt(self.easy, AUTHORITIES, &raw const blob) }, "the certificate authorities")
     }
@@ -246,7 +246,7 @@ impl Transfer {
         check(result, "a list")
     }
 
-    pub fn reset(&self) -> bool {
+    pub fn was_reset(&self) -> bool {
         let mut error: c_long = 0;
         // SAFETY: the handle is live, and curl writes this value as a long. It stays zero on failure.
         unsafe { curl_easy_getinfo(self.easy, OS_ERROR, &raw mut error) };
@@ -424,7 +424,7 @@ extern "C" fn read_header(data: *const u8, _: usize, length: usize, incoming: *m
     // SAFETY: curl passes `length` readable bytes and the pointer that belongs to this transfer.
     let (line, incoming) = unsafe { (bytes(data, length).trim_ascii_end(), &mut *incoming) };
     // Headers that follow the body.
-    if incoming.begun {
+    if incoming.headers_complete {
         return length;
     }
     if line.starts_with(b"HTTP/") {
@@ -434,7 +434,7 @@ extern "C" fn read_header(data: *const u8, _: usize, length: usize, incoming: *m
         let status = line.split(|byte| *byte == b' ').nth(1).and_then(|status| std::str::from_utf8(status).ok());
         incoming.status = status.and_then(|status| status.parse().ok()).unwrap_or(0);
     } else if line.is_empty() {
-        incoming.begun = incoming.status >= 200;
+        incoming.headers_complete = incoming.status >= 200;
     } else if let Some(colon) = line.iter().position(|byte| *byte == b':') {
         incoming.headers.0.push(header(&line[..colon], line[colon + 1..].trim_ascii_start()));
     }

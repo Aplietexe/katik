@@ -173,7 +173,7 @@ impl Visitor {
             }
         };
         let (address, finding, arrived) = match arrived {
-            Ok((finding, arrived)) => (arrived.document.address.clone(), finding, Some(arrived)),
+            Ok((finding, arrived)) => (arrived.document.final_url.clone(), finding, Some(arrived)),
             Err((_, NoResponse::Blocked(destination))) => {
                 let mut reply = Reply::default();
                 reply.say("Blocked: Katik connects only to public addresses.");

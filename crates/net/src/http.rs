@@ -44,7 +44,7 @@ pub enum Purpose {
     Document,
     Redirected,
     Script,
-    Worker,
+    WorkerScript,
     Data,
 }
 

@@ -13,7 +13,7 @@ const REDIRECTS: usize = 20;
 /// A redirect that leads nowhere is a document of its own: one to something other than HTTP, or the last of too many.
 #[derive(Clone, Debug)]
 pub struct Document {
-    pub address: Url,
+    pub final_url: Url,
     pub response: Response,
 }
 
@@ -39,7 +39,7 @@ pub async fn fetch(
         cookies.store(&address, &response.headers);
         match target(&address, &response).filter(|_| redirects < REDIRECTS) {
             Some(target) => address = target,
-            None => return Ok(Document { address, response }),
+            None => return Ok(Document { final_url: address, response }),
         }
         redirects += 1;
     }

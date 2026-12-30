@@ -31,7 +31,7 @@ pub enum Problem {
     Unreachable,
     Timeout,
     /// The text contains no remote text.
-    Unexpected(String),
+    Other(String),
 }
 
 impl Provider {
@@ -67,7 +67,7 @@ impl Provider {
             let fields = question.as_object().into_iter().flatten();
             let fields = fields.filter_map(|(name, value)| Some((name, value.as_str()?)));
             let address = Url::parse_with_params(BRAVE, fields)
-                .map_err(|_| Problem::Unexpected("Katik couldn't build the request.".into()))?;
+                .map_err(|_| Problem::Other("Katik couldn't build the request.".into()))?;
             self.client.get(address)
         } else {
             self.client.post(OPEN_AI).json(question)
@@ -81,7 +81,7 @@ impl Provider {
             let message = answer.ok().and_then(|answer| self.message(status.as_u16(), &answer));
             return Err(Problem::Refused { status: status.as_u16(), message: message.unwrap_or_default() });
         }
-        answer.map_err(|_| Problem::Unexpected("its answer isn't JSON.".into()))
+        answer.map_err(|_| Problem::Other("its answer isn't JSON.".into()))
     }
 
     /// What the provider says about an error, unless it could repeat the key. OpenAI quotes parts of a wrong one.

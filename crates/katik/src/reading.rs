@@ -44,14 +44,14 @@ const NOTHING: &str = "This file has no text to search.";
 fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Rendered>) -> (Finding, Reading) {
     let response = &document.response;
     let content_type = response.headers.get("content-type");
-    let mut kind = identify(&document.address, content_type, &response.body);
+    let mut kind = identify(&document.final_url, content_type, &response.body);
     if request.source_file && matches!(kind.kind, Kind::Html | Kind::Json) {
         kind.kind = Kind::Text;
     }
     let judge = |body| {
         judge(&Arrival {
             requested: request.url,
-            address: &document.address,
+            address: &document.final_url,
             status: response.status,
             headers: &response.headers,
             end: response.end,
@@ -67,10 +67,10 @@ fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Render
                 Some(rendered) => Html::parse(&rendered.html),
                 None => Html::parse(&decode(&response.body, content_type, true)),
             };
-            let finding = judge(Body::Html(&html.facts(&document.address)));
+            let finding = judge(Body::Html(&html.facts(&document.final_url)));
             title = html.title();
             let text = has_text(&finding).then(|| {
-                let markdown = html.markdown(&document.address);
+                let markdown = html.markdown(&document.final_url);
                 if markdown.menus_moved {
                     notes.push("Menus are at the end.".into());
                 }

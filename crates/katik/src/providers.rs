@@ -57,7 +57,7 @@ impl Providers {
 async fn ask(provider: &Result<Provider, String>, question: &Value, until: Instant) -> Result<Value, Problem> {
     match provider {
         Ok(provider) => provider.ask(question, until).await,
-        Err(problem) => Err(Problem::Unexpected(problem.clone())),
+        Err(problem) => Err(Problem::Other(problem.clone())),
     }
 }
 
@@ -69,7 +69,7 @@ pub fn explain(reply: &mut Reply, start: &str, who: &str, problem: &Problem) {
         }
         Problem::Unreachable => reply.say(format_args!("{start}Katik couldn't reach {who}.")),
         Problem::Timeout => reply.say(format_args!("{start}{who} took too long.")),
-        Problem::Unexpected(problem) => reply.say(format_args!("{start}{problem}")),
+        Problem::Other(problem) => reply.say(format_args!("{start}{problem}")),
     }
 }
 
@@ -97,7 +97,7 @@ fn open_ai_search(query: Query<'_>) -> Value {
 }
 
 fn open_ai_hits(answer: &Value, query: Query<'_>) -> Result<Vec<Hit>, Problem> {
-    let unexpected = |problem: &str| Problem::Unexpected(problem.into());
+    let unexpected = |problem: &str| Problem::Other(problem.into());
     let output = items(&answer["output"]).ok_or_else(|| unexpected("OpenAI's answer has no output."))?;
     let search = output
         .iter()
@@ -147,7 +147,7 @@ fn brave_search(query: Query<'_>) -> Value {
 
 fn brave_hits(answer: &Value) -> Result<Vec<Hit>, Problem> {
     if !answer["query"].is_object() {
-        return Err(Problem::Unexpected("Brave's answer doesn't describe a search.".into()));
+        return Err(Problem::Other("Brave's answer doesn't describe a search.".into()));
     }
     // Without results, there's no `web` at all.
     let hits = items(&answer["web"]["results"]).unwrap_or_default().iter().filter_map(|result| {
@@ -216,12 +216,12 @@ fn chosen_lines(answer: &Value) -> Result<Vec<(u64, u64)>, Problem> {
     let messages = items(&answer["output"]).unwrap_or_default().iter().filter(|item| item["type"] == "message");
     let parts: Vec<&Value> = messages.filter_map(|message| items(&message["content"])).flatten().collect();
     if parts.iter().any(|part| part["type"] == "refusal") {
-        return Err(Problem::Unexpected("OpenAI's model refused.".into()));
+        return Err(Problem::Other("OpenAI's model refused.".into()));
     }
     let text: String = parts.iter().filter_map(|part| part["text"].as_str()).collect();
     let chosen: Value = serde_json::from_str(&text).unwrap_or_default();
     let ranges = items(&chosen["ranges"])
-        .ok_or_else(|| Problem::Unexpected("OpenAI's answer isn't a complete list of lines.".into()))?;
+        .ok_or_else(|| Problem::Other("OpenAI's answer isn't a complete list of lines.".into()))?;
     Ok(ranges.iter().filter_map(|range| Some((range["start"].as_u64()?, range["end"].as_u64()?))).collect())
 }
 

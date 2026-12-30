@@ -49,7 +49,7 @@ async fn run(http: &Http, order: &Value) -> Result<Value, String> {
             let mut cookies = Cookies::default();
             let result = document::fetch(http, who, &address, &mut cookies, until).await;
             return match result {
-                Ok(document) => described(&document.address, Ok(document.response)),
+                Ok(document) => described(&document.final_url, Ok(document.response)),
                 Err((address, problem)) => described(&address, Err(problem)),
             };
         }

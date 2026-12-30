@@ -28,7 +28,7 @@ use tokio::{
 };
 use url::Url;
 
-const PAGES: usize = 4;
+const PAGES_AT_ONCE: usize = 4;
 
 #[derive(Debug)]
 pub struct Browser {
@@ -50,7 +50,7 @@ pub struct Rendered {
 impl Browser {
     /// `directory` belongs to the session and holds the sockets. Its path is short and has no colon.
     pub fn new(program: PathBuf, directory: PathBuf) -> Self {
-        Self { program, directory, turns: Semaphore::new(PAGES), started: AtomicU64::new(0) }
+        Self { program, directory, turns: Semaphore::new(PAGES_AT_ONCE), started: AtomicU64::new(0) }
     }
 
     /// Runs the scripts of a document that `who` fetched. Ends once `enough` accepts the page, the page has nothing
@@ -64,7 +64,7 @@ impl Browser {
         until: Instant,
         enough: impl FnMut(&Rendered) -> bool + Send,
     ) -> Result<Rendered, (Url, NoResponse)> {
-        let address = document.address.clone();
+        let address = document.final_url.clone();
         let failed = |why: &str| Err((address, NoResponse::Katik(why.into())));
         let Ok(_turn) = timeout_at(until, self.turns.acquire()).await else {
             return failed("Other pages kept the browser busy until time ran out.");
@@ -93,7 +93,7 @@ impl Browser {
     }
 }
 
-fn identity(who: Identity) -> Value {
+fn navigator_properties(who: Identity) -> Value {
     if who == Identity::Katik {
         let version = katik::USER_AGENT.trim_start_matches("Katik/");
         return json!({ "userAgent": katik::USER_AGENT, "appVersion": version });
@@ -105,8 +105,8 @@ fn identity(who: Identity) -> Value {
             .map(|(brand, version)| json!({ "brand": brand, "version": full(version) }))
             .collect()
     };
-    let full = |version: &str| match chrome::BUILD.starts_with(version) {
-        true => chrome::BUILD.to_owned(),
+    let full = |version: &str| match chrome::FULL_VERSION.starts_with(version) {
+        true => chrome::FULL_VERSION.to_owned(),
         false => format!("{version}.0.0.0"),
     };
     json!({

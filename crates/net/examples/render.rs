@@ -49,10 +49,10 @@ async fn run(http: &Http, browser: &Browser, url: &Url, order: &Value) -> Result
             order["need"].as_str().is_some_and(|need| page.html.contains(need))
         })
         .await?;
-    let Document { address, response } = page.document;
+    let Document { final_url, response } = page.document;
     let refused: Vec<_> = page.scripts.refused.iter().map(|(url, status)| json!([url.as_str(), status])).collect();
     Ok(json!({
-        "address": address.as_str(),
+        "address": final_url.as_str(),
         "status": response.status,
         "sent": String::from_utf8_lossy(&response.body[..response.body.len().min(4096)]),
         "html": page.html,

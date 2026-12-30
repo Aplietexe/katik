@@ -3,7 +3,7 @@ use std::time::Duration;
 
 pub const MOMENT: Duration = Duration::from_millis(100);
 const READ_AGAIN: Duration = Duration::from_secs(1);
-const LAST_READ: Duration = Duration::from_millis(500);
+const LAST_READ_BEFORE_END: Duration = Duration::from_millis(500);
 /// How long an accepted page may stay busy without growing. Real pages that did so were complete.
 const STILL: Duration = Duration::from_secs(2);
 
@@ -43,7 +43,7 @@ impl Reading {
         self.last = Some(Read { changes: look.changes, good, length, at: now, grown });
     }
 
-    pub fn shows(&self, look: &Look) -> bool {
+    pub fn is_unchanged(&self, look: &Look) -> bool {
         self.last.as_ref().is_some_and(|last| last.changes == look.changes)
     }
 
@@ -60,16 +60,16 @@ impl Reading {
         let working = wait.is_some_and(|wait| wait < MOMENT);
         let (read, good, grown) = self.last.as_ref().map_or_default(|last| (last.at, last.good, last.grown));
         if loading || working {
-            let last = end.saturating_sub(LAST_READ);
+            let last = end.saturating_sub(LAST_READ_BEFORE_END);
             let due = if read < last { last.min(read + READ_AGAIN) } else { read + READ_AGAIN };
-            return match self.shows(look) {
+            return match self.is_unchanged(look) {
                 true if good && now - grown >= STILL => Next::End,
                 false if now >= due => Next::Read,
                 _ => Next::Wait(if loading { MOMENT } else { MOMENT / 4 }),
             };
         }
         match wait {
-            _ if !self.shows(look) => Next::Read,
+            _ if !self.is_unchanged(look) => Next::Read,
             Some(wait) if !good && now + wait < end => Next::Wait(wait),
             _ => Next::End,
         }
@@ -98,13 +98,13 @@ mod tests {
                 let look = Look { changes, waits };
                 match reading.next(&look, loading, now, end) {
                     Next::Read => {
-                        prop_assert!(!reading.shows(&look), "read twice for nothing");
+                        prop_assert!(!reading.is_unchanged(&look), "read twice for nothing");
                         reading.read(&look, 1000, good, now);
                         accepted = good;
                     }
                     Next::End => {
                         let pending = loading || look.waits.iter().any(|wait| now + Duration::from_millis(*wait) < end);
-                        prop_assert!(reading.shows(&look), "ended on something else than what was read");
+                        prop_assert!(reading.is_unchanged(&look), "ended on something else than what was read");
                         prop_assert!(accepted || !pending, "gave up while something could still come");
                     }
                     Next::Wait(time) => {

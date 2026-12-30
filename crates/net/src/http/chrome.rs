@@ -18,7 +18,7 @@ pub(crate) const USER_AGENT: &str = if cfg!(target_os = "macos") {
 } else {
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
 };
-pub(crate) const BUILD: &str = "159.0.8154.112";
+pub(crate) const FULL_VERSION: &str = "159.0.8154.112";
 const PAGES: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7";
 /// How many connections Chrome opens to a host that doesn't speak HTTP/2.
 const CONNECTIONS_PER_HOST: i64 = 6;
@@ -28,7 +28,7 @@ type Order = (Transfer, oneshot::Sender<Answer>);
 
 #[derive(Debug)]
 pub struct Chrome {
-    authorities: String,
+    authorities_pem: String,
     // The thread wakes up after this has closed, and ends.
     orders: mpsc::Sender<Order>,
     waker: Waker,
@@ -36,19 +36,19 @@ pub struct Chrome {
 
 impl Chrome {
     pub fn new(authorities: &[CertificateDer<'_>]) -> Result<Self, String> {
-        let authorities = authorities.iter().map(|authority| pem(authority)).collect();
+        let authorities_pem = authorities.iter().map(|authority| pem(authority)).collect();
         let (multi, waker) = Multi::new(CONNECTIONS_PER_HOST)?;
         let (orders, inbox) = mpsc::channel();
         thread::Builder::new()
             .name("katik-chrome".into())
             .spawn(move || run(multi, &inbox))
             .map_err(|e| format!("Katik's HTTP client didn't start: {e}."))?;
-        Ok(Self { authorities, orders, waker })
+        Ok(Self { authorities_pem, orders, waker })
     }
 
     pub async fn send(&self, request: &Request, addresses: &[IpAddr], until: Instant) -> Answer {
         let weight = priority(request.purpose).1;
-        let transfer = Transfer::new(request, &headers(request), weight, addresses, &self.authorities, until)
+        let transfer = Transfer::new(request, &headers(request), weight, addresses, &self.authorities_pem, until)
             .map_err(NoResponse::Katik)?;
         let stopped = || NoResponse::Katik("Katik's HTTP client stopped. Start a new session.".into());
         let (answer, response) = oneshot::channel();
@@ -86,23 +86,23 @@ fn run(mut multi: Multi<oneshot::Sender<Answer>>, inbox: &mpsc::Receiver<Order>)
 }
 
 fn outcome(transfer: Transfer, code: c_int) -> Answer {
-    let reset = transfer.reset();
-    let Incoming { status, headers, begun, http1, body, too_long } = transfer.take();
+    let was_reset = transfer.was_reset();
+    let Incoming { status, headers, headers_complete, http1, body, too_long } = transfer.take();
     if too_long {
         return Err(NoResponse::too_long());
     }
-    if begun {
+    if headers_complete {
         let end = match code {
             curl::OK => End::Complete,
             // Many servers end the connection without the farewell that TLS asks for, and browsers accept that.
-            curl::RECEIVE if http1 && is_open_ended(&headers) && !reset => End::Complete,
+            curl::RECEIVE if http1 && is_open_ended(&headers) && !was_reset => End::Complete,
             curl::TIMED_OUT => End::Late,
             _ => End::Cut,
         };
         return Ok(Response { status, headers, body, end });
     }
     Err(NoResponse::Site(match code {
-        curl::COULDNT_CONNECT if !reset => Silence::Unreachable("The site didn't accept a connection.".into()),
+        curl::COULDNT_CONNECT if !was_reset => Silence::Unreachable("The site didn't accept a connection.".into()),
         curl::TIMED_OUT => Silence::Timeout,
         curl::CERTIFICATE => return Err(NoResponse::bad_certificate()),
         curl::COULDNT_CONNECT
@@ -134,12 +134,12 @@ fn headers(request: &Request) -> Vec<(String, String)> {
         Purpose::Document => (NAVIGATION, "navigate", "document"),
         Purpose::Redirected => (REDIRECTED, "navigate", "document"),
         Purpose::Script => (RESOURCE, "no-cors", "script"),
-        Purpose::Worker => (WORKER, "same-origin", "worker"),
+        Purpose::WorkerScript => (WORKER, "same-origin", "worker"),
         Purpose::Data => (RESOURCE, "cors", "empty"),
     };
     let navigates = mode == "navigate";
     let secure = request.url.scheme() == "https";
-    let site = site(request);
+    let sec_fetch_site = sec_fetch_site(request);
 
     let mut headers: Vec<(String, String)> = Vec::new();
     let mut add = |name: &str, value: &str| headers.push((name.into(), value.into()));
@@ -151,28 +151,28 @@ fn headers(request: &Request) -> Vec<(String, String)> {
     if navigates {
         add("Upgrade-Insecure-Requests", "1");
     }
-    if sends_body(request) {
+    if sends_content_length(request) {
         add("Content-Length", &request.body.len().to_string());
     }
     if let Some(page) = &request.page {
         let reads = matches!(request.method, Method::GET | Method::HEAD);
-        if !reads || request.purpose == Purpose::Data && site != "same-origin" {
+        if !reads || request.purpose == Purpose::Data && sec_fetch_site != "same-origin" {
             add("Origin", &page.origin().ascii_serialization());
         }
     }
     // Chrome says less about itself without TLS.
     if secure {
         add("Priority", priority(request.purpose).0);
-        add("Sec-Fetch-Site", site);
+        add("Sec-Fetch-Site", sec_fetch_site);
         add("Sec-Fetch-Mode", mode);
         add("Sec-Fetch-Dest", destination);
         if navigates && request.page.is_none() {
             add("Sec-Fetch-User", "?1");
         }
-        if site == "cross-site" && mode == "no-cors" {
+        if sec_fetch_site == "cross-site" && mode == "no-cors" {
             add("Sec-Fetch-Storage-Access", "active");
         }
-        if request.purpose != Purpose::Worker {
+        if request.purpose != Purpose::WorkerScript {
             add("sec-ch-ua", BRANDS);
             add("sec-ch-ua-mobile", "?0");
             add("sec-ch-ua-platform", PLATFORM);
@@ -195,7 +195,7 @@ fn headers(request: &Request) -> Vec<(String, String)> {
     headers
 }
 
-pub fn sends_body(request: &Request) -> bool {
+pub fn sends_content_length(request: &Request) -> bool {
     !request.body.is_empty() || matches!(request.method, Method::POST | Method::PUT | Method::PATCH)
 }
 
@@ -204,11 +204,11 @@ fn priority(purpose: Purpose) -> (&'static str, u16) {
         Purpose::Document | Purpose::Redirected => ("u=0, i", 256),
         Purpose::Script => ("u=1", 220),
         Purpose::Data => ("u=1, i", 220),
-        Purpose::Worker => ("u=4, i", 110),
+        Purpose::WorkerScript => ("u=4, i", 110),
     }
 }
 
-fn site(request: &Request) -> &'static str {
+fn sec_fetch_site(request: &Request) -> &'static str {
     match &request.page {
         None => "none",
         Some(page) if page.origin() == request.url.origin() => "same-origin",
