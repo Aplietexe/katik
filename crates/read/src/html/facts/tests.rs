@@ -246,6 +246,9 @@ fn pages_without_the_requested_content() {
     check(gone, "Empty Page, scripts");
     Visit { status: 404, html: gone, ..VISIT }.check("readable");
     Visit { browser: Some(&RENDERED), html: gone, ..VISIT }.check("readable");
+    let picture = "<title>Page not found</title><img src=/dog.png alt='Our dog'><script src=/main.js></script>";
+    check(picture, "Empty Page, scripts");
+    Visit { status: 404, html: picture, ..VISIT }.check("readable");
     let topic = "https://ferry.example/forum/index.php?/topic/1936-letters-from-the-crossings/";
     Visit { requested: topic, address: topic, html: shell, ..VISIT }.check("Empty Page, scripts");
     let consent =
@@ -480,6 +483,9 @@ fn pages_that_only_look_like_failures() {
     let [old, new] = ["go.example/pkg/fmt/", "pkg.go.example/fmt"].map(|rest| format!("https://{rest}"));
     let package = "<title>fmt package</title><p>Package fmt prints and scans text.</p>";
     Visit { requested: &old, address: &new, html: package, ..VISIT }.check("readable");
+    let [old, new] = ["ferry.example/@idastrand", "idastrand.ferry.example/"].map(|rest| format!("https://{rest}"));
+    let author = "<title>Ida Strand</title><p>A log of every crossing, in short notes.</p>";
+    Visit { requested: &old, address: &new, html: author, ..VISIT }.check("readable");
 
     check(&format!("<section id=module-cookies>{}</section>", article(2)), "readable");
     check(

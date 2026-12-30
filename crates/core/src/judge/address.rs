@@ -96,7 +96,8 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
     }
     let (from, to) = (segments(requested), segments(address));
     let last = from.last().map_or("", String::as_str);
-    let path = to.join(" ") + " " + address.fragment().unwrap_or_default();
+    // Some sites give a name its own host, such as `ada.example.org` for `/@ada`.
+    let place = [host(address), &to.join(" "), address.fragment().unwrap_or_default()].join(" ");
     let words = named(last, requested);
     let mut asked: Vec<String> = words.iter().cloned().chain(codes(last)).chain(searched(requested)).collect();
     if asked.is_empty() {
@@ -105,13 +106,13 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
     }
     let is_parent = from.starts_with(&to) && address.fragment().is_none();
     let is_shallower = to.len() < from.len() && (to.len() <= 1 || is_parent) && !is_home(requested);
-    let near = Text::new([&path, &page.title]);
+    let near = Text::new([&place, &page.title]);
     if is_shallower && !asked.iter().any(|word| near.mentions(word)) {
         return true;
     }
-    let top = Text::new([&path, &page.title, &page.headings]);
+    let top = Text::new([&place, &page.title, &page.headings]);
     let query = decode(address.query().unwrap_or_default());
-    let all = Text::new([&path, &query, &page.title, &page.headings, &page.text, &page.text_elsewhere]);
+    let all = Text::new([&place, &query, &page.title, &page.headings, &page.text, &page.text_elsewhere]);
     let names_item = |part: &str| codes(part).next().is_some();
     let is_section = to.last().is_none_or(|part| runs(part).count() <= 1 && !names_item(part));
     if is_section && names_item(last) && !asked.iter().any(|word| all.mentions(word)) {

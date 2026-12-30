@@ -403,7 +403,8 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         return Some(Obstacle::new(Reason::Empty, Cause::Page, Stage::Document, finding).scripts(true));
     }
     // Scripts can still replace a short text, unless the status says the same or they have run.
-    let says_so = page.text.lines().any(wording::says_missing) && (is_absent(status) || arrival.browser.is_some());
+    let says_so =
+        is_missing && is_absent(status) || arrival.browser.is_some() && page.text.lines().any(wording::says_missing);
     let is_shell = page.unlinked_letters <= 15 && page.can_still_change() && !says_so;
     if (is_missing || is_absent(status)) && !is_shell {
         return None;
@@ -412,9 +413,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
     // The status is fine. Is it the page that was asked for, and all of it?
     if address::leads_elsewhere(requested, address, page) || address::names_another(requested, address, page) {
         let finding = "The site answered with a page about something else.";
-        let found = Obstacle::new(Reason::Empty, Cause::Page, Stage::Redirect, finding).quote(address.as_str());
-        let names_a_part_for_scripts = address.fragment().is_some();
-        return Some(found.scripts(page.can_still_change() && names_a_part_for_scripts));
+        return Some(Obstacle::new(Reason::Empty, Cause::Page, Stage::Redirect, finding).quote(address.as_str()));
     }
     if let Some(found) = unfinished(page, arrival.end) {
         return Some(found);

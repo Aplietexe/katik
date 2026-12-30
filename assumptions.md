@@ -8,11 +8,11 @@ One person controls the machine. Local programs and agents don't deliberately ta
 
 ## Sites and providers
 
-When judging whether the requested page arrived, assume sites may resist automation but don't study Katik's rules to fool it. An ordinary site can still return a convincing substitute at the right URL. A notice in place of a page stands near its top, in English or with a status, header or script that gives it away. Its title doesn't name what the address asks for. Search results mention at least half of the words searched for, and a page reached through a redirect at least half of those in the last part of the requested URL.
+When judging whether the requested page arrived, assume sites may resist automation but don't study Katik's rules to fool it. An ordinary site can still return a convincing substitute at the right URL. A notice in place of a page stands near its top, in English or with a status, header or script that gives it away. Its title doesn't name what the address asks for. Search results mention at least half of the words searched for. After a redirect, the page or its address mentions at least half of those in the last part of the requested URL.
 
 For safety and privacy, treat all remote input as hostile, including redirects, scripts, downloads and provider replies. The exception is that nobody builds a page to use up this computer's memory or processor time.
 
-Sites send their full certificate chain. Addresses and providers' error messages are at most a few thousand characters long. A page that keeps moving on to other pages by itself, more than five times in a visit, never settles on one.
+Sites send their full certificate chain. Addresses and providers' error messages are at most a few thousand characters long. What follows the `#` in an address names a place on the page unless it starts with `/` or `!`, as in `#/docs`. A page that keeps moving on to other pages by itself, more than five times in a visit, never settles on one.
 
 ## The computer
 

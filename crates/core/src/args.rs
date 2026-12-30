@@ -25,15 +25,19 @@ impl Address {
         &self.0
     }
 
-    /// The page it leads to. Servers never see a fragment, and most only name a place on the page. Some sites name
-    /// their pages in one, such as `#/a`.
+    /// The page it leads to, without the name of a place on it.
     pub fn page(&self) -> Url {
         let mut url = self.0.clone();
-        if url.fragment().is_some_and(|fragment| !fragment.starts_with(['/', '!'])) {
+        if !url.fragment().is_some_and(names_page) {
             url.set_fragment(None);
         }
         url
     }
+}
+
+/// Does what follows the `#` of an address name a page, as in `#/docs` or `#!docs`, or only a place on one?
+pub fn names_page(fragment: &str) -> bool {
+    fragment.starts_with(['/', '!'])
 }
 
 pub const MAX_SOURCES: usize = 4;

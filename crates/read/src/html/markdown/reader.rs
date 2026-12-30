@@ -2,6 +2,7 @@ use super::outline::{Kind, Mark, Node, Outline, Region};
 use super::{inline, math, values};
 use dom_query::{Element, NodeData, NodeRef};
 use html5ever::tendril::StrTendril;
+use katik_core::args::names_page;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use url::{Position, Url};
@@ -325,17 +326,16 @@ impl<'a> Reader<'a> {
     }
 
     fn target(&self, href: &str) -> Target {
-        // Pages that change with their fragment use one like `#/docs` or `#!docs`.
-        let is_route = |fragment: &str| fragment.starts_with(['/', '!']);
         let href = href.trim();
-        if href.strip_prefix('#').is_some_and(|fragment| !is_route(fragment)) {
+        if href.strip_prefix('#').is_some_and(|fragment| !names_page(fragment)) {
             return Target::SamePage;
         }
         let Ok(url) = self.base.join(href) else { return Target::Unopenable };
         if matches!(url.scheme(), "javascript" | "vbscript" | "data" | "blob" | "about") {
             return Target::Unopenable;
         }
-        if url[..Position::AfterQuery] == self.address[..Position::AfterQuery] && !url.fragment().is_some_and(is_route)
+        if url[..Position::AfterQuery] == self.address[..Position::AfterQuery]
+            && !url.fragment().is_some_and(names_page)
         {
             return Target::SamePage;
         }
