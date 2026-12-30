@@ -11,7 +11,7 @@ use jiff::{Timestamp, ToSpan, tz::Offset};
 use katik_core::{
     args::Search,
     listing::{Listing, Remote},
-    ranking::{Date, Hit, merge},
+    ranking::{Hit, merge},
     reference::Place,
     reply::Reply,
 };
@@ -33,7 +33,8 @@ const EXCERPTS: usize = 400;
 /// One reply per query, in their order.
 pub async fn search(args: &Search, session: &Session, providers: &Providers, until: Instant) -> Vec<Reply> {
     let today = Offset::UTC.to_datetime(Timestamp::now()).date();
-    let oldest = args.max_age_days.map(|days| before(today, days));
+    // The largest number of days that leaves a year after Christ.
+    let oldest = args.max_age_days.map(|days| today.saturating_sub(i64::from(days.min(700_000)).days()));
     join_all(args.queries.iter().map(async |query| match query {
         Ok(text) => {
             let query = Query { text, sites: &args.sites, today, oldest };
@@ -43,11 +44,6 @@ pub async fn search(args: &Search, session: &Session, providers: &Providers, unt
         Err(problem) => mistake(problem),
     }))
     .await
-}
-
-fn before(today: Date, days: u32) -> Date {
-    // The largest number of days that leaves a year after Christ.
-    today.saturating_sub(i64::from(days.min(700_000)).days())
 }
 
 type Found = Result<Vec<Hit>, Problem>;
@@ -71,8 +67,10 @@ fn answer(session: &Session, query: Query<'_>, open_ai: Found, brave: Found) -> 
         return reply;
     }
     let addresses = hits.iter().map(|hit| hit.address.clone()).collect();
-    let saved = session.save_search(listing(&hits), addresses);
-    write(&hits, &failures, saved.as_deref().map_err(String::as_str))
+    match session.save_search(listing(&hits), addresses) {
+        Ok(saved) => write(&hits, &failures, &saved),
+        Err(problem) => mistake(problem),
+    }
 }
 
 fn report(reply: &mut Reply, failures: &[Failure]) {
@@ -95,7 +93,7 @@ fn listing(hits: &[Hit]) -> Listing {
 }
 
 /// As many whole results as fit, with the start of their excerpts.
-fn write(hits: &[Hit], failures: &[Failure], saved: Result<&Saved, &str>) -> Reply {
+fn write(hits: &[Hit], failures: &[Failure], saved: &Saved) -> Reply {
     let mut end = Reply::default();
     report(&mut end, failures);
     let mut left = ROOM_PER_QUERY.saturating_sub(end.len() + HEADING);
@@ -119,23 +117,12 @@ fn write(hits: &[Hit], failures: &[Failure], saved: Result<&Saved, &str>) -> Rep
 
     let mut reply = Reply::default();
     let shown = shares.len();
-    let range = format!("Results 1-{shown} of {}.", hits.len());
-    match saved {
-        Ok(saved) => {
-            reply.say(saved.at(Place::Start));
-            let next = saved.text.as_ref().ok().and_then(|listing| NonZeroUsize::new(listing.part_start(shown + 1)?));
-            match next {
-                Some(line) => reply.say(format_args!("{range} Next {}", saved.at(Place::Line(line)))),
-                None => reply.say(range),
-            }
-        }
-        Err(_) => reply.say(range),
-    }
+    let next = saved.text.as_ref().ok().and_then(|listing| NonZeroUsize::new(listing.part_start(shown + 1)?));
+    let next = next.map(|line| format!(" Next {}", saved.at(Place::Line(line)))).unwrap_or_default();
+    reply.say(saved.at(Place::Start));
+    reply.say(format_args!("Results 1-{shown} of {}.{next}", hits.len()));
     report(&mut reply, failures);
-    match saved {
-        Ok(saved) => saved.locate(&mut reply, &saved.file),
-        Err(problem) => reply.say(problem),
-    }
+    saved.locate(&mut reply, &saved.file);
     for ((number, hit), (share, text)) in (1..).zip(hits).zip(shares.iter().zip(&texts)) {
         reply.say(introduce(number, hit));
         reply.quote_flat(&Remote::new(&clip(flat(&hit.title).unmarked(), TITLE)));
@@ -196,7 +183,11 @@ fn clip(text: &str, room: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use katik_core::{args::Address, ranking::When};
+    use crate::saved::tests::page;
+    use katik_core::{
+        args::Address,
+        ranking::{Date, When},
+    };
     use proptest::prelude::*;
 
     fn hit(number: usize, dates: &[(i16, u16)], title: &str, excerpts: &[String]) -> Hit {
@@ -211,6 +202,17 @@ mod tests {
         }
     }
 
+    /// The reply after its reference and without the line that names the file.
+    fn told(hits: &[Hit], failures: &[Failure]) -> String {
+        let directory = tempfile::tempdir().expect("a directory");
+        let mut saved = page(directory.path(), 4);
+        saved.text = Ok(listing(hits));
+        let reply = write(hits, failures, &saved).into_text();
+        let (before, after) = reply.split_once("Saved ").expect("a saved file");
+        let after = after.split_once('\n').expect("results").1;
+        format!("{}{after}", before.strip_prefix("p4-k7qm\n").expect("a reference"))
+    }
+
     #[test]
     fn results_show_their_dates_and_provider_errors() {
         let text = ["One\nResult 9. No date.".to_owned(), "Two".to_owned()];
@@ -221,12 +223,10 @@ mod tests {
             hit(4, &[], "Lock", &[]),
         ];
         let failures = [("Brave", Problem::Refused { status: 429, message: Remote::new("Slow down") })];
-        let reply = write(&hits, &failures, Err("Katik couldn't save the search: disk full."));
         let expected = "\
 Results 1-4 of 4.
 Brave failed: it returned status 429.
 |Slow down
-Katik couldn't save the search: disk full.
 Result 1. Published or updated 2026-12-08.
 |River survey
 |https://site1.example/
@@ -243,7 +243,7 @@ Result 4. No date.
 |Lock
 |https://site4.example/
 ";
-        assert_eq!(reply.into_text(), expected);
+        assert_eq!(told(&hits, &failures), expected);
         let listing = listing(&hits);
         assert_eq!([2, 4].map(|part| listing.part_start(part)), [Some(7), Some(13)]);
         assert_eq!(listing.file().lines().nth(3), Some("|One"));
@@ -266,11 +266,12 @@ Result 4. No date.
             let hits: Vec<Hit> = (1..).zip(&sizes)
                 .map(|(n, sizes)| hit(n, &[(2020, 5), (2026, 0)], &"t".repeat(title), &sizes.iter().map(words).collect::<Vec<_>>()))
                 .collect();
-            let text = write(&hits, &[("OpenAI", Problem::Timeout)], Err("no")).into_text();
-            prop_assert!(text.len() <= ROOM_PER_QUERY, "{} bytes", text.len());
+            let text = told(&hits, &[("OpenAI", Problem::Timeout)]);
+            // The reference and the path are missing.
+            prop_assert!(text.len() + 100 <= ROOM_PER_QUERY, "{} bytes", text.len());
             let shown = text.lines().filter(|line| line.starts_with("Result ")).count();
             let range = format!("Results 1-{shown} of {}.", hits.len());
-            prop_assert_eq!(text.lines().next(), Some(range.as_str()));
+            prop_assert!(text.starts_with(&range));
             for number in 1..=shown {
                 let address = format!("|https://site{number}.example/");
                 prop_assert!(text.lines().any(|line| line == address));
