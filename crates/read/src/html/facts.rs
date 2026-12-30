@@ -220,7 +220,9 @@ impl<'a> Reader<'a> {
             _ if role.contains("dialog") || asks_for_consent(node, id) => Place::Aside,
             // An open dialog hides the page behind it from screen readers only.
             _ if attribute("hidden").is_some()
-                || is("aria-hidden", "true") && !node.descendants_it().any(|inside| inside.has_name("main"))
+                || is("aria-hidden", "true")
+                    && name != "main"
+                    && !node.descendants_it().any(|inside| inside.has_name("main"))
                 || attribute("style").is_some_and(hides) =>
             {
                 Place::Hidden
