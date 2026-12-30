@@ -302,7 +302,7 @@ def test_answers_that_look_like_failures(web: Web, katik: Katik) -> None:
     web["https://river.example.org/gone"] = missing
     form = '<form action="/login" method="post"><input name="user"><input type="password" name="pass"></form>'
     web["https://river.example.org/login"] = answer(article("Sign in", f"Sign in to your account.{form}"))
-    story = json.dumps({"@type": "NewsArticle", "isAccessibleForFree": False, "articleBody": " ".join(PROSE * 3)})
+    story = json.dumps({"@type": "NewsArticle", "isAccessibleForFree": False, "articleBody": " ".join(PROSE * 5)})
     web["https://news.example.org/story"] = answer(
         article("The mill", *PROSE * 2, "Subscribe to keep reading. Already a subscriber? Sign in.").replace(
             "</head>", f'<script type="application/ld+json">{story}</script></head>'

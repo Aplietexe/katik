@@ -62,14 +62,10 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
     let words = named(last, requested);
     let is_parent = from.starts_with(&to) && address.fragment().is_none();
     let is_shallower = to.len() < from.len() && (to.len() <= 1 || is_parent) && !is_home(requested);
-    if is_shallower {
-        // An opaque number can lead to an article with a longer name.
-        let is_section = !words.is_empty() || to.first().is_none_or(|only| runs(only).count() <= 2);
-        let near = Text::new([&path, &page.title]);
-        let mut asked = words.iter().cloned().chain(codes(last)).chain(searched(requested));
-        if is_section && !asked.any(|word| near.mentions(&word)) {
-            return true;
-        }
+    let near = Text::new([&path, &page.title]);
+    let mut asked = words.iter().cloned().chain(codes(last)).chain(searched(requested));
+    if is_shallower && !asked.any(|word| near.mentions(&word)) {
+        return true;
     }
     let top = Text::new([&path, &page.title, &page.headings]);
     let all = Text::new([&path, &page.title, &page.headings, &page.text, &page.text_elsewhere]);
@@ -80,13 +76,13 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
         && (2 * mentioned_in(&all) < words.len() || 4 * mentioned_in(&top) < words.len())
 }
 
-/// Does the page mention nothing of what was searched for, or of what its own address is about?
+/// Does the page miss most of what was searched for, or everything that its own address names?
 pub(super) fn is_unrelated(requested: &Url, page: &Page) -> bool {
     let searched = searched(requested);
-    // The title and the search field repeat every search.
-    let results = Text::new([&page.text]);
     if !searched.is_empty() {
-        return !searched.iter().any(|word| results.mentions(word));
+        // The title and the search field repeat every search.
+        let results = Text::new([&page.text]);
+        return 2 * searched.iter().filter(|word| results.mentions(word)).count() < searched.len();
     }
     let path = segments(requested).join(" ");
     let words = named(&path, requested);
@@ -142,14 +138,11 @@ pub(super) fn is_named(requested: &Url, page: &Page) -> bool {
     words.len() >= 2 && 2 * words.iter().filter(|word| top.mentions(word)).count() >= words.len()
 }
 
-/// Does the text say anything that the title says, apart from the name of the site?
-pub(super) fn repeats_title(address: &Url, page: &Page) -> bool {
+/// Does the title name something, apart from the site, that the text never mentions?
+pub(super) fn ignores_title(address: &Url, page: &Page) -> bool {
     let words = words(&page.title, address);
     let text = Text::new([&page.text]);
-    match page.title.trim() {
-        "" => !page.headings.is_empty(),
-        _ => words.is_empty() || words.iter().any(|word| text.mentions(word)),
-    }
+    !words.is_empty() && !words.iter().any(|word| text.mentions(word))
 }
 
 /// The parts of a path in plain letters, such as "é" for "%C3%A9", without a last one that only names the program behind

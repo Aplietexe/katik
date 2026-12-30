@@ -49,7 +49,8 @@ pub(super) const NOTICES: [Wording; 11] = [
         cause: Cause::Page,
         finding: "The site asks for an account.",
         phrases: &[
-            "must|need|please .. log|login|logged|sign|signed .. view|see|read|access|continue",
+            "log|login|sign .. to continue",
+            "log|login|logged|sign|signed .. to view|see|read|access this|the",
             "private site|page|profile|blog",
             "members only",
             "missing|invalid|valid|provide*|need*|requir* .. api key|token",
@@ -205,8 +206,10 @@ pub(super) fn names_login(title: &str) -> bool {
 
 /// Is a line only a sign that something is still loading, such as "Opening the book…"?
 pub(super) fn says_loading(line: &str) -> bool {
-    (line.ends_with('…') || line.ends_with("..."))
-        && matches!(words(line).first().map(String::as_str), Some("loading" | "opening"))
+    let words = words(line);
+    let trails_off = line.ends_with('…') || line.ends_with("...");
+    trails_off && matches!(words.first().map(String::as_str), Some("loading" | "opening"))
+        || says(&words, "please wait")
 }
 
 /// Does the site say that what was asked for isn't there? A question such as "Can't find what you need?" doesn't.

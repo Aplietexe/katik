@@ -35,7 +35,7 @@ def test_every_version_keeps_its_reference(web: Web, katik: Katik) -> None:
     assert second.age == ""
     assert len(web.seen(GAUGE)) == 2
 
-    web[GAUGE] = answer([reading(3).partition(PROSE[2])[0].encode(), CUT])
+    web[GAUGE] = answer([reading(3).partition(PROSE[3])[0].encode(), CUT])
     third = katik.open(GAUGE, refresh=True)
     assert third.incomplete
     assert "Reading number 3" in third.text
@@ -75,7 +75,7 @@ def test_failed_and_cut_visits_by_url(web: Web, katik: Katik) -> None:
 
     # HTTP/1.1 and HTTP/2 tell the end of a transfer in different ways.
     for url in ("http://river.example.org/cut", "https://river.example.org/cut"):
-        web[url] = answer([reading(1).partition(PROSE[2])[0].encode(), CUT])
+        web[url] = answer([reading(1).partition(PROSE[3])[0].encode(), CUT])
         assert katik.open(url).incomplete
         web[url] = answer(reading(2))
         whole = katik.open(url)

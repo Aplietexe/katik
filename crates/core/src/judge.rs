@@ -64,10 +64,13 @@ impl Page {
 pub const MIN_PARAGRAPH_LETTERS: usize = 80;
 /// With less, there's nothing to read unless a page is short by nature.
 const MIN_CONTENT_LETTERS: usize = 200;
+/// Once scripts have run, a page can be as short as a photo with its caption. With less than this it's empty.
+const MIN_CAPTION_LETTERS: usize = 36;
 const MIN_ARTICLE_LETTERS: usize = 1500;
 /// A page that only tells why the content is missing has less than this.
 const MAX_NOTICE_LETTERS: usize = 600;
 const MAX_NOTICE_LINKS: usize = 100;
+const MAX_LETTERS_BEFORE_A_NOTICE: usize = 200;
 /// A longer page holds something to read, whatever its title and its address say.
 const MAX_DOUBTFUL_LETTERS: usize = 1000;
 
@@ -281,11 +284,15 @@ fn explained(refusal: Obstacle, arrival: &Arrival<'_>, lines: &[&str], told: &st
     if let Some(found) = wording::notice(lines.iter().copied(), |wording| outweighs(wording.reason)) {
         return Obstacle::noticed(found, lines);
     }
-    if provider::find(arrival).is_some_and(|provider| provider.surely_checks) {
+    holds_a_check(arrival, told).unwrap_or_else(|| if told.is_empty() { refusal } else { refusal.quote(told) })
+}
+
+/// Looks for code that only checks leave in a short page.
+fn holds_a_check(arrival: &Arrival<'_>, told: &str) -> Option<Obstacle> {
+    provider::find(arrival).filter(|provider| provider.surely_checks).map(|_| {
         let finding = "The page holds the code of a check.";
-        return Obstacle::new(Reason::Check, Cause::Client, Stage::Document, finding).quote(told).scripts(true);
-    }
-    if told.is_empty() { refusal } else { refusal.quote(told) }
+        Obstacle::new(Reason::Check, Cause::Client, Stage::Document, finding).quote(told).scripts(true)
+    })
 }
 
 /// The site's own page about an address that leads nowhere.
@@ -312,8 +319,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
     if let Some(refusal) = by_status(status) {
         let is_article = page.paragraph_letters >= MIN_ARTICLE_LETTERS && address::is_named(requested, page);
         let told = if title.is_empty() { page.text.lines().next().unwrap_or_default() } else { title };
-        let lines: Vec<&str> = std::iter::once(title).chain(page.text.lines()).collect();
-        return (!is_article).then(|| explained(refusal, arrival, &lines, told));
+        return (!is_article).then(|| explained(refusal, arrival, &opening(page, MIN_ARTICLE_LETTERS), told));
     }
 
     let offer = Offer::find(page);
@@ -323,7 +329,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         let fits = |wording: &Wording| {
             !is_missing || matches!(wording.reason, Reason::Check | Reason::Country | Reason::Login)
         };
-        let lines = opening(page);
+        let lines = opening(page, MAX_LETTERS_BEFORE_A_NOTICE);
         if let Some(found) = wording::notice(lines.iter().copied(), fits) {
             let found = Obstacle::noticed(found, &lines);
             let scripts = found.scripts || found.reason == Reason::SiteError && page.can_still_change();
@@ -333,6 +339,11 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
             let found = Obstacle::new(Reason::Login, Cause::Page, Stage::Document, "The page is a sign-in form.");
             return Some(found.quote(title));
         }
+    }
+    if page.unlinked_letters + page.letters_not_shown() < MAX_DOUBTFUL_LETTERS
+        && let Some(found) = holds_a_check(arrival, title)
+    {
+        return Some(found);
     }
     if page.moves_on && arrival.browser.is_none() && !is_absent(status) {
         let finding = "The page only sends visitors on to another address.";
@@ -372,18 +383,18 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         return Some(found);
     }
     if address::is_unrelated(requested, page) {
-        let finding = "The page mentions none of the words in its address.";
+        let finding = "The page hardly mentions what its address asks for.";
         let found = Obstacle::new(Reason::Empty, Cause::Page, Stage::Document, finding);
         return Some(found.quote(title).scripts(page.can_still_change()));
     }
     None
 }
 
-/// The title and the first lines, where a notice stands if it replaces the page.
-fn opening(page: &Page) -> Vec<&str> {
+/// The title and the lines that start within the first letters of a page.
+fn opening(page: &Page, within: usize) -> Vec<&str> {
     let mut before = 0;
     let first = page.text.lines().take_while(|line| {
-        let is_early = before < 200;
+        let is_early = before < within;
         before += letters(line);
         is_early
     });
@@ -391,8 +402,8 @@ fn opening(page: &Page) -> Vec<&str> {
 }
 
 fn says_missing(page: &Page) -> bool {
-    let text = if page.unlinked_letters < MAX_NOTICE_LETTERS { page.text.as_str() } else { "" };
-    wording::says_missing([&page.title, text].into_iter().flat_map(str::lines))
+    let within = if page.unlinked_letters < MAX_NOTICE_LETTERS { MAX_LETTERS_BEFORE_A_NOTICE } else { 0 };
+    wording::says_missing(opening(page, within).into_iter())
 }
 
 /// A page without text whose few scripts do one thing, such as a check.
@@ -429,19 +440,19 @@ fn unfinished(page: &Page, end: End) -> Option<Obstacle> {
 
 /// Is there nothing to read, and why?
 fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
-    let content = page.unlinked_letters.saturating_sub(letters(&page.headings)) + page.letters_not_shown();
+    let loading: Vec<&str> = page.text.lines().filter(|line| wording::says_loading(line)).collect();
+    let without_content = letters(&page.headings) + letters(&loading.concat());
+    let content = page.unlinked_letters.saturating_sub(without_content) + page.letters_not_shown();
     let is_list_of_links = page.links >= 15 && letters(&page.text) >= 100;
     let is_short = content < MIN_CONTENT_LETTERS && !is_list_of_links;
-    let repeats_title = address::repeats_title(arrival.address, page);
-    let is_short_by_nature = content >= 36 && repeats_title;
-    let loading = page.text.lines().find(|line| wording::says_loading(line));
+    let ignores_title = address::ignores_title(arrival.address, page);
     let is_blank = match arrival.browser {
-        Some(_) => is_short && !is_short_by_nature,
+        Some(_) => is_short && (content < MIN_CAPTION_LETTERS || ignores_title || page.title.is_empty()),
         None if page.can_still_change() => {
-            let looks_unfilled = !repeats_title || !is_list_of_links && loading.is_some();
-            is_short || content < MAX_DOUBTFUL_LETTERS && looks_unfilled
+            let is_loading = !loading.is_empty() && !is_list_of_links;
+            is_short || content < MAX_DOUBTFUL_LETTERS && (ignores_title || is_loading)
         }
-        None => page.unlinked_letters + page.letters_not_shown() + page.links == 0,
+        None => is_short && ignores_title || page.unlinked_letters + page.letters_not_shown() + page.links == 0,
     };
     if !is_blank || page.frames > 0 {
         return None;
@@ -457,8 +468,8 @@ fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
     let title = page.title.trim();
     let cause = if title.is_empty() && !page.can_still_change() { Cause::Unclear } else { Cause::Page };
     let text = page.text.lines().collect::<Vec<_>>().join(" ");
-    let (finding, told) = match loading {
-        Some(line) => ("The page is still loading.", line),
+    let (finding, told) = match loading.first() {
+        Some(line) => ("The page is still loading.", *line),
         None if !is_short => ("The text doesn't mention what the title says.", title),
         None => ("The page holds no content.", if text.is_empty() { title } else { &text }),
     };
@@ -507,7 +518,7 @@ fn is_whole(page: &Page, offer: Option<&Offer<'_>>) -> bool {
         // The article can stand below the offer, in hidden parts or in the data for search engines.
         (None, Some(offer)) => {
             offer.paragraph_letters_after > 10_000
-                || page.letters_not_shown() > MIN_ARTICLE_LETTERS.max(offer.letters_before + offer.letters_before / 4)
+                || page.letters_not_shown() > MIN_ARTICLE_LETTERS.max(offer.letters_before)
         }
         (None, None) => page.paid_part_letters.max(page.article_data_letters) >= MIN_ARTICLE_LETTERS,
     }
