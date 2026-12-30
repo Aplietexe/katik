@@ -18,7 +18,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use url::Url;
 
 pub struct Reading {
-    pub finding: Finding,
     pub kind: Type,
     pub title: Option<Remote>,
     /// See `Saved::text`. The text of a PDF comes later, from the saved file.
@@ -34,23 +33,20 @@ pub struct Request<'a> {
 }
 
 /// `rendered` is the same document after its scripts ran.
-pub fn read(request: &Request<'_>, document: &Document, rendered: Option<&Rendered>) -> Reading {
+pub fn read(request: &Request<'_>, document: &Document, rendered: Option<&Rendered>) -> (Finding, Reading) {
     // The readers meet whatever sites send, and the original is worth saving even if one of them breaks on it.
     catch_unwind(AssertUnwindSafe(|| read_all(request, document, rendered))).unwrap_or_else(|_| {
         let problem = "An unexpected error stopped Katik while it read the response. Try format raw.";
-        Reading {
-            finding: Finding::Failed(Failure::Katik(problem.into()), Hope::default()),
-            kind: Type { kind: Kind::Text, name: "Text file", extension: "txt".into() },
-            title: None,
-            text: Err(NOTHING.into()),
-            notes: Vec::new(),
-        }
+        let kind = Type { kind: Kind::Text, name: "Text file", extension: "txt".into() };
+        let reading = Reading { kind, title: None, text: Err(NOTHING.into()), notes: Vec::new() };
+        (Finding::Failed(Failure::Katik(problem.into()), Hope::default()), reading)
     })
 }
 
-const NOTHING: &str = "The visit failed, so there's no text to search.";
+/// If the visit failed, callers hear why instead.
+const NOTHING: &str = "This file has no text to search.";
 
-fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Rendered>) -> Reading {
+fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Rendered>) -> (Finding, Reading) {
     let response = &document.response;
     let content_type = response.headers.get("content-type");
     let mut kind = identify(&document.address, content_type, &response.body);
@@ -103,16 +99,12 @@ fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Render
             });
             (finding, text.ok_or(NOTHING.into()))
         }
-        Kind::Pdf | Kind::Image | Kind::Other => {
-            let finding = judge(Body::Binary);
-            let nothing = if has_text(&finding) { "This file has no text to search." } else { NOTHING };
-            (finding, Err(nothing.into()))
-        }
+        Kind::Pdf | Kind::Image | Kind::Other => (judge(Body::Binary), Err(NOTHING.into())),
     };
     if let Finding::Readable { paywall: true } = finding {
         notes.insert(0, "The site also shows a payment notice.".into());
     }
-    Reading { finding, kind, title, text, notes }
+    (finding, Reading { kind, title, text, notes })
 }
 
 /// Whether the document holds the content or a free preview of it.

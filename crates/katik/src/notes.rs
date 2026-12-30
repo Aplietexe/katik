@@ -1,6 +1,6 @@
 //! What opened a URL or host before, shared by every session on this computer. Holds only keyed hashes of addresses.
 
-use crate::paths;
+use crate::{lock, paths};
 use hmac::{Hmac, KeyInit, Mac};
 use katik_core::route::{Identity, Method, USUAL};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
@@ -9,7 +9,7 @@ use std::{
     error::Error,
     fs, io,
     path::Path,
-    sync::{Mutex, PoisonError},
+    sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tempfile::NamedTempFile;
@@ -66,7 +66,7 @@ impl Notes {
 
     /// The method for this URL, or else for its host.
     pub fn known(&self, url: &Url, now: SystemTime) -> Option<Method> {
-        let db = self.reader.lock().unwrap_or_else(PoisonError::into_inner);
+        let db = lock(&self.reader);
         self.places(url).iter().find_map(|place| {
             let query = "SELECT katik, browser FROM methods WHERE place = ? AND until > ?";
             db.query_row(query, (place, seconds(now)), |row| {
@@ -78,7 +78,7 @@ impl Notes {
     }
 
     /// Remembers what opened a page. The usual method clears what was remembered. Can wait for other sessions, so call
-    /// it where blocking is fine and after the answer has gone out.
+    /// it where blocking is fine.
     pub fn learn(&self, url: &Url, method: Method, now: SystemTime) {
         let places = self.places(url);
         self.write(now, |db| {
@@ -111,7 +111,7 @@ impl Notes {
     }
 
     fn write(&self, now: SystemTime, change: impl FnOnce(&Transaction) -> rusqlite::Result<()>) {
-        let mut db = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut db = lock(&self.writer);
         let write = || {
             let db = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             for table in ["methods", "suspects"] {

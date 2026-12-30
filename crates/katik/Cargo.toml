@@ -19,7 +19,7 @@ rmcp = { version = "=3.17.0", default-features = false, features = ["server", "t
 tokio-util = { version = "0.7", features = ["rt"] }
 htmlize = { version = "1.1", default-features = false, features = ["unescape"] }
 jiff = { version = "1.1", default-features = false, features = ["std"] }
-futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 base64 = "0.23"
 rusqlite = { version = "0.44", features = ["bundled"] }
 hmac = "0.13.0"

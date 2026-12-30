@@ -4,7 +4,7 @@ use crate::listing::{Line, Remote};
 use std::fmt::{Display, Write};
 
 /// The text of one content block. Lines from a site or provider start with `|`, after any line number.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Reply(String);
 
 impl Reply {
@@ -36,6 +36,10 @@ impl Reply {
         let shown = &text[..text.floor_char_boundary(room)];
         let _ = writeln!(self.0, "{number}{mark}{shown}");
         text[shown.len()..].chars().count()
+    }
+
+    pub fn append(&mut self, other: Self) {
+        self.0 += &other.0;
     }
 
     pub fn len(&self) -> usize {

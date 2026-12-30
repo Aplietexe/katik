@@ -18,7 +18,11 @@ mod setup;
 mod visit;
 
 use katik_net::{browser::Browser, http::Http};
-use std::{process::ExitCode, time::Duration};
+use std::{
+    process::ExitCode,
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
 const USAGE: &str = "\
 katik                   serve MCP over standard input and output
@@ -65,11 +69,15 @@ fn serve(windows: bool) -> Result<(), String> {
         .map_err(|e| format!("Katik can't start: {e}."))?;
     let served = runtime.block_on(async {
         let browser = Browser::new(installed.browser(), directory.path.clone());
-        let visitor =
-            visit::Visitor::new(directory.session, directory.path.clone(), shown, Http::new()?, browser, notes);
+        let visitor = visit::Visitor::new(&directory, shown, Http::new()?, browser, notes);
         mcp::serve(session::Session::new(visitor), keys::Keys::load()).await
     });
     // Whatever still runs has no caller left. A note about the last visit gets a moment to reach the disk.
     runtime.shutdown_timeout(Duration::from_secs(1));
     served
+}
+
+/// A panic while it was locked can't leave what a session shares in a state that matters to later calls.
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
