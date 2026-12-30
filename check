@@ -15,11 +15,21 @@ case "${1-}" in
     cargo test --quiet --workspace
     wait $!
     ;;
+journey)
+    cargo build --quiet --release
+    versions=$PWD/target/installed/versions
+    mkdir -p "$versions/0.1.0"
+    cp target/release/katik "$versions/0.1.0/"
+    cp -u "$(command -v lightpanda)" "$versions/0.1.0/"
+    export KATIK_VERSIONS="$versions"
+    shift
+    python pytest -p no:cacheprovider --tx "8*popen//python=$PWD/checks/inside" --dist worksteal checks/journey "$@"
+    ;;
 chrome)
     cargo build --quiet --package katik-net --example send
     python checks/chrome/world.py
     ;;
-journey | pages | reach)
+pages | reach)
     echo "Not built yet: $1" >&2
     exit 1
     ;;

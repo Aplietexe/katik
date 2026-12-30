@@ -1,0 +1,200 @@
+"""How Katik gets a page that a plain request doesn't give."""
+
+import hashlib
+import json
+import re
+from collections.abc import Callable
+from itertools import count
+from urllib.parse import parse_qs, urlsplit
+
+from samples import PROSE, article
+
+from client import Katik
+from web import Answer, Gate, Request, Web, answer, redirect
+
+SHELL = '<!doctype html><title>Gauges</title><div id="app" class="VISIT"></div><script src="/app.js"></script>'
+APP = """
+fetch("/api/level").then(reply => reply.json()).then(data => {
+  const app = document.getElementById("app");
+  app.innerHTML = "<h1>Gauges</h1><p>This is " + app.className + ".</p>" + data.text;
+});
+"""
+
+
+def kind(name: str) -> str:
+    return f"{name}; charset=utf-8"
+
+
+def test_a_page_that_needs_its_scripts(web: Web, katik: Katik) -> None:
+    data, visits = Gate(), count(1)
+    level = json.dumps({"text": "".join(f"<p>{p}</p>" for p in ("The gauge read 41 metres.", *PROSE))})
+    web["https://spa.example.org/"] = lambda _: answer(SHELL.replace("VISIT", f"visit-{next(visits)}"))
+    web["https://spa.example.org/app.js"] = answer(APP, kind=kind("text/javascript"))
+    web["https://spa.example.org/api/level"] = answer(level, kind="application/json", before=data)
+    call = katik.begin("web_open", sources=["https://spa.example.org/"])
+    data.reached()
+    assert call.waits(3), "The program replied before the page had its data."
+    data.release()
+    page = call.entry()
+    assert "The gauge read 41 metres." in page.text
+    found = re.search(r"This is (visit-\d)\.", page.text)
+    assert found
+    raw = katik.open(page.reference, format="raw")
+    assert raw.text == SHELL.replace("VISIT", found[1]), "This isn't the document whose scripts ran."
+    assert "Scripts changed this page after it loaded. auto shows the result." in raw.notes
+
+
+def test_a_login_that_replaces_the_page(web: Web, katik: Katik) -> None:
+    web["https://spa.example.org/post/9"] = answer(SHELL)
+    form = "<h1>Log in to continue</h1><form><input name='user'><input type='password'><button>Log in</button></form>"
+    web["https://spa.example.org/app.js"] = answer(
+        f'document.title = "Log in"; document.getElementById("app").innerHTML = "{form}";', kind=kind("text/javascript")
+    )
+    page = katik.open("https://spa.example.org/post/9")
+    assert page.failure["reason"] == "login"
+    assert page.failure["tier"] == "2"
+    assert page.failure["stage"] == "rendered page"
+    assert page.rendered
+    assert "Log in to continue" in page.rendered.read_text()
+    assert page.saved
+    assert page.saved.read_text() == SHELL
+
+
+PASS = "techaro.lol-anubis-auth"
+CHECK = """<!doctype html><html lang="en"><head><title>Making sure you're not a bot!</title>
+<meta name="robots" content="noindex,nofollow">
+<script id="anubis_version" type="application/json">"v1.21.3"</script>
+<script id="anubis_challenge" type="application/json">{"rules":{"difficulty":3},"challenge":"5ca1ab1e"}</script>
+</head><body><main><h1 id="title">Making sure you're not a bot!</h1><p id="status">Loading...</p></main>
+<script type="module">
+const {challenge, rules} = JSON.parse(document.getElementById("anubis_challenge").textContent);
+for (let nonce = 0; ; nonce++) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(challenge + nonce));
+  const hash = [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, "0")).join("");
+  if (hash.startsWith("0".repeat(rules.difficulty))) {
+    const answer = new URLSearchParams({response: hash, nonce, redir: location.href});
+    location.replace("/.within.website/x/cmd/anubis/api/pass-challenge?" + answer);
+    break;
+  }
+}
+</script></body></html>"""
+
+
+def guarded(web: Web, host: str, value: str) -> None:
+    """A site that lets a visitor in after a calculation in its browser."""
+
+    def pages(request: Request) -> Answer:
+        if f"{PASS}={value}" in request.headers.get("cookie", ""):
+            return answer(article("Notes", f"Welcome to {request.url}, where the lock opens at nine."))
+        return answer(CHECK)
+
+    def judge(request: Request) -> Answer:
+        found = re.search(r"response=(\w+)&nonce=(\d+)", request.url)
+        assert found
+        assert hashlib.sha256(f"5ca1ab1e{found[2]}".encode()).hexdigest() == found[1]
+        (back,) = parse_qs(urlsplit(request.url).query)["redir"]
+        return redirect(back, set_cookie=f"{PASS}={value}; Path=/; Secure; HttpOnly")
+
+    for number in range(1, 4):
+        web[f"https://{host}/notes/{number}"] = pages
+    web[f"https://{host}/.within.website/x/cmd/anubis/api/pass-challenge"] = judge
+
+
+def test_a_check_that_clears_by_itself(web: Web, start: Callable[[], Katik]) -> None:
+    guarded(web, "git.example.org", "secret-pass-1")
+    guarded(web, "wiki.example.org", "secret-pass-2")
+    first, second = start(), start()
+    page = first.open("https://git.example.org/notes/1")
+    assert "Welcome to https://git.example.org/notes/1" in page.text
+    assert page.url == "https://git.example.org/notes/1"
+
+    # The pass opens the next page of the same host at once, and only in this session.
+    assert "notes/2" in first.open("https://git.example.org/notes/2").text
+    assert ["secret-pass-1" in r.headers.get("cookie", "") for r in web.seen("https://git.example.org/notes/2")] == [
+        True
+    ]
+    assert "notes/1" in first.open("https://wiki.example.org/notes/1").text
+    assert "notes/3" in second.open("https://git.example.org/notes/3").text
+    assert "cookie" not in web.seen("https://git.example.org/notes/3")[0].headers
+    for request in web.requests:
+        if "git.example.org" not in request.url:
+            assert "secret-pass-1" not in repr(request)
+    kept = b"".join(file.read_bytes() for katik in (first, second) for file in katik.files() if file.is_file())
+    assert b"secret-pass" not in kept
+    assert "secret-pass" not in "".join(first.transcript + second.transcript)
+
+
+def test_cookies_last_one_visit(web: Web, katik: Katik) -> None:
+    def door(request: Request) -> Answer:
+        if "seen=yes" in request.headers.get("cookie", ""):
+            return answer(article("Hall", "The hall is open."), set_cookie="visitor=17; Path=/")
+        return redirect("https://hall.example.org/", set_cookie="seen=yes; Path=/")
+
+    web["https://hall.example.org/"] = door
+    assert "The hall is open." in katik.open("https://hall.example.org/").text
+    assert "The hall is open." in katik.open("https://hall.example.org/", refresh=True).text
+    assert [r.headers.get("cookie") for r in web.seen("https://hall.example.org/")] == [None, "seen=yes"] * 2
+
+
+def only_for(agent: str) -> Callable[[Request], Answer]:
+    def respond(request: Request) -> Answer:
+        if request.agent == agent:
+            return answer(article("Prices", f"Bread costs 3 euros at {request.url}."))
+        return answer("<!doctype html><title>403 Forbidden</title><h1>403 Forbidden</h1>", 403)
+
+    return respond
+
+
+def agents(web: Web, url: str) -> list[str]:
+    return [request.agent for request in web.seen(url)]
+
+
+def learns(web: Web, katik: Katik, site: str, agent: str) -> bool:
+    """Whether later pages of the site start with this identity.
+
+    Katik notes what worked just after it answers, so the very next page can come too early.
+    """
+    for _ in range(5):
+        url = f"{site}/later/{len(web.requests)}"
+        web[url] = only_for(agent)
+        assert "Bread costs 3 euros" in katik.open(url).text
+        if agents(web, url) == [agent]:
+            return True
+    return False
+
+
+def test_a_site_that_accepts_one_identity(web: Web, start: Callable[[], Katik]) -> None:
+    shop, market = "https://shop.example.org", "https://market.example.org"
+    for url in (f"{shop}/0", f"{market}/0"):
+        web[url] = only_for("Katik")
+    first, second = start(), start()
+    assert "Bread costs 3 euros" in first.open(f"{shop}/0").text
+    assert agents(web, f"{shop}/0") == ["Chrome", "Katik"]
+    # Another host says nothing about this one.
+    assert "Bread costs 3 euros" in first.open(f"{market}/0").text
+    assert agents(web, f"{market}/0") == ["Chrome", "Katik"]
+    assert learns(web, first, shop, "Katik")
+    web[f"{shop}/1"] = only_for("Katik")
+    assert "Bread costs 3 euros" in second.open(f"{shop}/1").text
+    assert agents(web, f"{shop}/1") == ["Katik"], "Another session starts with what worked."
+    # The site changes its mind.
+    web[f"{shop}/2"] = only_for("Chrome")
+    assert "Bread costs 3 euros" in second.open(f"{shop}/2").text
+    assert agents(web, f"{shop}/2") == ["Katik", "Chrome"]
+    assert learns(web, second, shop, "Chrome")
+
+
+def test_a_site_that_refuses_everybody(web: Web, katik: Katik) -> None:
+    web["https://club.example.org/list"] = only_for("nobody")
+    assert katik.open("https://club.example.org/list").failure["reason"] == "refused"
+    seen = agents(web, "https://club.example.org/list")
+    assert set(seen) == {"Chrome", "Katik"}
+    assert max(map(seen.count, seen)) <= 2, "Each identity gets one attempt per tier."
+
+    web["https://club.example.org/members"] = answer(
+        article("Members only", "This page is private. Only members of the club can see it."), 403
+    )
+    page = katik.open("https://club.example.org/members")
+    assert page.failure["reason"] in {"refused", "login"}
+    assert page.failure["cause"] == "page"
+    assert agents(web, "https://club.example.org/members") == ["Chrome"], "Katik isn't a member either."
