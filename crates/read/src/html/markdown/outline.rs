@@ -17,8 +17,10 @@ pub enum Kind {
     /// `**`, `*` or `~~`.
     Mark(&'static str),
     Code,
-    Raised,
-    Lowered,
+    /// Text raised or lowered against the text before it.
+    Script {
+        raised: bool,
+    },
     Link(String),
     /// A link around whole blocks.
     LinkedBlocks(String),
@@ -65,8 +67,7 @@ impl Kind {
                 | Self::Label
                 | Self::Mark(_)
                 | Self::Code
-                | Self::Raised
-                | Self::Lowered
+                | Self::Script { .. }
                 | Self::Link(_)
         )
     }
@@ -238,7 +239,7 @@ fn separate_blocks(nodes: &mut [Node]) {
                 let kind = &mut nodes[*above].kind;
                 match kind {
                     Kind::Link(address) => *kind = Kind::LinkedBlocks(std::mem::take(address)),
-                    Kind::Label | Kind::Code | Kind::Raised | Kind::Lowered => *kind = Kind::Block,
+                    Kind::Label | Kind::Code | Kind::Script { .. } => *kind = Kind::Block,
                     Kind::Mark(_) => {}
                     _ => break,
                 }

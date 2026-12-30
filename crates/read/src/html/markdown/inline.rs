@@ -367,16 +367,16 @@ pub fn write(line: &mut Inline, outline: &Outline, walk: &mut Walk<'_>, step: &S
                 line.enter_label();
                 line.open_code();
             }
-            kind @ (Kind::Raised | Kind::Lowered) => {
+            Kind::Script { raised } => {
                 if let Some(text) = outline.plain(*node) {
-                    line.script(&text, matches!(kind, Kind::Raised));
+                    line.script(&text, *raised);
                     walk.pass();
                 }
             }
             _ => return false,
         },
         Step::Leave(node) => match &outline.nodes[*node].kind {
-            Kind::Text(_) | Kind::Solid(_) | Kind::Raised | Kind::Lowered => {}
+            Kind::Text(_) | Kind::Solid(_) | Kind::Script { .. } => {}
             Kind::Label => line.leave_label(),
             Kind::Mark(mark) => line.close_mark(mark),
             Kind::Link(_) => {

@@ -11,17 +11,10 @@ use url::{Position, Url};
 
 /// Reads a node and everything in it. `address` is where the page came from, `base` what its links are relative to.
 pub fn read(root: NodeRef<'_>, address: &Url, base: &Url) -> Outline {
-    let mut reader = Reader {
-        address,
-        base,
-        nodes: Vec::new(),
-        steps: Vec::new(),
-        lists: Vec::new(),
-        in_code: 0,
-        explained: HashSet::new(),
-    };
+    let mut reader =
+        Reader { address, base, nodes: Vec::new(), steps: Vec::new(), lists: Vec::new(), explained: HashSet::new() };
     let page = reader.open(Kind::Paragraph, None);
-    reader.steps.push(Step::Close(Close { node: Some(page), ..Close::at(page) }));
+    reader.steps.push(Step::Close(Close { node: Some(page), ..Close::default() }));
     reader.push_children(root);
     while let Some(step) = reader.steps.pop() {
         match step {
@@ -43,24 +36,17 @@ pub enum Step<'a> {
 /// What to do at the end of an element.
 #[derive(Default)]
 pub struct Close {
-    /// The element's node, if it has one.
+    /// The element's node, unless it only passes its content on.
     node: Option<usize>,
     /// How many nodes came before its content.
     start: usize,
-    datetime: Option<String>,
-    title: Option<String>,
+    datetime: Option<StrTendril>,
+    title: Option<StrTendril>,
     abbreviation: bool,
     /// Stands in for content that has no text.
-    label: Option<String>,
+    label: Option<StrTendril>,
     link: Option<Target>,
     list: bool,
-    code: bool,
-}
-
-impl Close {
-    fn at(start: usize) -> Self {
-        Self { start, ..Self::default() }
-    }
 }
 
 #[derive(PartialEq)]
@@ -72,11 +58,11 @@ enum Target {
     Nowhere,
 }
 
-struct List {
-    style: String,
+/// The numbers of a list's items.
+struct Numbers {
+    style: StrTendril,
     next: i64,
     step: i64,
-    numbered: bool,
 }
 
 struct Reader<'a> {
@@ -84,11 +70,10 @@ struct Reader<'a> {
     base: &'a Url,
     nodes: Vec<Node>,
     steps: Vec<Step<'a>>,
-    lists: Vec<List>,
-    /// Elements around the current one that show code within a line.
-    in_code: usize,
+    /// The lists around the current element, with their numbers if they have any.
+    lists: Vec<Option<Numbers>>,
     /// Abbreviations explained so far.
-    explained: HashSet<String>,
+    explained: HashSet<StrTendril>,
 }
 
 impl<'a> Reader<'a> {
@@ -131,128 +116,122 @@ impl<'a> Reader<'a> {
     }
 
     fn read_element(&mut self, name: &str, element: &Element, node: NodeRef<'a>) {
-        let attribute = |name: &str| element.attr(name).filter(|value| !value.trim().is_empty());
+        let attribute = |name: &str| attribute(element, name);
         if let Some(address) = attribute("data-cfemail").and_then(|code| values::protected_address(&code)) {
             self.say(&address);
             return;
         }
-        let mut close = Close {
-            datetime: attribute("datetime").filter(|_| !matches!(name, "ins" | "del")).map(|v| v.to_string()),
-            title: attribute("title").filter(|_| !matches!(name, "iframe" | "svg")).map(|v| v.to_string()),
-            abbreviation: matches!(name, "abbr" | "acronym"),
-            label: attribute("aria-label")
-                .filter(|_| element.attr("role").is_some_and(|role| &*role == "img"))
-                .map(|v| v.to_string()),
-            ..Close::at(self.nodes.len())
-        };
         let (role, region) = role(name, element);
-        let kind = match role {
-            "math" => {
-                math::read(node, element, &mut self.steps);
-                return;
-            }
-            "script" => {
-                self.steps.push(Step::Say(
-                    math::in_dollars(&node.text(), attribute("type").is_some_and(|t| t.contains("display"))).into(),
-                ));
-                return;
-            }
-            "pre" | "xmp" | "listing" | "plaintext" => {
-                self.preformatted(node, element);
-                return;
-            }
-            "code" | "kbd" | "samp" | "tt" if self.in_code == 0 && has_lines(node) => {
-                self.preformatted(node, element);
-                return;
-            }
-            "code" | "kbd" | "samp" | "tt" => {
-                close.code = true;
-                self.in_code += 1;
-                Some(Kind::Code)
-            }
-            "br" => Some(Kind::LineBreak),
-            "hr" => Some(Kind::Rule),
-            "b" | "strong" => Some(Kind::Mark("**")),
-            "i" | "em" => Some(Kind::Mark("*")),
-            "s" | "del" | "strike" => Some(Kind::Mark("~~")),
-            "sup" => Some(Kind::Raised),
-            "sub" => Some(Kind::Lowered),
-            "u" | "ins" | "mark" | "big" | "font" | "wbr" | "nobr" | "ruby" | "rb" | "thead" | "tbody" | "tfoot"
-            | "tspan" | "mrow" | "mstyle" | "semantics" | "mpadded" => None,
+        // These read their own content.
+        match role {
+            "math" => return math::read(node, element, &mut self.steps),
             "msup" | "msub" | "msubsup" | "mover" | "munder" | "munderover" | "mfrac" | "msqrt" | "mroot" | "mtr"
-            | "mtd" => {
-                math::parts(name, node, &mut self.steps);
-                return;
+            | "mtd" => return math::parts(name, node, &mut self.steps),
+            "script" => {
+                let display = attribute("type").is_some_and(|kind| kind.contains("display"));
+                return self.steps.push(Step::Say(math::in_dollars(&node.text(), display).into()));
             }
-            // A label in a drawing.
-            "text" => {
-                self.say(" ");
-                Some(Kind::Label)
-            }
-            "q" | "rt" => {
-                let (before, after) = if name == "q" { ("“", "”") } else { ("(", ")") };
-                self.steps.push(Step::Say(after.into()));
-                self.push_children(node);
-                self.say(before);
-                return;
-            }
-            "a" => {
-                let target = attribute("href").map_or(Target::Nowhere, |href| self.target(&href));
-                close.label = attribute("aria-label")
-                    .or_else(|| attribute("title"))
-                    .map(|v| v.to_string())
-                    .or_else(|| icon_name(node));
-                let kind = match &target {
-                    Target::Page(address) => Kind::Link(address.clone()),
-                    Target::Here | Target::Nowhere => Kind::Label,
-                };
-                close.link = Some(target);
-                Some(kind)
-            }
-            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "heading" => Some(Kind::Heading(level(name, element))),
+            "q" => return self.between("“", node, "”"),
+            "rt" => return self.between("(", node, ")"),
+            "pre" | "xmp" | "listing" | "plaintext" => return self.preformatted(node, element),
+            "code" | "kbd" | "samp" | "tt" if has_lines(node) => return self.preformatted(node, element),
+            "textarea" if node.text().trim().contains('\n') => return self.preformatted(node, element),
+            "textarea" => return self.label(&node.text()),
+            "input" => return self.input(node, element),
+            "select" => return self.select(node, element),
+            "img" => return self.picture(node, element),
+            "iframe" | "frame" | "embed" | "object" | "video" | "audio" => return self.player(name, node, element),
+            _ => {}
+        }
+        let link = (role == "a").then(|| attribute("href").map_or(Target::Nowhere, |href| self.target(&href)));
+        let is_transparent = matches!(
+            role,
+            "u" | "ins"
+                | "mark"
+                | "big"
+                | "font"
+                | "wbr"
+                | "nobr"
+                | "ruby"
+                | "rb"
+                | "thead"
+                | "tbody"
+                | "tfoot"
+                | "tspan"
+                | "mrow"
+                | "mstyle"
+                | "semantics"
+                | "mpadded"
+        );
+        let kind = (!is_transparent).then(|| match role {
+            "br" => Kind::LineBreak,
+            "hr" => Kind::Rule,
+            "b" | "strong" => Kind::Mark("**"),
+            "i" | "em" => Kind::Mark("*"),
+            "s" | "del" | "strike" => Kind::Mark("~~"),
+            "sup" => Kind::Script { raised: true },
+            "sub" => Kind::Script { raised: false },
+            "code" | "kbd" | "samp" | "tt" => Kind::Code,
+            "a" => match &link {
+                Some(Target::Page(address)) => Kind::Link(address.clone()),
+                _ => Kind::Label,
+            },
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "heading" => Kind::Heading(level(name, element)),
             "p" | "figure" | "article" | "section" | "nav" | "header" | "footer" | "aside" | "main" | "form"
-            | "fieldset" | "details" | "dialog" | "address" | "dl" => Some(Kind::Paragraph),
-            "blockquote" => Some(Kind::Quote),
-            "ul" | "ol" | "menu" | "dir" => {
-                close.list = true;
-                self.list(name, node, element)
-            }
-            "li" => Some(Kind::Item(self.marker(element))),
-            "dt" => Some(Kind::Term),
-            "dd" => Some(Kind::Definition),
+            | "fieldset" | "details" | "dialog" | "address" | "dl" => Kind::Paragraph,
+            "blockquote" => Kind::Quote,
+            "ul" | "ol" | "menu" | "dir" => self.list(name, node, element),
+            "li" => Kind::Item(self.marker(element)),
+            "dt" => Kind::Term,
+            "dd" => Kind::Definition,
             "table" => {
                 let layout = element.attr("role").is_some_and(|role| matches!(&*role, "presentation" | "none"));
-                Some(Kind::Table { layout })
+                Kind::Table { layout }
             }
-            "caption" => Some(Kind::Caption),
+            "caption" => Kind::Caption,
             "tr" => {
                 let group = node.parent();
-                Some(Kind::Row {
+                Kind::Row {
                     group: group.map(|group| group.id),
                     header: group.is_some_and(|group| group.has_name("thead")),
-                })
+                }
             }
             "td" | "th" => {
                 let span = |name: &str| attribute(name).and_then(|value| value.trim().parse().ok()).unwrap_or(1);
                 let to_the_end = |rows: usize| if rows == 0 { usize::MAX } else { rows };
-                Some(Kind::Cell {
-                    header: name == "th",
-                    columns: span("colspan").max(1),
-                    rows: to_the_end(span("rowspan")),
-                })
+                Kind::Cell { header: name == "th", columns: span("colspan").max(1), rows: to_the_end(span("rowspan")) }
             }
             "body" | "html" | "div" | "center" | "summary" | "legend" | "figcaption" | "hgroup" | "search"
-            | "optgroup" | "frameset" => Some(Kind::Block),
-            "img" | "iframe" | "frame" | "embed" | "object" | "video" | "audio" | "input" | "select" | "textarea" => {
-                self.replaced(name, node, element);
-                return;
+            | "optgroup" | "frameset" => Kind::Block,
+            // A label in a drawing.
+            "text" => {
+                self.say(" ");
+                Kind::Label
             }
             // Anything else, such as `span`, `button` and custom elements.
-            _ => Some(Kind::Label),
+            _ => Kind::Label,
+        });
+        let label = match role {
+            "a" => attribute("aria-label").or_else(|| attribute("title")).or_else(|| icon_name(node)),
+            _ => attribute("aria-label").filter(|_| element.attr("role").is_some_and(|role| &*role == "img")),
         };
-        close.node = kind.map(|kind| self.open(kind, region));
-        close.start = self.nodes.len();
+        let close = Close {
+            node: kind.map(|kind| self.open(kind, region)),
+            start: self.nodes.len(),
+            datetime: attribute("datetime").filter(|_| !matches!(name, "ins" | "del")),
+            title: attribute("title").filter(|_| name != "svg"),
+            abbreviation: matches!(name, "abbr" | "acronym"),
+            label,
+            link,
+            list: matches!(role, "ul" | "ol" | "menu" | "dir"),
+        };
         self.steps.push(Step::Close(close));
+        self.push_children(node);
+    }
+
+    fn between(&mut self, before: &str, node: NodeRef<'a>, after: &'static str) {
+        self.say(before);
+        self.steps.push(Step::Say(after.into()));
         self.push_children(node);
     }
 
@@ -260,7 +239,6 @@ impl<'a> Reader<'a> {
         if close.list {
             self.lists.pop();
         }
-        self.in_code -= usize::from(close.code);
         if close.link.is_some() || close.title.is_some() || close.datetime.is_some() || close.label.is_some() {
             self.complete(&close);
         }
@@ -305,7 +283,7 @@ impl<'a> Reader<'a> {
         } else {
             let added = match &close.title {
                 Some(title) if close.abbreviation => {
-                    let new = !text.contains(title.as_str()) && self.explained.insert(title.clone());
+                    let new = !text.contains(&**title) && self.explained.insert(title.clone());
                     new.then(|| values::flat(title))
                 }
                 title => values::exact(&text, close.datetime.as_deref(), title.as_deref()),
@@ -316,31 +294,23 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn list(&mut self, name: &str, node: NodeRef<'_>, element: &Element) -> Option<Kind> {
-        let number = |name: &str| element.attr(name).and_then(|value| value.trim().parse::<i64>().ok());
-        let numbered = name == "ol";
-        let reversed = numbered && element.attr("reversed").is_some();
-        let start = number("start").unwrap_or_else(|| {
-            if reversed {
-                node.children_it(false).filter(|child| child.has_name("li")).count().try_into().unwrap_or(1)
-            } else {
-                1
-            }
+    fn list(&mut self, name: &str, node: NodeRef<'_>, element: &Element) -> Kind {
+        let numbers = (name == "ol").then(|| {
+            let step = if element.has_attr("reversed") { -1 } else { 1 };
+            let items = || node.children_it(false).filter(|child| child.has_name("li")).map(|_| 1).sum();
+            let first = attribute(element, "start").and_then(|start| start.trim().parse().ok());
+            let next = first.unwrap_or_else(|| if step < 0 { items() } else { 1 });
+            Numbers { style: element.attr("type").unwrap_or_default(), next, step }
         });
-        self.lists.push(List {
-            style: element.attr("type").map(|style| style.to_string()).unwrap_or_default(),
-            next: start,
-            step: if reversed { -1 } else { 1 },
-            numbered,
-        });
+        self.lists.push(numbers);
         // A list right inside a list looks like part of the item before it.
         let nested = node.parent().is_some_and(|parent| parent.has_name("ul") || parent.has_name("ol"));
-        Some(if nested { Kind::Item("  ".to_owned()) } else { Kind::List })
+        if nested { Kind::Item("  ".to_owned()) } else { Kind::List }
     }
 
     fn marker(&mut self, element: &Element) -> String {
-        let Some(list) = self.lists.last_mut().filter(|list| list.numbered) else { return "- ".to_owned() };
-        let number = element.attr("value").and_then(|value| value.trim().parse().ok()).unwrap_or(list.next);
+        let Some(Some(list)) = self.lists.last_mut() else { return "- ".to_owned() };
+        let number = attribute(element, "value").and_then(|value| value.trim().parse().ok()).unwrap_or(list.next);
         list.next = number.saturating_add(list.step);
         values::marker(&list.style, number)
     }
@@ -371,86 +341,66 @@ impl<'a> Reader<'a> {
     }
 
     fn preformatted(&mut self, node: NodeRef<'_>, element: &Element) {
-        let (mut text, links) = lines(node);
-        let links = links.into_iter().filter_map(|(text, href)| Some((text, self.address(&href)?)));
+        let (text, links) = lines(node);
+        let text = text.trim_end().trim_start_matches('\n');
+        if text.is_empty() {
+            return;
+        }
         let mut seen = HashSet::new();
+        let links = links.into_iter().filter_map(|(text, href)| Some((text, self.address(&href)?)));
         let links = links.filter(|(text, address)| text != address && seen.insert(address.clone())).collect();
-        text.truncate(text.trim_end().len());
-        let blank = text.len() - text.trim_start_matches('\n').len();
-        text.drain(..blank);
-        if !text.trim().is_empty() {
-            self.open(Kind::Preformatted { language: language(node, element), text, links }, None);
+        self.open(Kind::Preformatted { language: language(node, element), text: text.to_owned(), links }, None);
+    }
+
+    fn picture(&mut self, node: NodeRef<'_>, element: &Element) {
+        let Some(alt) = attribute(element, "alt") else { return };
+        let is_formula = attribute(element, "class").is_some_and(|class| class.starts_with("mwe-math-fallback"));
+        if is_formula && node.prev_element_sibling().is_some() {
+            // Wikipedia has the same formula as MathML before it.
+            return;
+        }
+        if !alt.contains(char::is_alphanumeric) {
+            self.say(&alt);
+            return;
+        }
+        let address = picture_address(element).and_then(|source| self.address(&source));
+        let alt = values::flat(&alt).replace('[', "\\[").replace(']', "\\]");
+        self.open(Kind::Solid(address.map_or(format!("![{alt}]"), |url| format!("![{alt}]({url})"))), None);
+    }
+
+    /// A link to what a frame or a player shows.
+    fn player(&mut self, name: &str, node: NodeRef<'a>, element: &Element) {
+        let source = |element: &Element| ["src", "data", "data-src"].iter().find_map(|name| attribute(element, name));
+        let inside = || node.children_it(false).find(|child| child.has_name("source"));
+        let source = source(element).or_else(|| source(&*inside()?.element_ref()?));
+        let tiny = |side| attribute(element, side).is_some_and(|length| matches!(&*length, "0" | "1"));
+        if let Some(address) = source.and_then(|source| self.address(&source))
+            && !tiny("width")
+            && !tiny("height")
+        {
+            let title = attribute(element, "title").or_else(|| attribute(element, "aria-label"));
+            let title = title.map_or_else(|| address.clone(), |title| values::flat(&title));
+            self.open_with(Kind::Block, Kind::Solid(super::inline::link(&title, &address)));
+        } else if name == "object" {
+            self.push_children(node);
         }
     }
 
-    /// Pictures, frames, players and form controls.
-    fn replaced(&mut self, name: &str, node: NodeRef<'a>, element: &Element) {
-        let attribute = |name: &str| element.attr(name).filter(|value| !value.trim().is_empty());
-        match name {
-            "img" => {
-                let Some(alt) = attribute("alt") else { return };
-                let shown_as_text = attribute("class").is_some_and(|class| class.starts_with("mwe-math-fallback"));
-                if shown_as_text && node.prev_element_sibling().is_some() {
-                    return;
-                }
-                if !alt.contains(char::is_alphanumeric) {
-                    self.say(&alt);
-                    return;
-                }
-                let address = picture_address(element).and_then(|source| self.address(&source));
-                let alt = values::flat(&alt).replace('[', "\\[").replace(']', "\\]");
-                self.open(Kind::Solid(address.map_or(format!("![{alt}]"), |url| format!("![{alt}]({url})"))), None);
-            }
-            "input" => self.input(node, element),
-            "select" => {
-                let options: Vec<NodeRef<'_>> = node.descendants_it().filter(|n| n.has_name("option")).collect();
-                let open = element.attr("multiple").is_some() || attribute("size").is_some_and(|size| &*size != "1");
-                let selected: Vec<_> = options.iter().filter(|option| option.has_attr("selected")).collect();
-                let shown = if open {
-                    options.iter().collect()
-                } else if selected.is_empty() {
-                    options.iter().take(1).collect()
-                } else {
-                    selected
-                };
-                self.label(&shown.iter().map(|option| values::flat(&option.text())).collect::<Vec<_>>().join(", "));
-            }
-            "textarea" => {
-                if node.text().trim().contains('\n') {
-                    self.preformatted(node, element);
-                } else {
-                    self.label(&node.text());
-                }
-            }
-            _ => {
-                let source = |element: &Element| {
-                    ["src", "data", "data-src"]
-                        .iter()
-                        .find_map(|name| element.attr(name).filter(|v| !v.trim().is_empty()))
-                };
-                let inside = || node.children_it(false).find(|child| child.has_name("source"));
-                let source = source(element).or_else(|| source(&*inside()?.element_ref()?));
-                let tiny =
-                    ["width", "height"].iter().any(|side| attribute(side).is_some_and(|v| matches!(&*v, "0" | "1")));
-                match source.and_then(|source| self.address(&source)).filter(|_| !tiny) {
-                    Some(address) => {
-                        let title =
-                            attribute("title").or_else(|| attribute("aria-label")).map(|title| values::flat(&title));
-                        let link = super::inline::link(title.as_deref().unwrap_or(&address), &address);
-                        let block = self.open(Kind::Block, None);
-                        self.open(Kind::Solid(link), None);
-                        self.nodes[block].end = self.nodes.len();
-                    }
-                    None if name == "object" => self.push_children(node),
-                    None => {}
-                }
-            }
+    /// The options that show before anyone opens the list.
+    fn select(&mut self, node: NodeRef<'_>, element: &Element) {
+        let options: Vec<NodeRef<'_>> = node.descendants_it().filter(|node| node.has_name("option")).collect();
+        let is_open = element.has_attr("multiple") || attribute(element, "size").is_some_and(|size| &*size != "1");
+        let text = |option: &NodeRef<'_>| values::flat(&option.text());
+        let shown = options.iter().filter(|option| is_open || option.has_attr("selected"));
+        let mut shown: Vec<String> = shown.map(text).collect();
+        if shown.is_empty() {
+            shown.extend(options.first().map(text));
         }
+        self.label(&shown.join(", "));
     }
 
     fn input(&mut self, node: NodeRef<'_>, element: &Element) {
         let kind = element.attr("type").map(|kind| kind.to_ascii_lowercase()).unwrap_or_default();
-        let value = element.attr("value");
         match kind.as_str() {
             "hidden" | "password" | "file" | "color" | "range" => {}
             "image" => self.label(&element.attr("alt").unwrap_or_default()),
@@ -461,21 +411,28 @@ impl<'a> Reader<'a> {
                     .and_then(|parent| parent.node_name())
                     .is_some_and(|name| matches!(&*name, "li" | "label" | "p" | "td" | "th"));
                 if labelled {
-                    self.label(if element.attr("checked").is_some() { "[x]" } else { "[ ]" });
+                    self.label(if element.has_attr("checked") { "[x]" } else { "[ ]" });
                 }
             }
-            _ => self.label(&value.unwrap_or_default()),
+            _ => self.label(&element.attr("value").unwrap_or_default()),
         }
     }
 
     fn label(&mut self, text: &str) {
-        if text.trim().is_empty() {
-            return;
+        if !text.trim().is_empty() {
+            self.open_with(Kind::Label, Kind::Text(format!(" {text} ").into()));
         }
-        let label = self.open(Kind::Label, None);
-        self.say(&format!(" {text} "));
-        self.nodes[label].end = self.nodes.len();
     }
+
+    fn open_with(&mut self, kind: Kind, content: Kind) {
+        let node = self.open(kind, None);
+        self.open(content, None);
+        self.nodes[node].end = self.nodes.len();
+    }
+}
+
+fn attribute(element: &Element, name: &str) -> Option<StrTendril> {
+    element.attr(name).filter(|value| !value.trim().is_empty())
 }
 
 /// Never part of what a reader sees.
@@ -575,8 +532,9 @@ fn role<'n>(name: &'n str, element: &Element) -> (&'n str, Option<Region>) {
 }
 
 fn level(name: &str, element: &Element) -> usize {
-    let level = if name.starts_with('h') && name.len() == 2 { name[1..].parse().ok() } else { None };
-    level.or_else(|| element.attr("aria-level")?.trim().parse().ok()).unwrap_or(2).clamp(1, 6)
+    let level = name.strip_prefix('h').and_then(|level| level.parse().ok());
+    let level = level.or_else(|| element.attr("aria-level")?.trim().parse().ok());
+    level.unwrap_or(2).clamp(1, 6)
 }
 
 /// A URL that can't end a Markdown link early.
@@ -595,22 +553,20 @@ fn destination(url: &Url) -> String {
 
 /// Pages that load pictures late have the address in another attribute.
 fn picture_address(element: &Element) -> Option<StrTendril> {
-    let plain = |name: &&str| {
-        element.attr(name).filter(|value| !value.trim().is_empty() && !value.trim_start().starts_with("data:"))
-    };
-    let first = |name: &&str| plain(name).and_then(|set| set.split_whitespace().next().map(StrTendril::from));
+    let address = |name: &&str| attribute(element, name).filter(|value| !value.trim_start().starts_with("data:"));
+    let sets = || ["srcset", "data-srcset"].iter().find_map(address);
     ["src", "data-src", "data-original", "data-lazy-src"]
         .iter()
-        .find_map(plain)
-        .or_else(|| ["srcset", "data-srcset"].iter().find_map(first))
+        .find_map(address)
+        .or_else(|| sets()?.split_whitespace().next().map(StrTendril::from))
 }
 
 /// What an icon in a link is called.
-fn icon_name(link: NodeRef<'_>) -> Option<String> {
+fn icon_name(link: NodeRef<'_>) -> Option<StrTendril> {
     const LOOK_AT: usize = 20;
     link.descendants_it().take(LOOK_AT).find_map(|node| {
         let name = if node.has_name("title") { node.text() } else { node.attr("aria-label")? };
-        (!name.trim().is_empty()).then(|| name.to_string())
+        (!name.trim().is_empty()).then_some(name)
     })
 }
 
