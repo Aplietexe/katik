@@ -249,6 +249,7 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
         self.arrived_at = Instant::now();
         self.reading = Reading::default();
         self.answers.clear();
+        self.data_goes_on = Arc::default();
         self.leaving_by = None;
         self.asked = None;
     }
@@ -377,6 +378,10 @@ fn request(paused: &Paused, page: &Url, purpose: Purpose, goes_on: Arc<AtomicBoo
     for part in &wanted.post_data_entries {
         body.extend(STANDARD.decode(&part.bytes).ok()?);
     }
+    // Events can go on for as long as the page is open, and the browser gets them only after the last one.
+    let are_events =
+        |(name, value): &(String, String)| name.eq_ignore_ascii_case("accept") && value == "text/event-stream";
+    let goes_on = if headers.iter().any(are_events) { Arc::default() } else { goes_on };
     Some(Request { method: wanted.method.parse().ok()?, url, purpose, page: Some(page), headers, body, goes_on })
 }
 

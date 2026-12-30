@@ -59,6 +59,26 @@ def test_a_page_whose_data_keeps_arriving(web: Web, katik: Katik) -> None:
     assert "The gauge read 41 metres." in call.entry().text
 
 
+def test_a_page_that_listens_to_events(web: Web, katik: Katik) -> None:
+    events = [Gate() for _ in range(6)]
+    text = "".join(f"<p>{p}</p>" for p in ("The gauge read 41 metres.", *PROSE))
+    web["https://spa.example.org/"] = answer(SHELL)
+    script = f'document.getElementById("app").innerHTML = {json.dumps(text)}; new EventSource("/events");'
+    web["https://spa.example.org/app.js"] = answer(script, kind=kind("text/javascript"))
+    web["https://spa.example.org/events"] = answer(
+        [part for event in events for part in (b"data: 41\n\n", event)], kind="text/event-stream"
+    )
+    call = katik.begin("web_open", sources=["https://spa.example.org/"])
+    for event in events:
+        event.reached()
+        if not call.still_waits_after(1):
+            break
+        event.release()
+    else:
+        pytest.fail("The program waited for the end of the events.")
+    assert "The gauge read 41 metres." in call.entry().text
+
+
 def test_a_page_that_moves_on_after_a_second(web: Web, katik: Katik) -> None:
     web["https://old.example.org/gauges"] = answer(
         '<!doctype html><title>Gauges</title><meta http-equiv="refresh" content="1; url=/new/gauges">'
