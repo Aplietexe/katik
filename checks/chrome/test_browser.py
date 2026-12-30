@@ -16,8 +16,12 @@ from conftest import BROWSER, Render, rendering
 
 HTML = [("Content-Type", "text/html; charset=utf-8")]
 SCRIPT = [("Content-Type", "text/javascript")]
-WRITE = """const write = (text = "nee" + "dle") =>
-  document.body.append(Object.assign(document.createElement("p"), { textContent: text }));"""
+SPLIT_NEEDLE = '"nee" + "dle"'
+WRITE = f"""const write = (text = {SPLIT_NEEDLE}) =>
+  document.body.append(Object.assign(document.createElement("p"), {{ textContent: text }}));"""
+
+LONGER_THAN_ANY_PAGE = 8
+BROWSERS_AT_ONCE = 4
 
 
 def page(script: str = "", body: str = "", headers: Headers | None = None, status: int = 200) -> Answer:
@@ -35,10 +39,14 @@ def later(answer: Answer, seconds: float) -> Callable[[Exchange], None]:
 
 def silent(exchange: Exchange) -> None:
     assert exchange
-    time.sleep(8)
+    time.sleep(LONGER_THAN_ANY_PAGE)
 
 
-def browsers() -> dict[int, int]:
+type ProcessId = int
+type MemoryPages = int
+
+
+def browsers() -> dict[ProcessId, MemoryPages]:
     found = {}
     for process in Path("/proc").glob("[0-9]*"):
         with contextlib.suppress(OSError):
@@ -116,7 +124,9 @@ def test_text_arrives_however_a_page_brings_it(site: Site, render: Render) -> No
     paths = list(slowest)
     orders = [{"url": f"http://site.example/{path}"} | more for more in ({"need": "needle"}, {}) for path in paths]
     with ThreadPoolExecutor() as pool:
-        groups = pool.map(lambda at: render(*orders[at : at + 4]), range(0, len(orders), 4))
+        groups = pool.map(
+            lambda at: render(*orders[at : at + BROWSERS_AT_ONCE]), range(0, len(orders), BROWSERS_AT_ONCE)
+        )
         results = [result for group in groups for result in group]
     accepted, on_their_own = results[: len(paths)], results[len(paths) :]
     for path, *results in zip(paths, accepted, on_their_own, strict=True):
@@ -212,9 +222,9 @@ def test_no_browser_outlives_its_page_or_katik(site: Site) -> None:
 
     urls = [{"url": f"http://site.example/{path}"} for path in ("loop", "waits", "loop", "waits", "waits", "waits")]
     with rendering(*urls) as program:
-        assert soon(lambda: len(browsers()) == 4)
+        assert soon(lambda: len(browsers()) == BROWSERS_AT_ONCE)
         time.sleep(0.5)
-        assert len(browsers()) == 4
+        assert len(browsers()) == BROWSERS_AT_ONCE
         for process in browsers():
             # If a page takes all memory, the system ends its browser first.
             assert Path(f"/proc/{process}/oom_score_adj").read_text().strip() == "1000"
