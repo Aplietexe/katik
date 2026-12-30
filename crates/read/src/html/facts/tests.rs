@@ -371,6 +371,9 @@ fn searches_that_only_scripts_can_run() {
         ("search=ice", None, &manual, "Empty Page, scripts"),
         ("q=C", None, &manual, "Empty Page, scripts"),
         ("q=ice9", None, &manual, "Empty Page, scripts"),
+        ("q=404", None, &manual, "Empty Page, scripts"),
+        ("q=()", None, &manual, "Empty Page, scripts"),
+        ("q=+", None, &manual, "readable"),
         // The title has both words anyway.
         ("q=cross", None, &manual, "Empty Page, scripts"),
         ("q=winter", None, &manual, "Empty Page, scripts"),
@@ -383,6 +386,8 @@ fn searches_that_only_scripts_can_run() {
         ("s=823889b656928620d2e9aa37eb4e0940", None, &manual, "readable"),
         ("q=ice", Some(&RENDERED), &manual, "readable"),
         ("q=C", Some(&RENDERED), &manual, "readable"),
+        ("q=404", Some(&RENDERED), &manual, "readable"),
+        ("q=()", Some(&RENDERED), &manual, "readable"),
         ("q=the+eels", Some(&RENDERED), &manual, "Empty Page, scripts"),
         ("q=ice9", Some(&RENDERED), &manual, "Empty Page, scripts"),
     ] {

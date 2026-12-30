@@ -209,14 +209,20 @@ fn searched(url: &Url) -> Vec<String> {
         // holds a session, as in `?s=823889b656928620d2e9aa37eb4e0940`.
         FIELDS.contains(&&*name) || name == "s" && runs(value).any(|run| is_word(&run))
     });
-    let typed = typed.flat_map(|(_, value)| runs(&value).collect::<Vec<_>>());
-    typed.filter(|run| run.contains(char::is_alphabetic)).collect()
+    let typed = typed.filter(|(_, value)| !value.trim().is_empty());
+    let words = typed.flat_map(|(_, value)| match runs(&value).collect::<Vec<_>>() {
+        // Signs such as `()` are never found among the words of a page.
+        none if none.is_empty() => vec![value.into_owned()],
+        words => words,
+    });
+    words.collect()
 }
 
 /// The words of a search that a page about it uses. Short ones such as "the" are everywhere, so they count only by
-/// themselves, as in a search for `zip`, and those of one or two letters never do.
+/// themselves, as in a search for `zip`. Numbers and words of one or two letters never do.
 fn telling(searched: Vec<String>) -> Vec<String> {
-    let (long, short): (Vec<_>, Vec<_>) = searched.into_iter().partition(|run| run.chars().count() >= 4);
+    let words = searched.into_iter().filter(|run| run.contains(char::is_alphabetic));
+    let (long, short): (Vec<_>, Vec<_>) = words.partition(|run| run.chars().count() >= 4);
     if long.is_empty() { short.into_iter().filter(|run| run.is_ascii() && run.len() == 3).collect() } else { long }
 }
 
