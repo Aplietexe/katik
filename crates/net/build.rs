@@ -6,7 +6,7 @@ use std::{
     error::Error,
     fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 const RELEASES: &str = "https://github.com/lexiforest/curl-impersonate/releases/download";
@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "aarch64-apple-darwin" => (
             "arm64-macos",
             "4ff4df4624f86faa3c50936d097b0ca141c47edeaf2943b095ddd836c6fdb106",
-            &["c++", "icucore", "iconv", "resolv"],
+            &["static:-bundle=clang_rt.osx", "c++", "icucore", "iconv", "resolv"],
             &["Security", "CoreFoundation", "CoreServices", "SystemConfiguration"],
         ),
         _ => return Err(format!("Katik builds for x86-64 Linux and Apple silicon, not for {target}.").into()),
@@ -44,6 +44,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         run(Command::new("objcopy").args(["--wildcard", "--keep-global-symbol=curl_*"]).args([from, to]))?;
         private
     } else {
+        // The library asks for the version of macOS with a function of the compiler's runtime. Rust has a copy, but
+        // link-time optimization drops it before the linker sees who needs it.
+        let resources = run(Command::new("cc").arg("-print-resource-dir"))?;
+        println!("cargo:rustc-link-search=native={}/lib/darwin", resources.trim());
         folder
     };
     println!("cargo:rustc-link-search=native={}", linked.display());
@@ -82,7 +86,11 @@ fn download(archive: &str, sha256: &str, folder: &Path) -> Result<(), Box<dyn Er
     Ok(())
 }
 
-fn run(command: &mut Command) -> Result<(), Box<dyn Error>> {
-    let status = command.status().map_err(|e| format!("{command:?} didn't start: {e}"))?;
-    if status.success() { Ok(()) } else { Err(format!("{command:?} failed: {status}").into()) }
+/// Returns what the command printed.
+fn run(command: &mut Command) -> Result<String, Box<dyn Error>> {
+    let done = command.stderr(Stdio::inherit()).output().map_err(|e| format!("{command:?} didn't start: {e}"))?;
+    if !done.status.success() {
+        return Err(format!("{command:?} failed: {}", done.status).into());
+    }
+    Ok(String::from_utf8(done.stdout)?)
 }
