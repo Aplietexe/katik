@@ -51,12 +51,15 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
         // An opaque number can lead to an article with a longer name.
         let section = !words.is_empty() || to.first().is_none_or(|only| runs(only).count() <= 2);
         let near = Mentions::new([host(address), address.path(), &page.title]);
-        if section && !words.iter().cloned().chain(codes(&last)).any(|word| near.of(&word)) {
+        if section && !words.iter().cloned().chain(codes(&last)).chain(searched(requested)).any(|word| near.of(&word)) {
             return true;
         }
     }
+    let top = Mentions::new([address.path(), &page.title, &page.headings, &page.summary]);
     let all = Mentions::new([address.path(), &page.title, &page.headings, &page.summary, &page.text, &page.rest]);
-    words.len() >= 2 && all.are_latin() && 2 * words.iter().filter(|word| all.of(word)).count() < words.len()
+    let named = |mentions: &Mentions| words.iter().filter(|word| mentions.of(word)).count();
+    // A long page uses many words, so its top counts by itself.
+    words.len() >= 2 && all.are_latin() && (2 * named(&all) < words.len() || 4 * named(&top) < words.len())
 }
 
 /// Does the page mention nothing of what its own address is about?
@@ -160,6 +163,7 @@ fn words(path: &str, url: &Url) -> Vec<String> {
 /// Words of addresses that say how a site is built.
 const COMMON: &[&str] = &[
     "about",
+    "account",
     "archive",
     "article",
     "articles",
@@ -190,8 +194,10 @@ const COMMON: &[&str] = &[
     "index",
     "item",
     "items",
+    "join",
     "lang",
     "language",
+    "login",
     "media",
     "news",
     "node",
@@ -200,6 +206,7 @@ const COMMON: &[&str] = &[
     "order",
     "page",
     "pages",
+    "popup",
     "post",
     "posts",
     "print",
@@ -209,8 +216,11 @@ const COMMON: &[&str] = &[
     "query",
     "record",
     "records",
+    "register",
     "search",
     "show",
+    "signin",
+    "signup",
     "site",
     "sites",
     "sort",

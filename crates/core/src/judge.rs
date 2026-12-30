@@ -39,6 +39,7 @@ pub struct Page {
     pub media: usize,
     pub frames: usize,
     pub scripts: usize,
+    /// The document sends visitors on to another address within seconds.
     pub refresh: bool,
     /// The site says that readers pay for this page, or for a part of it.
     pub paid: bool,
@@ -296,7 +297,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         let found = Obstacle::new(Reason::Check, Cause::Client, Stage::Redirect, "The site sent the visit to a check.");
         return Some(found.quote(address.as_str()).scripts(true));
     }
-    if let Some(found) = bare(page) {
+    if let Some(found) = bare(page).filter(|_| arrival.end == End::Complete) {
         return Some(found);
     }
     if let Some(refusal) = by_status(status) {
@@ -305,7 +306,9 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         return (!is_article).then(|| explained(refusal, arrival, opening(page, 1500), told));
     }
 
-    let missing = says_missing(page);
+    let offer = Offer::find(page);
+    // An article can say that somebody wasn't found.
+    let missing = offer.is_none() && says_missing(page);
     if page.own < 600 && page.links < 100 {
         let fits = |wording: &Wording| match wording.reason {
             Reason::Check | Reason::Country | Reason::Login => true,
@@ -324,6 +327,10 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
             return Some(found.quote(title));
         }
     }
+    if page.refresh && page.own < 600 && arrival.browser.is_none() && !is_absent(status) {
+        let finding = "The page only sends visitors on to another address.";
+        return Some(Obstacle::new(Reason::Empty, Cause::Page, Stage::Document, finding).scripts(true));
+    }
     if missing || is_absent(status) && (page.own > 15 || arrival.browser.is_some() || !scripted) {
         return None;
     }
@@ -335,14 +342,17 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         // Only scripts can load what the part after the # names.
         return Some(found.scripts(scripted && address.fragment().is_some()));
     }
-    if let Some(offer) = Offer::find(page).filter(|offer| !offer.stands_beside_everything(page)) {
+    if arrival.end != End::Complete {
+        return unfinished(page, arrival.end);
+    }
+    if let Some(offer) = offer.filter(|offer| !offer.stands_beside_everything(page)) {
         let finding = "The site offers the rest of the page to readers who pay.";
         return Some(Obstacle::new(Reason::Payment, Cause::Page, Stage::Document, finding).quote(offer.line));
     }
     if let Some(found) = blank(page, arrival) {
         return Some(found);
     }
-    if page.paid && page.prose + page.hidden + page.data < 2000 && page.sold < 500 {
+    if page.paid && page.own + page.hidden + page.data < 2000 && page.sold < 500 {
         let finding = "The site marks the page as paid and shows little of it.";
         return Some(Obstacle::new(Reason::Payment, Cause::Page, Stage::Document, finding).scripts(scripted));
     }
@@ -392,37 +402,35 @@ fn bare(page: &Page) -> Option<Obstacle> {
     })
 }
 
+/// The start of a page counts if it holds a paragraph, mostly text without links, or more than a menu.
+fn unfinished(page: &Page, end: End) -> Option<Obstacle> {
+    let (reason, finding) = match end {
+        End::Late => (Reason::Timeout, "Time ran out before any requested content arrived."),
+        _ => (Reason::Cut, "The site closed the connection before any requested content arrived."),
+    };
+    let all = weight(&page.text);
+    let is_start = page.prose + page.hidden + page.data >= 200 || page.own >= 150 && 2 * page.own > all || all >= 4000;
+    (!is_start).then(|| Obstacle::new(reason, Cause::Unclear, Stage::Document, finding))
+}
+
 /// Is there nothing to read, and why?
 fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
-    let content = page.own.saturating_sub(weight(&page.headings)) + page.hidden + page.data;
     let scripted = page.scripts > 0 || page.refresh;
-    let blank = if arrival.browser.is_none() && !scripted {
-        page.own + page.hidden + page.data + page.links + page.frames == 0
-            && (page.media == 0 || page.title.trim().is_empty())
-    } else {
-        // Scripts can still fill the page. Afterwards, a short page is one that says what its title says.
-        let unfilled = content + 3 * page.links < 60
-            || content < 200 && page.links < 15
-            || content < 1000 && page.title.trim().is_empty() && page.headings.is_empty();
-        let says_nothing =
-            || page.text.lines().any(wording::says_loading) || !address::repeats_title(arrival.address, page);
-        let unfilled =
-            if arrival.browser.is_some() { content < 200 && page.links < 15 && says_nothing() } else { unfilled };
-        page.frames == 0 && unfilled
+    let is_named = !page.title.trim().is_empty() || !page.headings.is_empty();
+    let content = page.own.saturating_sub(weight(&page.headings)) + page.hidden + page.data;
+    // A list of links is content.
+    let is_list = page.links >= 15 && weight(&page.text) >= 100;
+    let is_short = content < 200 && !is_list;
+    let loading = page.text.lines().find(|line| wording::says_loading(line));
+    let is_blank = match arrival.browser {
+        // A page that is short by nature says what its title says.
+        Some(_) => is_short && (loading.is_some() || !address::repeats_title(arrival.address, page)),
+        // Scripts can still fill the page.
+        None if scripted => is_short || content < 1000 && (!is_named || !is_list && loading.is_some()),
+        None => page.own + page.hidden + page.data + page.links == 0 && (page.media == 0 || !is_named),
     };
-    if !blank {
+    if !is_blank || page.frames > 0 {
         return None;
-    }
-    match arrival.end {
-        End::Complete => {}
-        End::Cut => {
-            let finding = "The site closed the connection before any requested content arrived.";
-            return Some(Obstacle::new(Reason::Cut, Cause::Unclear, Stage::Document, finding));
-        }
-        End::Late => {
-            let finding = "Time ran out before any requested content arrived.";
-            return Some(Obstacle::new(Reason::Timeout, Cause::Unclear, Stage::Document, finding));
-        }
     }
     if let Some((refused, status)) = arrival.browser.and_then(|scripts| scripts.refused.first()) {
         let (reason, cause) = match status {
@@ -433,13 +441,15 @@ fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
         return Some(Obstacle::new(reason, cause, Stage::Rendered, finding).quote(format!("{status} {refused}")));
     }
     let cause = if !scripted && page.title.trim().is_empty() { Cause::Unclear } else { Cause::Page };
-    let found = Obstacle::new(Reason::Empty, cause, Stage::Document, "The page holds no content.");
-    let told = page.text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let told = if told.is_empty() { page.title.trim() } else { &told };
-    Some(found.quote(told.chars().take(300).collect::<String>()).scripts(scripted))
+    let text = page.text.lines().collect::<Vec<_>>().join(" ");
+    let (finding, told) = match loading {
+        Some(line) => ("The page is still loading.", line),
+        None => ("The page holds no content.", if text.is_empty() { page.title.trim() } else { &text }),
+    };
+    Some(Obstacle::new(Reason::Empty, cause, Stage::Document, finding).quote(told).scripts(scripted))
 }
 
-/// A line that offers the rest of the page to readers who pay, and how much stands around it.
+/// A line that offers the rest of the page to readers who pay, and how much stands above and below it.
 struct Offer<'a> {
     line: &'a str,
     before: usize,
@@ -447,20 +457,18 @@ struct Offer<'a> {
 }
 
 impl<'a> Offer<'a> {
+    /// Nobody gives that much away as a preview.
+    const WHOLE: usize = 10_000;
+
     fn find(page: &'a Page) -> Option<Self> {
         let (mut before, mut last) = (0, "");
         let mut lines = page.text.lines();
-        while let Some(line) = lines.next() {
+        while let Some(line) = lines.next().filter(|_| before <= Self::WHOLE) {
             let breaks_off = last.ends_with('…') || last.ends_with("...");
             if wording::sells(line) || breaks_off && wording::asks_subscribers(line) {
-                let after = lines.map(weight).filter(|own| *own >= 80).sum();
-                return Some(Self { line, before, after });
+                return Some(Self { line, before, after: lines.map(weight).filter(|own| *own >= 80).sum() });
             }
             before += weight(line);
-            // Nobody gives that much away as a preview.
-            if before > 10_000 {
-                return None;
-            }
             if weight(line) >= 80 {
                 last = line;
             }
@@ -468,12 +476,12 @@ impl<'a> Offer<'a> {
         None
     }
 
-    /// Did the site send everything anyway? The article can stand below the offer, in hidden parts, in the data for
-    /// search engines or in the part marked as paid.
+    /// Did the site send everything anyway? The article can stand below the offer, in the part marked as paid, in hidden
+    /// parts or in the data for search engines.
     fn stands_beside_everything(&self, page: &Page) -> bool {
-        page.sold >= 500
+        self.after > Self::WHOLE
+            || page.sold >= 500
             || page.hidden + page.data > 1000.max(self.before + self.before / 4)
-            || self.after > 3000.max(5 * self.before)
     }
 }
 
@@ -498,4 +506,77 @@ pub fn judge_silence(silence: &Silence) -> Finding {
         open_from: None,
     };
     Finding::Failed(failure, Hope { other_identity, scripts: false })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Such as "Login Page, other identity: An API key is required."
+    fn told(finding: Finding) -> String {
+        match finding {
+            Finding::Readable { .. } => "readable".to_owned(),
+            Finding::Failed(Failure::Site { reason, cause, evidence, .. }, hope) => {
+                let other = if hope.other_identity { ", other identity" } else { "" };
+                let quote = evidence.quote.map_or(String::new(), |quote| quote.unmarked().to_owned());
+                format!("{reason:?} {cause:?}{other}: {quote}")
+            }
+            Finding::Failed(Failure::Katik(problem), _) => problem,
+        }
+    }
+
+    fn visit(status: u16, body: Body<'_>) -> String {
+        let address = Url::parse("https://api.example.org/v1/tides?port=north").unwrap();
+        let headers = Headers::default();
+        let end = End::Complete;
+        told(judge(&Arrival {
+            requested: &address,
+            address: &address,
+            status,
+            headers: &headers,
+            end,
+            browser: None,
+            body,
+        }))
+    }
+
+    #[test]
+    fn answers_without_html() {
+        for (status, body, expected) in [
+            (200, r#"{"error": "none", "tides": [1.2, 0.4]}"#, "readable"),
+            (200, " \n", "Empty Unclear: "),
+            (404, r#"{"message": "No such port."}"#, "readable"),
+            (401, r#"{"code": 7, "message": "An API key is required."}"#, "Login Page: An API key is required."),
+            (403, "", "Refused Unclear, other identity: 403"),
+            (403, r#"{"error": "Members only"}"#, "Login Page: Members only"),
+            (
+                403,
+                "Access denied.\nVerify that you are human.",
+                "Check Client, other identity: Verify that you are human.",
+            ),
+            (429, "Too many requests", "RateLimit Client, other identity: Too many requests"),
+            (
+                429,
+                r#"{"error": "The daily quota of this API is used up."}"#,
+                "RateLimit Page: The daily quota of this API is used up.",
+            ),
+            (502, "upstream timed out", "SiteError Page: upstream timed out"),
+        ] {
+            assert_eq!(visit(status, Body::Text(body)), expected);
+        }
+        assert_eq!(visit(200, Body::Binary), "readable");
+        assert_eq!(visit(403, Body::Binary), "Refused Unclear, other identity: 403");
+    }
+
+    #[test]
+    fn no_answer_at_all() {
+        for (silence, expected) in [
+            (Silence::Unreachable("No such host.".into()), "Unreachable Unclear: "),
+            (Silence::Cut, "Cut Unclear, other identity: "),
+            (Silence::Timeout { connected: true }, "Timeout Unclear: "),
+            (Silence::Timeout { connected: false }, "Timeout Unclear: "),
+        ] {
+            assert_eq!(told(judge_silence(&silence)), expected);
+        }
+    }
 }

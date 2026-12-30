@@ -226,9 +226,12 @@ pub(super) fn names_login(title: &str) -> bool {
     [" login ", " log in ", " sign in "].iter().any(|name| title.starts_with(name) || title.ends_with(name))
 }
 
-/// Is a line only a sign that the page is still loading?
+/// Is a line only a sign that something is still loading, such as "Opening the book…"?
 pub(super) fn says_loading(line: &str) -> bool {
-    matches!(words(line).join(" ").as_str(), "loading" | "please wait" | "loading please wait")
+    let trails_off = line.ends_with('…') || line.ends_with("...");
+    let words = words(line);
+    matches!(words.join(" ").as_str(), "loading" | "please wait" | "loading please wait")
+        || trails_off && matches!(words.first().map(String::as_str), Some("loading" | "opening"))
 }
 
 /// Does the site say that what was asked for isn't there?

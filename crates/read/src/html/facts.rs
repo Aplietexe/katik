@@ -1,5 +1,8 @@
 //! What the judge needs to know about a document.
 
+#[cfg(test)]
+mod tests;
+
 use super::Html;
 use dom_query::{Element, NodeData, NodeRef};
 use katik_core::judge::{Page, weight};
@@ -202,6 +205,8 @@ impl<'a> Reader<'a> {
             "script" => Place::Code,
             "style" | "svg" | "noscript" | "noframes" | "template" | "select" | "textarea" | "iframe" | "object"
             | "video" | "audio" | "canvas" => Place::Nowhere,
+            // Before what is hidden, because a closed dialog is no part of the article.
+            _ if !matches!(name, "body" | "html") && is_dialog(name, attribute) => Place::Dialog,
             _ if attribute("hidden").is_some()
                 || is("aria-hidden", "true")
                 || attribute("style").is_some_and(invisible) =>
@@ -209,7 +214,6 @@ impl<'a> Reader<'a> {
                 Place::Hidden
             }
             "body" | "html" => Place::Main,
-            _ if is_dialog(name, attribute) => Place::Dialog,
             _ if is_menu(name, attribute("role"), inside.article) => Place::Menu,
             _ => Place::Main,
         };
@@ -244,7 +248,7 @@ impl<'a> Reader<'a> {
             "meta" => {
                 let content = attribute("content").unwrap_or_default();
                 if is("http-equiv", "refresh") {
-                    page.refresh = true;
+                    page.refresh |= leads_on(content);
                     add(&mut page.code, content);
                 }
                 if is("property", "og:url") && page.canonical.is_none() {
@@ -264,6 +268,12 @@ impl<'a> Reader<'a> {
         }
         (inside, is_block(name))
     }
+}
+
+/// Does a refresh open another address within seconds?
+fn leads_on(refresh: &str) -> bool {
+    let (seconds, target) = refresh.split_once([';', ',']).unwrap_or_default();
+    !target.trim().is_empty() && seconds.trim().parse().is_ok_and(|seconds: f32| seconds < 10.0)
 }
 
 fn is_document(kind: &Value) -> bool {
