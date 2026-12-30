@@ -11,8 +11,9 @@ const DEEPEST: usize = 20;
 pub fn indent(text: &str) -> Option<String> {
     // Reading into `IgnoredAny` doesn't recurse, so depth can't overflow the stack.
     serde_json::from_str::<IgnoredAny>(text).ok()?;
+    let text = unescape(text);
     let mut page = Page { text: String::with_capacity(text.len() + text.len() / 2), line: 0, depth: 0 };
-    let mut tokens = Tokens(text);
+    let mut tokens = Tokens(&text);
     while let Some(token) = tokens.next() {
         match token {
             "{" | "[" => {
@@ -42,6 +43,32 @@ pub fn indent(text: &str) -> Option<String> {
         }
     }
     Some(page.text)
+}
+
+/// Writes `\u00e9` as é, so other languages can be read and searched. Characters that would end a string or a line, or
+/// that nobody can see, stay escaped.
+fn unescape(json: &str) -> String {
+    let mut text = String::with_capacity(json.len());
+    let mut rest = json;
+    while let Some(start) = rest.find('\\') {
+        text.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let unit = |at: usize| u16::from_str_radix(rest.get(at..at + 6)?.strip_prefix("\\u")?, 16).ok();
+        // Characters outside the basic plane take two escapes.
+        let character = unit(0).and_then(|first| char::decode_utf16([first].into_iter().chain(unit(6))).next());
+        match character {
+            Some(Ok(c)) if !c.is_control() && !"\"\\\u{2028}\u{2029}".contains(c) => {
+                text.push(c);
+                rest = &rest[6 * c.len_utf16()..];
+            }
+            // The second character can be another backslash.
+            _ => {
+                text.push_str(&rest[..2]);
+                rest = &rest[2..];
+            }
+        }
+    }
+    text + rest
 }
 
 /// The tokens of valid JSON, as written.
@@ -179,9 +206,9 @@ mod tests {
 
     proptest! {
         #[test]
-        fn only_the_space_between_tokens_changes(json in json()) {
+        fn only_the_space_between_tokens_and_the_escapes_change(json in json()) {
             let indented = indent(&json).expect("valid JSON");
-            prop_assert_eq!(squeeze(&indented), squeeze(&json));
+            prop_assert_eq!(squeeze(&indented), squeeze(&json).replace("\\u00e9", "é"));
             prop_assert_eq!(indent(&indented), Some(indented.clone()));
             for line in indented.lines() {
                 // Only a single value may take more room.
@@ -206,6 +233,13 @@ mod tests {
             line(57, 60),
         );
         assert_eq!(indent(&json), Some(expected));
+    }
+
+    #[test]
+    fn escapes_that_hide_text_are_written_out() {
+        let json = r#"["caf\u00e9 \uD83D\ude00 \u003cb\u003e", "\\u00e9 \u0022 \u005c \u0000 \u2028 \ud83d"]"#;
+        let expected = r#"["café 😀 <b>", "\\u00e9 \u0022 \u005c \u0000 \u2028 \ud83d"]"#;
+        assert_eq!(indent(json).as_deref(), Some(expected));
     }
 
     #[test]
