@@ -19,3 +19,9 @@ impl Cookies {
         todo!()
     }
 }
+
+/// Whether two addresses belong to the same site: the same scheme and the same registrable domain.
+pub(crate) fn same_site(one: &Url, other: &Url) -> bool {
+    let site = |url: &Url| url.domain().and_then(psl::domain_str).or(url.host_str()).map(str::to_owned);
+    one.scheme() == other.scheme() && site(one) == site(other)
+}
