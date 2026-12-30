@@ -49,9 +49,14 @@ impl Html {
         let mut page = Page::default();
         page.add(&outline, 0..outline.nodes.len(), &menus);
 
-        if let Some(article) = self.article_in_data(&outline) {
-            let article = reader::read(Html::parse(&article).document.root(), address, base);
-            page.add(&article, 0..article.nodes.len(), &[]);
+        let article = self.article_in_data();
+        if !article.is_empty() {
+            // A line break in the data ends a paragraph.
+            let article = Self::parse(&article.replace('\n', "<p>"));
+            let article = reader::read(article.document.root(), address, base);
+            if !shows(&outline, &article) {
+                page.add(&article, 0..article.nodes.len(), &[]);
+            }
         }
         if !menus.is_empty() {
             page.rule();
@@ -69,8 +74,8 @@ impl Html {
             .filter(move |node| node.has_name(name))
     }
 
-    /// The article that the page carries as data for search engines, unless the page shows it.
-    fn article_in_data(&self, outline: &Outline) -> Option<String> {
+    /// The longest article that the page carries as data for search engines.
+    fn article_in_data(&self) -> String {
         let mut longest = String::new();
         for script in self.elements("script") {
             if !script.attr("type").is_some_and(|kind| kind.contains("ld+json")) {
@@ -93,22 +98,25 @@ impl Html {
                 }
             }
         }
-        // A line break in the data ends a paragraph.
-        let article = longest.replace('\n', "<p>");
-        (!article.is_empty() && !shows(outline, &article)).then_some(article)
+        longest
     }
 }
 
 /// Whether most of an article is among the letters that a page shows.
-fn shows(page: &Outline, article: &str) -> bool {
+fn shows(page: &Outline, article: &Outline) -> bool {
     const SAMPLES: usize = 20;
     const LENGTH: usize = 40;
-    let letters = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
-    let texts = page.nodes.iter().filter_map(|node| if let Kind::Text(text) = &node.kind { Some(text) } else { None });
-    let page: String = texts.map(|text| letters(text)).collect();
-    let article: Vec<char> = letters(&Html::parse(article).document.root().text()).chars().collect();
+    let (page, article) = (letters(page), letters(article).chars().collect::<Vec<_>>());
     let step = (article.len() / SAMPLES).max(LENGTH);
     let samples: Vec<String> = article.chunks(step).map(|part| part.iter().take(LENGTH).collect()).collect();
     let found = samples.iter().filter(|sample| page.contains(sample.as_str())).count();
     found * 5 >= samples.len() * 4
+}
+
+fn letters(outline: &Outline) -> String {
+    let texts = outline.nodes.iter().filter_map(|node| match &node.kind {
+        Kind::Text(text) => Some(text),
+        _ => None,
+    });
+    texts.flat_map(|text| text.chars()).filter(|c| c.is_alphanumeric()).collect()
 }
