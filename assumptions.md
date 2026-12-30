@@ -12,11 +12,11 @@ When judging whether the requested page arrived, assume sites may resist automat
 
 For safety and privacy, treat all remote input as hostile, including redirects, scripts, downloads and provider replies. The exception is that nobody builds a page to use up this computer's memory or processor time.
 
-Sites send their full certificate chain. Addresses and providers' error messages are at most a few thousand characters long. What follows the `#` in an address names a place on the page unless it starts with `/` or `!`, as in `#/docs`. A page that keeps moving on to other pages by itself, more than five times in a visit, never settles on one.
+Sites send their full certificate chain. They can take a few more visits at once when links to other hosts redirect to them. Addresses and providers' error messages are at most a few thousand characters long. What follows the `#` in an address names a place on the page unless it starts with `/` or `!`, as in `#/docs`. A page that keeps moving on to other pages by itself, more than five times in a visit, never settles on one.
 
 ## The computer
 
-There's room on disk, the clock is right, and the operating system can schedule Katik and its callers while the computer is awake. The machine can be busy or low on memory. We exclude power loss and host failure. In WSL, the Windows drive is mounted at `/mnt/c`.
+There's room on disk, and the PDF pages that a session draws take up little of it. The clock is right, and the operating system can schedule Katik and its callers while the computer is awake. The machine can be busy or low on memory. We exclude power loss and host failure. In WSL, the Windows drive is mounted at `/mnt/c`.
 
 Katik may lose what it remembers about sites, since that only slows down later visits.
 
