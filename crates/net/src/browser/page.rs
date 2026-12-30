@@ -125,7 +125,7 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
             () = sleep_until(look_at.unwrap_or(until)), if look_at.is_some() => page.look(),
             () = sleep_until(until) => {
                 if !page.reading.is_empty() {
-                    return Ok(Rendered { is_late: true, ..page.rendered });
+                    return Ok(Rendered { is_late: !page.reading.is_good(), ..page.rendered });
                 }
                 let why = NoResponse::Unrendered("Time ran out while the browser ran the page's scripts.");
                 return Err(NoDocument { final_url: page.rendered.document.final_url, why });

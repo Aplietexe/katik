@@ -185,17 +185,12 @@ impl Visitor {
                 (finding, Arrived { document, reading, rendered: None })
             }),
             Some(Arrived { document, .. }) => {
-                let mut latest = None;
                 let look = |page: &Rendered| block_in_place(|| read(requested, &page.document, Some(page)));
-                let enough = |page: &Rendered| {
-                    let (finding, _) = latest.insert(look(page));
-                    !matches!(finding, Finding::Failed(_, hope) if hope.scripts)
-                };
+                let enough = |page: &Rendered| !matches!(look(page).0, Finding::Failed(_, hope) if hope.scripts);
                 let (who, document) = (method.identity, document.clone());
                 self.browser.render(&self.http, who, document, cookies, until, enough).await.map(|page| {
                     // Since the last look, time may have run out, or the site may have refused the page its data.
-                    let accepted = latest.filter(|(finding, _)| matches!(finding, Finding::Readable { .. }));
-                    let (finding, reading) = accepted.unwrap_or_else(|| look(&page));
+                    let (finding, reading) = look(&page);
                     (finding, Arrived { document: page.document, reading, rendered: Some(page.html) })
                 })
             }

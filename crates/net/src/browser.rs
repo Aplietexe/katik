@@ -44,7 +44,7 @@ pub struct Rendered {
     /// The page after its scripts ran, with the text of its shadow trees. Means nothing if `document` isn't HTML.
     pub html: String,
     pub scripts: Scripts,
-    /// Time ran out while the page was still at work.
+    /// Time ran out before `enough` accepted the page.
     pub is_late: bool,
 }
 
