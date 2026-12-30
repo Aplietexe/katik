@@ -431,6 +431,14 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
     // Scripts can still replace a short text, unless they have run and it says that something is missing.
     let says_so = arrival.browser.is_some() && page.text.lines().any(wording::says_missing);
     let is_shell = page.unlinked_letters <= 15 && page.can_still_change() && !says_so;
+    // Without its data, a page of Thingiverse says that the thing never existed.
+    if says_so
+        && !is_absent(status)
+        && page.is_doubtful()
+        && let Some(found) = refused_data(arrival)
+    {
+        return Some(found);
+    }
     if (is_missing || is_absent(status)) && !is_shell {
         return None;
     }
@@ -535,13 +543,8 @@ fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
     if !is_blank || page.frames > 0 {
         return None;
     }
-    if let Some((refused, status)) = arrival.browser.and_then(|scripts| scripts.refused.first()) {
-        let (reason, cause) = match status {
-            429 => (Reason::RateLimit, Cause::Client),
-            _ => (Reason::Refused, Cause::Unclear),
-        };
-        let finding = "The page stayed empty because the site refused its requests for data.";
-        return Some(Obstacle::new(reason, cause, Stage::Rendered, finding).quote(format!("{status} {refused}")));
+    if let Some(found) = refused_data(arrival) {
+        return Some(found);
     }
     let title = page.title.trim();
     let cause = if title.is_empty() && !page.can_still_change() { Cause::Unclear } else { Cause::Page };
@@ -549,6 +552,17 @@ fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
     let told = if text.is_empty() { title } else { &text };
     let found = Obstacle::new(Reason::Empty, cause, Stage::Document, "The page holds no content.").quote(told);
     Some(found.scripts(page.can_still_change()))
+}
+
+/// Did the site turn down what the scripts of a page asked for?
+fn refused_data(arrival: &Arrival<'_>) -> Option<Obstacle> {
+    let (address, status) = arrival.browser?.refused.first()?;
+    let (reason, cause) = match status {
+        429 => (Reason::RateLimit, Cause::Client),
+        _ => (Reason::Refused, Cause::Unclear),
+    };
+    let finding = "The page lacks its content because the site refused its requests for data.";
+    Some(Obstacle::new(reason, cause, Stage::Rendered, finding).quote(format!("{status} {address}")))
 }
 
 /// Do readers pay for this page, or for the rest of it?

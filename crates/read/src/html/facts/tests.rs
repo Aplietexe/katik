@@ -390,6 +390,7 @@ fn pages_after_their_scripts_ran() {
     let shell = "<title>Ferry Museum</title><p>Menu</p><script src=/static/js/main.js></script>";
     let data = Url::parse("https://ferry.example/api/log/1936").unwrap();
     let [forbidden, limited] = [403, 429].map(|status| Scripts { refused: vec![(data.clone(), status)] });
+    let gone = "<title>Ferry Museum</title><p>This log has been removed or never existed.</p>";
     for (browser, html, expected) in [
         (&RENDERED, shell, "Empty Page"),
         (
@@ -416,6 +417,8 @@ fn pages_after_their_scripts_ran() {
         (&forbidden, shell, "Refused Unclear, other identity"),
         (&limited, shell, "RateLimit Client, other identity"),
         (&forbidden, &article(4), "readable"),
+        (&RENDERED, gone, "readable"),
+        (&forbidden, gone, "Refused Unclear, other identity"),
         (&RENDERED, ANUBIS, "Check Client, other identity"),
         (
             &RENDERED,
