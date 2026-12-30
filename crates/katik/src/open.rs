@@ -186,15 +186,24 @@ impl View {
         if let Some(count) = count.filter(|count| page > *count) {
             return Err(no_page(page, count));
         }
+        let ending = format!("p{page}.png");
+        let file = saved.files.path(&ending);
         let drawing = async {
-            let png = pdf::draw(&original.file, page).await?;
-            let file = block_in_place(|| saved.files.write(&format!("p{page}.png"), &png));
-            let file = file.map_err(|e| format!("Katik couldn't save the drawn page: {}.", e.kind()))?;
-            Ok((shrink(png, "drew this page").await?, file))
+            // Drawing can take seconds, so a page that was drawn before is shown again.
+            let png = match block_in_place(|| fs::read(&file)) {
+                Ok(png) => png,
+                Err(_) => {
+                    let png = pdf::draw(&original.file, page).await?;
+                    let written = block_in_place(|| saved.files.write(&ending, &png));
+                    written.map_err(|e| format!("Katik couldn't save the drawn page: {}.", e.kind()))?;
+                    png
+                }
+            };
+            shrink(png, "drew this page").await
         };
         let time_out = |_| Err("Time ran out while Katik was drawing this page. Try again.".into());
         match tokio::time::timeout_at(until, drawing).await.unwrap_or_else(time_out) {
-            Ok((image, file)) => {
+            Ok(image) => {
                 session.grow(saved.copy);
                 self.words.push(match count {
                     Some(count) => format!("Page {page} of {count}."),

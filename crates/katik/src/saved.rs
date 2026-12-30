@@ -253,9 +253,13 @@ impl Files {
         Self { directory, copy, shown, written: Mutex::default() }
     }
 
+    pub fn path(&self, ending: &str) -> PathBuf {
+        self.directory.join(format!("{}.{ending}", self.copy))
+    }
+
     /// Readers see the whole file or none.
     pub fn write(&self, ending: &str, content: &[u8]) -> io::Result<PathBuf> {
-        let path = self.directory.join(format!("{}.{ending}", self.copy));
+        let path = self.path(ending);
         lock(&self.written).insert(path.clone(), content.len() as u64);
         let mut file = tempfile::NamedTempFile::new_in(&self.directory)?;
         io::Write::write_all(&mut file, content)?;
