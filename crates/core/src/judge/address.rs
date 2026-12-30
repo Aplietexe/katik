@@ -75,7 +75,7 @@ fn ends_in(address: &Url, requested: &Url, words: &[&str]) -> bool {
 }
 
 /// The front page of a site or its documentation, perhaps in one of its languages, such as `en-US` or `en/latest`.
-fn is_home(url: &Url) -> bool {
+pub(super) fn is_home(url: &Url) -> bool {
     let is_language = |part: &str| part.len() == 2 || part.len() == 5 && matches!(part.as_bytes()[2], b'-' | b'_');
     match &segments(url)[..] {
         [] => true,

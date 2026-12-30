@@ -186,6 +186,10 @@ fn refusals() {
         <p>It can be watched in Canada only.</p>";
     refused(200, abroad).check("Country Place");
     refused(403, abroad).check("Country Place");
+    let countries =
+        "<title>Ferry Museum: Select your Country</title><h1>Choose a country.</h1><p>Canada</p><p>Peru</p>";
+    check(countries, "Country Place");
+    Visit { requested: HOME, address: HOME, html: countries, ..VISIT }.check("readable");
 }
 
 #[test]

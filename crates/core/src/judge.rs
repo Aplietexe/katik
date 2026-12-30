@@ -417,6 +417,13 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
             let found = Obstacle::new(Reason::Login, Cause::Page, Stage::Document, "The page is a sign-in form.");
             return Some(found.quote(title));
         }
+        // Best Buy asks visitors from abroad this way. A front page may have nothing else to say.
+        if !address::is_home(requested)
+            && let Some(line) = lines.iter().find(|line| wording::asks_for_country(line))
+        {
+            let finding = "The site first asks for a country.";
+            return Some(Obstacle::new(Reason::Country, Cause::Place, Stage::Document, finding).quote(line));
+        }
     }
     if page.is_doubtful()
         && !is_missing

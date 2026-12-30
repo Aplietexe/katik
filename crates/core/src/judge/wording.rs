@@ -213,6 +213,11 @@ pub(super) fn names_login(title: &str) -> bool {
     [" login ", " log in ", " sign in "].iter().any(|name| title.starts_with(name) || title.ends_with(name))
 }
 
+/// Does a line ask where the visitor lives?
+pub(super) fn asks_for_country(line: &str) -> bool {
+    says(&words(line), "choose|select .. a|your country")
+}
+
 /// Does a line say that something isn't there?
 pub(super) fn says_missing(line: &str) -> bool {
     let words = words(line);
