@@ -58,7 +58,7 @@ impl Katik {
         let mut order = self.0.request(request.method, request.url).body(request.body);
         order = order.header(ACCEPT_ENCODING, "gzip, deflate, br, zstd");
         for (name, value) in request.headers {
-            order = order.header(name, value);
+            order = order.header(name, value.into_bytes());
         }
         let answer = CONNECTING
             .scope(Cell::new(false), async {
