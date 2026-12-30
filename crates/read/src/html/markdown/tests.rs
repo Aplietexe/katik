@@ -194,6 +194,17 @@ fn hidden_articles_stay_and_hidden_controls_go() {
 }
 
 #[test]
+fn answers_stay_and_menus_go_while_closed() {
+    check(
+        "<button aria-controls=a>Dogs?</button><div id=a hidden>Yes, on a <a href=#>lead</a>.</div>",
+        "Dogs?\nYes, on a lead.",
+    );
+    check("Dogs?<div hidden=until-found>On a lead.</div>", "Dogs?\nOn a lead.");
+    check("<button aria-controls=a>More</button><ul id=a hidden><li><a href=/b>About</a></ul>", "More");
+    check("<button aria-controls=a>Sort</button><div id=a hidden>By <button>date</button></div>", "Sort");
+}
+
+#[test]
 fn articles_in_data_fill_gaps() {
     let article = "This sentence is only in the data that the page has for search engines.";
     let with_data = |shown: &str, article: &str| {
