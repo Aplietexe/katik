@@ -1,3 +1,4 @@
+import os
 import time
 from collections.abc import Callable
 from itertools import count
@@ -5,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from providers import Hit, Providers
-from samples import PROSE, article
+from samples import PROSE, article, red_left_blue_right
 from test_copies import Clock
 from test_visits import SHELL
 
@@ -173,6 +174,42 @@ def test_a_page_that_gets_no_turn_in_the_browser(web: Web, start: Callable[..., 
     raw = katik.open(page.reference, format="raw")
     assert raw.text == SHELL
     assert not raw.notes, "No script has changed this page."
+
+
+def test_work_that_outlasts_the_call(web: Web, start: Callable[..., Katik], tmp_path: Path) -> None:
+    clock = Clock(tmp_path)
+    katik = start(**clock.environment)
+    image = red_left_blue_right("png", 60, 40)
+    map_url, log_url = "https://large.example.org/map.png", "https://large.example.org/log.txt"
+    web[map_url] = answer(image, kind="image/png")
+    web[log_url] = answer("a\n" * 8_000_000, kind="text/plain")
+    web["https://fast.example.org/"] = answer(article("Fast", "A ferry leaves at nine."))
+    web["https://tick.example.org/"] = answer("tick", kind="text/plain")
+    picture, log = katik.open(map_url), katik.open(log_url, max_lines=1)
+    fast = katik.open("https://fast.example.org/")
+    assert picture.saved
+    picture.saved.unlink()
+    os.mkfifo(picture.saved)
+
+    def replies_at_the_deadline(tool: str, *sources: Entry, **options: object) -> list[Entry]:
+        call = katik.begin(tool, sources=[source.reference for source in sources], **options)
+        assert call.still_waits_after(0.2), "By then, only the large source is left."
+        clock.pass_seconds(25)
+        katik.open("https://tick.example.org/", refresh=True)
+        return call.entries()
+
+    opened = replies_at_the_deadline("web_open", picture, fast)
+    found = replies_at_the_deadline("web_find", log, fast, patterns=["a"] * 8)
+    assert "A ferry" in opened[1].text
+    assert "A ferry" in "\n".join(found[1].quoted.values())
+    for late, source in ((opened[0], picture), (found[0], log)):
+        assert (late.reference, late.saved) == (source.reference, source.saved)
+        assert any(note.startswith("Time ran out") and source.reference in note for note in late.notes), late.notes
+    picture.saved.write_bytes(image)
+    picture.saved.unlink()
+    picture.saved.write_bytes(image)
+    assert katik.open(picture.reference).images
+    assert len(web.seen(map_url)) == 1
 
 
 def test_a_killed_session(web: Web, start: Callable[[], Katik]) -> None:
