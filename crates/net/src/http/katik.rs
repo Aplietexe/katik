@@ -4,9 +4,9 @@ use super::{MAX_BODY, NoResponse, Request, Response, header, is_open_ended, name
 use crate::policy::is_public;
 use katik_core::judge::{End, Headers, Silence};
 use reqwest::{
-    Certificate, Client, Method,
+    Certificate, Client,
     dns::{Name, Resolve, Resolving},
-    header::{ACCEPT_ENCODING, HeaderMap, HeaderName, HeaderValue},
+    header::ACCEPT_ENCODING,
     redirect, retry,
 };
 use rustls::pki_types::CertificateDer;
@@ -55,18 +55,15 @@ impl Katik {
     }
 
     pub async fn send(&self, request: Request, until: Instant) -> Result<Response, NoResponse> {
-        let mut headers =
-            HeaderMap::from_iter([(ACCEPT_ENCODING, HeaderValue::from_static("gzip, deflate, br, zstd"))]);
-        for (name, value) in &request.headers {
-            let name = HeaderName::from_bytes(name.as_bytes()).ok();
-            let (name, value) = name.zip(HeaderValue::from_str(value).ok()).ok_or_else(NoResponse::bad_request)?;
-            headers.insert(name, value);
+        let mut order = self.0.request(request.method, request.url).body(request.body);
+        order = order.header(ACCEPT_ENCODING, "gzip, deflate, br, zstd");
+        for (name, value) in request.headers {
+            order = order.header(name, value);
         }
-        let method = Method::from_bytes(request.method.as_bytes()).map_err(|_| NoResponse::bad_request())?;
-        let sent = self.0.request(method, request.url).headers(headers).body(request.body).send();
         let answer = CONNECTING
             .scope(Cell::new(false), async {
-                timeout_at(until, sent).await.map_err(|_| Silence::Timeout { connected: !CONNECTING.with(Cell::get) })
+                let late = |_| Silence::Timeout { connected: !CONNECTING.with(Cell::get) };
+                timeout_at(until, order.send()).await.map_err(late)
             })
             .await;
         let mut answer = answer.map_err(NoResponse::Site)?.map_err(|error| no_response(&error))?;
@@ -92,6 +89,9 @@ impl Katik {
 }
 
 fn no_response(error: &reqwest::Error) -> NoResponse {
+    if error.is_builder() {
+        return NoResponse::Katik("The method or a header of the request isn't valid.".into());
+    }
     if causes(error).any(|cause| matches!(cause.downcast_ref(), Some(rustls::Error::InvalidCertificate(_)))) {
         return NoResponse::bad_certificate();
     }

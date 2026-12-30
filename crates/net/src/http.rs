@@ -13,8 +13,10 @@ use katik_core::{
     route::Identity,
 };
 use names::Names;
+use percent_encoding::{AsciiSet, percent_encode};
+use reqwest::Method;
 use rustls::{RootCertStore, pki_types::CertificateDer};
-use std::{fmt::Write, net::IpAddr, sync::Arc};
+use std::{net::IpAddr, sync::Arc};
 use tokio::time::{Instant, timeout_at};
 use url::{Host, Url};
 
@@ -30,7 +32,7 @@ pub struct Http {
 
 #[derive(Clone, Debug)]
 pub struct Request {
-    pub method: String,
+    pub method: Method,
     pub url: Url,
     pub purpose: Purpose,
     /// The page that makes the request. None for an address that the caller asked for.
@@ -80,9 +82,12 @@ impl NoResponse {
     fn too_long() -> Self {
         Self::Katik(format!("The response is larger than {} MiB, the most that Katik keeps.", MAX_BODY >> 20))
     }
+}
 
-    fn bad_request() -> Self {
-        Self::Katik("The method or a header of the request isn't valid.".into())
+impl Response {
+    /// Where the response sends the visitor.
+    pub(crate) fn redirect(&self) -> Option<&str> {
+        self.headers.get("location").filter(|_| matches!(self.status, 301..=303 | 307 | 308))
     }
 }
 
@@ -152,17 +157,12 @@ fn is_open_ended(headers: &Headers) -> bool {
 /// Reads a header as it arrived.
 fn header(name: &[u8], value: &[u8]) -> (String, String) {
     let name = String::from_utf8_lossy(name).to_ascii_lowercase();
-    if name != "location" {
-        return (name, String::from_utf8_lossy(value).into_owned());
-    }
-    // Addresses should be ASCII. Like Chrome, keep other bytes in the only form that's sure to reach the site unchanged.
-    let mut address = String::with_capacity(value.len());
-    for byte in value {
-        if byte.is_ascii() {
-            address.push(char::from(*byte));
-        } else {
-            let _ = write!(address, "%{byte:02X}");
-        }
-    }
-    (name, address)
+    let value = if name == "location" {
+        // Addresses should be ASCII. Like Chrome, keep other bytes in the only form that's sure to reach the site
+        // unchanged.
+        percent_encode(value, &AsciiSet::EMPTY).to_string()
+    } else {
+        String::from_utf8_lossy(value).into_owned()
+    };
+    (name, value)
 }

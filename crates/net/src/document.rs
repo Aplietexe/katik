@@ -5,6 +5,7 @@ use crate::{
     http::{Http, NoResponse, Purpose, Request, Response},
 };
 use katik_core::route::Identity;
+use reqwest::Method;
 use tokio::time::Instant;
 use url::Url;
 
@@ -31,7 +32,7 @@ pub async fn fetch(
     let mut redirects = 0;
     loop {
         let request = Request {
-            method: "GET".into(),
+            method: Method::GET,
             url: address.clone(),
             purpose: if redirects == 0 { Purpose::Document } else { Purpose::Redirected },
             page: None,
@@ -50,8 +51,8 @@ pub async fn fetch(
 
 /// Where a redirect leads.
 fn target(address: &Url, response: &Response) -> Option<Url> {
-    let location = response.headers.get("location").filter(|_| matches!(response.status, 301..=303 | 307 | 308))?;
-    let mut target = address.join(location).ok().filter(|target| matches!(target.scheme(), "http" | "https"))?;
+    let mut target =
+        address.join(response.redirect()?).ok().filter(|target| matches!(target.scheme(), "http" | "https"))?;
     if target.fragment().is_none() {
         target.set_fragment(address.fragment());
     }

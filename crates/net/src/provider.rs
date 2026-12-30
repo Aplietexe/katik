@@ -1,5 +1,6 @@
 //! OpenAI and Brave. Each key goes only to the fixed address of its provider.
 
+use crate::http::katik::USER_AGENT;
 use katik_core::listing::Remote;
 use reqwest::{
     Client,
@@ -18,7 +19,6 @@ const BRAVE_KEY: HeaderName = HeaderName::from_static("x-subscription-token");
 #[derive(Debug)]
 pub struct Provider {
     client: Client,
-    address: &'static str,
     header: HeaderName,
     key: HeaderValue,
 }
@@ -38,14 +38,14 @@ pub enum Problem {
 
 impl Provider {
     pub fn open_ai(key: &str) -> Result<Self, String> {
-        Self::new(OPEN_AI, AUTHORIZATION, &format!("Bearer {key}"))
+        Self::new(AUTHORIZATION, &format!("Bearer {key}"))
     }
 
     pub fn brave(key: &str) -> Result<Self, String> {
-        Self::new(BRAVE, BRAVE_KEY, key)
+        Self::new(BRAVE_KEY, key)
     }
 
-    fn new(address: &'static str, header: HeaderName, key: &str) -> Result<Self, String> {
+    fn new(header: HeaderName, key: &str) -> Result<Self, String> {
         let mut key = HeaderValue::from_str(key).map_err(|_| "The key contains a character that no key has.")?;
         key.set_sensitive(true);
         let client = Client::builder()
@@ -53,10 +53,10 @@ impl Provider {
             .no_proxy()
             .redirect(redirect::Policy::none())
             .retry(retry::never())
-            .user_agent("Katik/0.1")
+            .user_agent(USER_AGENT)
             .build()
             .map_err(|_| "Katik can't set up a secure connection.")?;
-        Ok(Self { client, address, header, key })
+        Ok(Self { client, header, key })
     }
 
     /// Asks once, without retries. OpenAI gets the question as JSON. For Brave, each field is a parameter of the query.
@@ -68,11 +68,11 @@ impl Provider {
         let request = if self.header == BRAVE_KEY {
             let fields = question.as_object().into_iter().flatten();
             let fields = fields.filter_map(|(name, value)| Some((name, value.as_str()?)));
-            let address = Url::parse_with_params(self.address, fields)
+            let address = Url::parse_with_params(BRAVE, fields)
                 .map_err(|_| Problem::Unexpected("Katik couldn't build the request.".into()))?;
             self.client.get(address)
         } else {
-            self.client.post(self.address).json(question)
+            self.client.post(OPEN_AI).json(question)
         };
         let request = request.header(ACCEPT, "application/json").header(&self.header, &self.key);
         let response = request.send().await.map_err(|_| Problem::Unreachable)?;

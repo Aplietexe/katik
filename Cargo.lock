@@ -1160,6 +1160,7 @@ dependencies = [
  "futures-util",
  "if-addrs",
  "katik-core",
+ "percent-encoding",
  "proptest",
  "psl",
  "reqwest",

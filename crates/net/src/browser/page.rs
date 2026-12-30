@@ -207,7 +207,7 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
             if !stays(&response) {
                 self.commands.send("Fetch.fulfillRequest", answer(paused, &response));
                 self.answered += 1;
-                self.redirected = redirects(&response);
+                self.redirected = response.redirect().is_some();
                 if !self.redirected {
                     self.arrives(Document { address, response });
                 }
@@ -325,10 +325,6 @@ fn evaluated<T: DeserializeOwned>(value: Option<Value>) -> Option<T> {
     serde_json::from_value(value?["result"]["value"].take()).ok()
 }
 
-fn redirects(response: &Response) -> bool {
-    matches!(response.status, 301..=303 | 307 | 308) && response.headers.get("location").is_some()
-}
-
 /// Chrome keeps the page that asked for such a document.
 fn stays(response: &Response) -> bool {
     let disposition = response.headers.get("content-disposition").unwrap_or_default();
@@ -376,7 +372,7 @@ fn request(paused: &Paused, page: &Url, starts_worker: bool) -> Option<Request> 
     for part in &wanted.post_data_entries {
         body.extend(STANDARD.decode(&part.bytes).ok()?);
     }
-    Some(Request { method: wanted.method.clone(), url, purpose, page: Some(page), headers, body })
+    Some(Request { method: wanted.method.parse().ok()?, url, purpose, page: Some(page), headers, body })
 }
 
 fn answer(paused: &Paused, response: &Response) -> Value {

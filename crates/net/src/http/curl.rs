@@ -1,8 +1,9 @@
 //! The part of libcurl's C API that Katik uses, behind safe types.
 
-use super::{Request, header};
+use super::{Request, chrome::sends_body, header};
 use crate::policy::is_public;
 use katik_core::judge::Headers;
+use reqwest::Method;
 use socket2::{Domain, Protocol, SockAddr, SockAddrStorage, Socket, Type};
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_void},
@@ -181,18 +182,16 @@ impl Transfer {
             }
         }
         transfer.text(HEADER_ORDER, &c_string(&order)?)?;
-        match request.method.as_str() {
-            "GET" if request.body.is_empty() => {}
-            "HEAD" => transfer.number(NO_BODY, 1)?,
-            method => {
-                transfer.text(CUSTOM_REQUEST, &c_string(method)?)?;
-                if !request.body.is_empty() || matches!(method, "POST" | "PUT" | "PATCH") {
-                    transfer.body(&request.body)?;
-                    // A name without a value stops curl from adding the header itself.
-                    list.push("Expect:")?;
-                    if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-type")) {
-                        list.push("Content-Type:")?;
-                    }
+        if request.method == Method::HEAD {
+            transfer.number(NO_BODY, 1)?;
+        } else {
+            transfer.text(CUSTOM_REQUEST, &c_string(request.method.as_str())?)?;
+            if sends_body(request) {
+                transfer.body(&request.body)?;
+                // A name without a value stops curl from adding the header itself.
+                list.push("Expect:")?;
+                if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-type")) {
+                    list.push("Content-Type:")?;
                 }
             }
         }

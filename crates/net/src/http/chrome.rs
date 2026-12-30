@@ -8,6 +8,7 @@ use super::{
 use crate::cookies::same_site;
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use katik_core::judge::{End, Silence};
+use reqwest::Method;
 use rustls::pki_types::CertificateDer;
 use std::{ffi::c_int, net::IpAddr, sync::mpsc, thread};
 use tokio::{sync::oneshot, time::Instant};
@@ -158,11 +159,11 @@ fn headers(request: &Request) -> Vec<(String, String)> {
     if navigates {
         add("Upgrade-Insecure-Requests", "1");
     }
-    if !request.body.is_empty() || matches!(request.method.as_str(), "POST" | "PUT" | "PATCH") {
+    if sends_body(request) {
         add("Content-Length", &request.body.len().to_string());
     }
     if let Some(page) = &request.page {
-        let reads = matches!(request.method.as_str(), "GET" | "HEAD");
+        let reads = matches!(request.method, Method::GET | Method::HEAD);
         if !reads || request.purpose == Purpose::Data && site != "same-origin" {
             add("Origin", &page.origin().ascii_serialization());
         }
@@ -200,6 +201,11 @@ fn headers(request: &Request) -> Vec<(String, String)> {
     let early = place(if secure { "Content-Length" } else { "User-Agent" });
     headers.sort_by_key(|(name, _)| place(name).or(early));
     headers
+}
+
+/// Whether Chrome gives the length of the body, even if that's zero.
+pub fn sends_body(request: &Request) -> bool {
+    !request.body.is_empty() || matches!(request.method, Method::POST | Method::PUT | Method::PATCH)
 }
 
 /// How urgent Chrome finds a response: as a header, and as a weight from the first version of HTTP/2.

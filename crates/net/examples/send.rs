@@ -38,6 +38,7 @@ async fn run(http: &Http, order: &Value) -> Result<Value, String> {
     let millis = |name: &str| order[name].as_u64().map(Duration::from_millis);
     let url = |name: &str| text(name).map(|url| Url::parse(&url).map_err(|e| format!("{name}: {e}"))).transpose();
     let address = url("url")?.ok_or("url is missing")?;
+    let method = text("method").unwrap_or("GET".into()).parse().map_err(|e| format!("method: {e}"))?;
     let who = if text("who").as_deref() == Some("katik") { Identity::Katik } else { Identity::Chrome };
     if let Some(wait) = millis("after") {
         sleep(wait).await;
@@ -55,7 +56,7 @@ async fn run(http: &Http, order: &Value) -> Result<Value, String> {
             };
         }
         let request = Request {
-            method: text("method").unwrap_or("GET".into()),
+            method,
             url: address.clone(),
             purpose: match text("purpose").as_deref() {
                 Some("redirected") => Purpose::Redirected,
