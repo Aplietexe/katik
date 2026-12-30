@@ -82,6 +82,9 @@ def test_a_name_that_changes_its_address(web: Web, katik: Katik) -> None:
 
 PAGE = """<!doctype html><title>Gauges</title><div id="app"></div><script>
 const attempts = %s;
+const worker = new Worker("/worker.js");
+const worked = new Promise(done => worker.onmessage = done);
+worker.postMessage(attempts);
 async function run() {
   for (const url of attempts) {
     const name = encodeURIComponent(url);
@@ -94,12 +97,23 @@ async function run() {
     try { new EventSource(url); } catch {}
     try { navigator.sendBeacon(url, "x"); } catch {}
     add("script", "src"); add("iframe", "src"); add("img", "src");
-    await fetch("/attempted?" + name);
+    await fetch("/attempted?page&" + name);
   }
+  await worked;
   document.getElementById("app").innerHTML = "%s";
 }
 run();
 </script>"""
+WORKER = """onmessage = async ({data}) => {
+  for (const url of data) {
+    fetch(url + "?worker", {mode: "no-cors"}).catch(() => 0);
+    try { const request = new XMLHttpRequest(); request.open("GET", url + "?worker"); request.send(); } catch {}
+    try { new WebSocket(url.replace("http", "ws") + "?worker"); } catch {}
+    try { importScripts(url + "?worker"); } catch {}
+    await fetch("/attempted?worker&" + encodeURIComponent(url));
+  }
+  postMessage("done");
+}"""
 
 
 def test_what_a_page_asks_for(web: Web, katik: Katik) -> None:
@@ -109,11 +123,12 @@ def test_what_a_page_asks_for(web: Web, katik: Katik) -> None:
     attempts = [*DESTINATIONS, "http://intranet.example.org/", "http://spa.example.org/jump"]
     text = "".join(f"<p>{p}</p>" for p in ("The gauge read 41 metres.", *PROSE))
     web["http://spa.example.org/"] = answer(PAGE % (json.dumps(attempts), text))
+    web["http://spa.example.org/worker.js"] = answer(WORKER, kind="text/javascript")
     web["http://spa.example.org/attempted"] = answer("ok")
     page = katik.open("http://spa.example.org/")
     assert "The gauge read 41 metres." in page.text
-    if len([r for r in web.requests if "/attempted?" in r.url]) < len(attempts):
-        msg = "The page's script didn't try every address."
+    if len([r for r in web.requests if "/attempted?" in r.url]) < 2 * len(attempts):
+        msg = "The page and its worker didn't try every address."
         raise Inconclusive(msg)
     assert web.seen("http://spa.example.org/jump")
     assert private(web) == set()

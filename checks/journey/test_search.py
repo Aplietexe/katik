@@ -30,7 +30,12 @@ def test_two_providers_in_one_list(web: Web, providers: Providers, katik: Katik)
         Hit("https://lock.example.org/", "The lock", "Boats are lifted by hand."),
     ]
     providers.brave[QUERY] = [
-        Hit(MILL, "Visit the mill", "Tickets cost 4 euros &amp; children enter free.", "2026-12-08"),
+        Hit(
+            "http://www.mill.example.org/visit/?utm_source=brave",
+            "Visit the mill",
+            "Tickets cost 4 euros &amp; children enter free.",
+            "2026-12-08",
+        ),
         Hit(
             "https://news.example.org/lock", "Lock reopens", "The lock reopened.\nThe repair took a year.", "2026-11-30"
         ),

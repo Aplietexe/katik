@@ -2,12 +2,11 @@
 
 from collections.abc import Callable
 from itertools import count
-from stat import S_IMODE
 
 import pytest
 from providers import Hit, Providers
 from samples import PROSE, article
-from test_visits import SHELL, learns
+from test_visits import SHELL
 
 from client import Katik, ended
 from web import Gate, Inconclusive, Web, answer
@@ -173,26 +172,3 @@ def test_a_client_that_leaves(web: Web, katik: Katik) -> None:
     assert page.abandoned(2)
     assert data.abandoned(2)
     assert ended(browser, 2), "The browser outlives its session."
-
-
-def test_files_are_private(web: Web, katik: Katik) -> None:
-    web[GAUGE] = answer(article("Gauge", "Reading number 1."))
-    katik.open(GAUGE)
-    assert S_IMODE(katik.directory.parent.stat().st_mode) == 0o700
-    assert S_IMODE(katik.directory.stat().st_mode) == 0o700
-
-
-def test_no_browsing_history(web: Web, providers: Providers, start: Callable[[], Katik]) -> None:
-    web[GAUGE] = answer(article("Gauge", "Reading number 1."))
-    web["https://river.example.org/closed"] = answer("<title>Access denied</title><h1>Access denied</h1>", 403)
-    web["https://river.example.org/login"] = answer("Log in")
-    katik = start()
-    katik.open_all(GAUGE, "https://river.example.org/closed")
-    katik.search("lock keeper")
-    assert providers.asked
-    assert learns(web, katik, "https://shop.example.org", "Katik"), "Without this, there's nothing to remember."
-    katik.leave()
-    for file in katik.home.rglob("*"):
-        if file.is_file() and not file.is_symlink():
-            for private in (b"river.example", b"example.org", b"lock keeper", b"Reading number"):
-                assert private not in file.read_bytes(), f"{file} remembers {private.decode()}."

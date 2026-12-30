@@ -93,7 +93,7 @@ def guarded(web: Web, host: str, value: str) -> None:
         assert found
         assert hashlib.sha256(f"5ca1ab1e{found[2]}".encode()).hexdigest() == found[1]
         (back,) = parse_qs(urlsplit(request.url).query)["redir"]
-        return redirect(back, set_cookie=f"{PASS}={value}; Path=/; Secure; HttpOnly")
+        return redirect(back, set_cookie=f"{PASS}={value}; Domain=example.org; Path=/; Secure; HttpOnly")
 
     for number in range(1, 4):
         web[f"https://{host}/notes/{number}"] = pages
