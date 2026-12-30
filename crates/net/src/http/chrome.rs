@@ -67,7 +67,6 @@ fn pem(certificate: &[u8]) -> String {
 
 fn run(mut multi: Multi<oneshot::Sender<Answer>>, inbox: &mpsc::Receiver<Order>) {
     loop {
-        multi.retain(|answer| !answer.is_closed());
         loop {
             match inbox.try_recv() {
                 Ok((transfer, answer)) => multi.add(transfer, answer),
@@ -75,6 +74,7 @@ fn run(mut multi: Multi<oneshot::Sender<Answer>>, inbox: &mpsc::Receiver<Order>)
                 Err(mpsc::TryRecvError::Disconnected) => return,
             }
         }
+        multi.retain(|answer| !answer.is_closed());
         let Ok(ended) = multi.work() else { return };
         for (transfer, answer, code) in ended {
             drop(answer.send(outcome(transfer, code)));
