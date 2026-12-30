@@ -209,15 +209,16 @@ impl<'a> Reader<'a> {
             "script" if is_data => Place::DataForSearchEngines,
             "script" => Place::Code,
             "style" | "svg" | "noscript" | "select" | "iframe" => Place::Nowhere,
+            // Some sites hide the whole page until a script has run.
+            "body" | "html" => Place::Main,
             // Before what is hidden, because a closed dialog is no part of the article.
-            _ if !matches!(name, "body" | "html") && is_dialog(role, id) => Place::Aside,
+            _ if is_dialog(role, id) => Place::Aside,
             _ if attribute("hidden").is_some()
                 || is("aria-hidden", "true")
                 || attribute("style").is_some_and(hides) =>
             {
                 Place::Hidden
             }
-            "body" | "html" => Place::Main,
             _ if is_menu(name, role, context.in_article) => Place::Aside,
             _ => Place::Main,
         };
