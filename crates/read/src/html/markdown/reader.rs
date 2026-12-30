@@ -107,11 +107,12 @@ impl<'a> Reader<'a> {
         if hidden && is_popup(&element) {
             return;
         }
+        let is_answer = || element.id().is_some_and(|id| self.controlled.contains(&*id)) && holds_mostly_text(node);
+        let may_be_scrap = hidden && !is_answer();
         let first = self.nodes.len();
         self.read_element(name, &element, node);
-        let is_answer = element.id().is_some_and(|id| self.controlled.contains(&*id)) && holds_mostly_text(node);
-        if !is_answer && let Some(node) = self.nodes.get_mut(first) {
-            node.hidden = hidden;
+        if let Some(node) = self.nodes.get_mut(first) {
+            node.hidden = may_be_scrap;
         }
     }
 
