@@ -205,6 +205,13 @@ fn answers_stay_and_menus_go_while_closed() {
 }
 
 #[test]
+fn late_parts_replace_their_placeholders() {
+    let shell = "a<!--$?--><template id=B:0></template><p>Loading <!--$-->b<!--/$--></p>c<!--/$--><p>d";
+    let parts = "<div hidden id=S:0><p>1</p><template id=P:1></template><p>3</div><div hidden id=S:1><p>2</div>";
+    check(&format!("{shell}</p>{parts}"), "a\n\n1\n\n2\n\n3\n\nd");
+}
+
+#[test]
 fn articles_in_data_fill_gaps() {
     let article = "This sentence is only in the data that the page has for search engines.";
     let with_data = |shown: &str, article: &str| {
