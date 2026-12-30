@@ -71,6 +71,7 @@ fn serve(windows: bool) -> Result<(), String> {
     });
     // Whatever still runs has no caller left. A note about the last visit gets a moment to reach the disk.
     runtime.shutdown_timeout(Duration::from_secs(1));
+    drop(directory);
     served
 }
 
