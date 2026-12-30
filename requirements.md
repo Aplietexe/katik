@@ -6,7 +6,7 @@ Katik gives Codex, Claude Code, Antigravity and OpenCode three local MCP tools t
 
 Call a page readable only if it answers the request. A sign-in form is the right answer for a sign-in URL but a [failed visit](#failed-visits) in place of a public post. When in doubt, report the failure so the caller won't cite a substitute.
 
-Give callers the source's words and a way to read anything omitted for space. Preserve the meaning of numbers, dates, tables, code and links. If the transfer stops partway through the content, return what arrived as a partial result.
+Give callers the source's words and a way to read anything omitted for space. Preserve the meaning of numbers, dates, tables, code and links. Include text that opens within the page, such as the answer under a question, but leave out closed menus and popups. If the transfer stops partway through the content, return what arrived as a partial result.
 
 A site's own "not found" page is a readable answer about that address. Return it with its HTTP `status`. If a paywall covers an article the site sent in full, return the article and mention the paywall.
 
@@ -119,7 +119,7 @@ A refresh reports the new visit's result. It never extends the earlier copy's wi
 
 Pass exactly one of `patterns` and `question`. Both use the `auto` text and ignore line and page suffixes. If there's no searchable text, explain why.
 
-Katik matches `patterns` locally across the whole source, including all PDF pages or the full search with titles, URLs and omitted excerpts. Matching ignores case, line breaks, variations in quotes and dashes, and Markdown emphasis. A phrase can run through a link, as if its URL weren't there. Show matches in context and give the total for each pattern in each source, including zero.
+Katik matches `patterns` locally across the whole source, including all PDF pages or the full search with titles, URLs and omitted excerpts. Matching ignores case, line breaks, variations in quotes and dashes, and Markdown emphasis. Look for a pattern with marks such as `*` or `[` as written before ignoring them. A phrase can run through a link, as if its URL weren't there. Show matches in context and give the total for each pattern in each source, including zero.
 
 For `question`, send the question and source text to OpenAI. Quote the `auto` text at the valid line numbers the model selects. Report how many lines the model selected out of the source's total and which parts didn't fit in the model's input.
 
@@ -154,7 +154,7 @@ Report `tier` (1 for HTTP, 2 for a browser), HTTP `status`, `final_url` and `ret
 
 ## Visits
 
-Fetch independent sources in parallel while limiting simultaneous visits to each host. If a site rejects one HTTP identity, try another. Some sites accept Katik under its own name after refusing a request it made as Chrome. Use a browser when the page needs JavaScript or a check can clear automatically.
+Fetch independent sources in parallel while limiting simultaneous visits to each host. If a site rejects one HTTP identity, try another. Some sites accept Katik under its own name after refusing a request it made as Chrome. Use a browser when the page needs JavaScript, when scripts could add to a page with little text, or when a check can clear automatically.
 
 Try each identity at most once per tier. Stop when the content arrives or there's strong evidence that further attempts won't help.
 
