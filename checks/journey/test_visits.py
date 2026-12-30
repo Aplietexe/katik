@@ -207,10 +207,7 @@ def test_a_site_that_refuses_everybody(web: Web, katik: Katik) -> None:
     assert set(seen) == {"Chrome", "Katik"}
     assert max(map(seen.count, seen)) <= 2, "Each identity gets one attempt per tier."
 
-    web["https://club.example.org/members"] = answer(
-        article("Members only", "This page is private. Only members of the club can see it."), 403
-    )
+    web["https://club.example.org/members"] = answer(article("Members", "Please log in to view this page."), 403)
     page = katik.open("https://club.example.org/members")
-    assert page.failure["reason"] in {"refused", "login"}
-    assert page.failure["cause"] == "page"
+    assert (page.failure["reason"], page.failure["cause"]) == ("login", "page")
     assert agents(web, "https://club.example.org/members") == ["Chrome"], "Katik isn't a member either."
