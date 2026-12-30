@@ -4,7 +4,7 @@ use crate::{
     notes::Notes,
     paths::CallerPaths,
     reading::{self, Reading, Request, read},
-    saved::{Files, Original, Saved, explain, name_ranges},
+    saved::{Files, Original, Saved, Tier, explain, name_ranges},
 };
 use katik_core::{
     judge::{End, Finding, Hope, judge_silence},
@@ -95,7 +95,7 @@ impl Visitor {
         let turns = self.turns(request.url);
         let Ok(Ok(_turn)) = tokio::time::timeout_at(until, turns.acquire()).await else {
             let failure = timeout(Stage::Connection, "Other visits to this host took all the time.");
-            return Err(explain(&failure, Some(1), None, Some(request.url)));
+            return Err(explain(&failure, Some(Tier::Http), None, Some(request.url)));
         };
         let check_cookies_by_host = lock(&self.check_cookies_by_host).clone();
         let has_check_cookies = |url: &Url| url.host_str().is_some_and(|host| check_cookies_by_host.contains_key(host));
@@ -139,7 +139,8 @@ impl Visitor {
         if matches!(attempt.finding, Finding::Readable { .. })
             && attempt.arrived.as_ref().is_some_and(|arrived| arrived.document.response.end == End::Complete)
         {
-            if (noted.is_some() || method != USUAL) && !has_check_cookies(&attempt.final_url) {
+            let tells_about_the_next_session = !has_check_cookies(&attempt.final_url);
+            if (noted.is_some() || method != USUAL) && tells_about_the_next_session {
                 let url = request.url.clone();
                 self.with_notes(move |notes| notes.learn(&url, method, SystemTime::now()));
             }
@@ -197,7 +198,7 @@ impl Visitor {
 
     async fn save(&self, copy: CopyId, attempt: Attempt, until: Instant) -> Result<Arc<Saved>, Reply> {
         let Attempt { method, final_url, finding, arrived } = attempt;
-        let tier = Some(if method.browser { 2 } else { 1 });
+        let tier = Some(Tier::of(method.browser));
         let failure = match finding {
             Finding::Readable { .. } => None,
             Finding::Failed(failure, _) => Some(failure),

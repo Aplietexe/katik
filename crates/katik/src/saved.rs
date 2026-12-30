@@ -71,7 +71,7 @@ impl Saved {
         }
         match (&self.original, &self.failure) {
             (Some(original), Some(failure)) => {
-                let tier = if original.ran_scripts { 2 } else { 1 };
+                let tier = Tier::of(original.ran_scripts);
                 reply.append(explain(failure, Some(tier), Some(original.status), Some(&original.final_url)));
             }
             (Some(original), None) => {
@@ -111,7 +111,19 @@ impl Saved {
     }
 }
 
-pub fn explain(failure: &Failure, tier: Option<u8>, status: Option<u16>, final_url: Option<&Url>) -> Reply {
+#[derive(Clone, Copy, Debug)]
+pub enum Tier {
+    Http = 1,
+    Browser = 2,
+}
+
+impl Tier {
+    pub fn of(in_browser: bool) -> Self {
+        if in_browser { Self::Browser } else { Self::Http }
+    }
+}
+
+pub fn explain(failure: &Failure, tier: Option<Tier>, status: Option<u16>, final_url: Option<&Url>) -> Reply {
     let mut reply = Reply::default();
     match failure {
         Failure::Site { reason, cause, evidence, by, .. } => {
@@ -131,7 +143,7 @@ pub fn explain(failure: &Failure, tier: Option<u8>, status: Option<u16>, final_u
         }
     }
     if let Some(tier) = tier {
-        reply.say(format_args!("tier: {tier}"));
+        reply.say(format_args!("tier: {}", tier as u8));
     }
     if let Some(status) = status {
         reply.say(format_args!("status: {status}"));
