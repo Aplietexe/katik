@@ -263,7 +263,7 @@ def test_paging_to_the_end(web: Web, katik: Katik) -> None:
     assert first.range == (1, 200, 2500)
     second = katik.open(first.next, max_lines=1000)
     assert second.range == (201, max(second.lines), 2500)
-    assert first.lines | second.lines | katik.whole(second.next) == dict(enumerate(source, 1))
+    assert first.lines | second.lines | katik.all_lines(second.next) == dict(enumerate(source, 1))
     assert len(web.requests) == 1
 
 

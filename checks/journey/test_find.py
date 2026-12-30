@@ -28,7 +28,7 @@ def test_patterns(web: Web, providers: Providers, katik: Katik) -> None:
     assert not found.failure
     quoted = found.quoted
     assert any("Never open the main valve in winter." in line for line in quoted.values())
-    assert quoted.items() <= katik.whole(found.reference).items()
+    assert quoted.items() <= katik.all_lines(found.reference).items()
     for passage in found.passages:
         assert next(iter(katik.open(passage.location).lines)) == min(passage.lines)
     assert not providers.questions, "Patterns never leave the computer."
@@ -72,7 +72,7 @@ def test_patterns_elsewhere(web: Web, providers: Providers, katik: Katik) -> Non
 def test_a_question(web: Web, providers: Providers, katik: Katik) -> None:
     web[MANUAL] = answer(manual())
     page = katik.open(MANUAL)
-    lines = katik.whole(page.reference)
+    lines = katik.all_lines(page.reference)
     (wanted,) = [number for number, line in lines.items() if "in winter" in line]
     providers.model = [(wanted, wanted), (3, 3), (len(lines), len(lines) + 50), (-4, 0), (90_000, 90_001)]
     found = katik.ask(MANUAL, "When must the valve stay closed?")

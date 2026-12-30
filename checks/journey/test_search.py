@@ -85,7 +85,7 @@ def test_a_long_list_continues(web: Web, providers: Providers, katik: Katik) -> 
     assert (first, total) == (1, 20)
     assert last == len(result.hits)
     visits = len(web.requests)
-    lines = katik.whole(result.reference).values()
+    lines = katik.all_lines(result.reference).values()
     assert result.saved
     assert {f"|{line}" for line in lines} <= set(result.saved.read_text().splitlines())
     for name in (f"{letter}{n}" for letter in "ab" for n in range(10)):

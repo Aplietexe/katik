@@ -28,7 +28,7 @@ type Json = dict[str, Any]
 OPENAI_KEY = "sk-openai-7f3b1c"
 BRAVE_KEY = "BSA-brave-91d2e4"
 SESSIONS = Path(f"/tmp/katik-{os.getuid()}")
-PATIENCE = 60
+HUNG_AFTER_SECONDS = 60
 
 _log = logging.getLogger("katik")
 
@@ -48,14 +48,14 @@ class Call:
         self.seconds = time.monotonic() - self.started
         self.reply.set_result(message)
 
-    def waits(self, seconds: float) -> bool:
+    def still_waits_after(self, seconds: float) -> bool:
         return not wait([self.reply], seconds).done
 
     def entries(self) -> list[Entry]:
         try:
-            message = self.reply.result(PATIENCE)
+            message = self.reply.result(HUNG_AFTER_SECONDS)
         except TimeoutError:
-            msg = f"No reply to call {self.number} after {PATIENCE} seconds."
+            msg = f"No reply to call {self.number} after {HUNG_AFTER_SECONDS} seconds."
             raise AssertionError(msg) from None
         if "error" in message:
             raise Rejected(json.dumps(message["error"]))
@@ -155,7 +155,7 @@ class Katik:
     def open(self, source: str, **options: object) -> Entry:
         return self.begin("web_open", sources=[source], **options).entry()
 
-    def whole(self, source: str) -> dict[int, str]:
+    def all_lines(self, source: str) -> dict[int, str]:
         lines: dict[int, str] = {}
         while source:
             page = self.open(source, max_lines=1000)
@@ -180,10 +180,9 @@ class Katik:
         notes = self.open(page.reference, format="raw", max_lines=1).notes if page.reference else []
         return "Scripts changed this page after it loaded. auto shows the result." in notes
 
-    def leave(self, seconds: float = 5) -> float:
+    def leave(self, seconds: float = 5) -> None:
         assert self.process.stdin
         self.process.stdin.close()
-        started = time.monotonic()
         try:
             self.process.wait(seconds)
         except subprocess.TimeoutExpired:
@@ -191,6 +190,10 @@ class Katik:
             msg = f"The program still runs {seconds} seconds after its client left."
             raise AssertionError(msg) from None
         self._reader.join(5)
+
+    def seconds_to_leave(self) -> float:
+        started = time.monotonic()
+        self.leave()
         return time.monotonic() - started
 
     def kill(self) -> None:
@@ -199,7 +202,7 @@ class Katik:
             msg = "The program had already ended before the kill."
             raise Inconclusive(msg)
 
-    def children(self) -> list[int]:
+    def child_pidfds(self) -> list[int]:
         tasks = Path(f"/proc/{self.process.pid}/task").glob("*/children")
         found = [os.pidfd_open(int(child)) for task in tasks for child in task.read_text().split()]
         if not found:
@@ -218,11 +221,11 @@ class Katik:
         return sorted(self.directory.iterdir())
 
 
-def ended(processes: list[int], seconds: float) -> bool:
-    return all(select.select([process], [], [], seconds)[0] for process in processes)
+def all_end_within(pidfds: list[int], seconds: float) -> bool:
+    return all(select.select([pidfd], [], [], seconds)[0] for pidfd in pidfds)
 
 
-def install(home: Path, versions: Path, openai: str = OPENAI_KEY, brave: str = BRAVE_KEY) -> None:
+def set_up_home(home: Path, versions: Path, openai: str = OPENAI_KEY, brave: str = BRAVE_KEY) -> None:
     (home / ".local/share/katik").mkdir(parents=True)
     (home / ".local/share/katik/versions").symlink_to(versions)
     (home / ".local/bin").mkdir()
@@ -234,8 +237,8 @@ def install(home: Path, versions: Path, openai: str = OPENAI_KEY, brave: str = B
 
 
 @contextmanager
-def stranger(versions: Path) -> Generator[Katik]:
+def fresh_session_without_keys(versions: Path) -> Generator[Katik]:
     with tempfile.TemporaryDirectory() as home:
-        install(Path(home), versions, openai="", brave="")
+        set_up_home(Path(home), versions, openai="", brave="")
         with Katik(Path(home)) as katik:
             yield katik

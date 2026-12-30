@@ -31,7 +31,7 @@ def test_a_page_that_needs_its_scripts(web: Web, katik: Katik) -> None:
     web["https://spa.example.org/api/level"] = answer(level, kind="application/json", before=data)
     call = katik.begin("web_open", sources=["https://spa.example.org/"])
     data.reached()
-    assert call.waits(3), "The program replied before the page had its data."
+    assert call.still_waits_after(3), "The program replied before the page had its data."
     data.release()
     page = call.entry()
     assert "The gauge read 41 metres." in page.text

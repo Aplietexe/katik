@@ -9,7 +9,7 @@ from samples import PROSE, article
 from test_copies import Clock
 from test_visits import SHELL
 
-from client import Call, Katik, ended
+from client import Call, Katik, all_end_within
 from reply import Entry
 from web import Gate, Inconclusive, Web, answer
 
@@ -88,7 +88,7 @@ def test_visits_at_once(web: Web, katik: Katik) -> None:
     done: set[str] = set()
     while len(done) < len(pages):
         web.wait_until(lambda: len({r.url for r in web.requests} & pages.keys()) > len(done), "the next visit")
-        calls[-1].waits(0.3)
+        calls[-1].still_waits_after(0.3)
         waiting = {r.url for r in web.requests} & pages.keys() - done
         assert len(waiting) <= 2, "One host gets at most two visits at once."
         url = waiting.pop()
@@ -121,7 +121,7 @@ def test_deadlines(web: Web, providers: Providers, start: Callable[..., Katik], 
         gate.reached()
 
     def entries(call: Call, limit: int) -> list[Entry]:
-        while call.waits(0.02) and clock.seconds + time.monotonic() - call.started < limit - 2:
+        while call.still_waits_after(0.02) and clock.seconds + time.monotonic() - call.started < limit - 2:
             clock.pass_seconds(1)
             katik.open("https://tick.example.org/", refresh=True)
         replied = call.entries()
@@ -152,13 +152,13 @@ def test_a_killed_session(web: Web, start: Callable[[], Katik]) -> None:
     lost, kept = victim.open(GAUGE), survivor.open(GAUGE)
     victim.begin("web_open", sources=["https://spa.example.org/"])
     held.reached()
-    browser = victim.children()
+    browser = victim.child_pidfds()
     victim.kill()
     assert held.abandoned(5)
     assert victim.directory.exists()
 
     newcomer = start()
-    assert ended(browser, 5), "The browser of a killed session is still running."
+    assert all_end_within(browser, 5), "The browser of a killed session is still running."
     assert not victim.directory.exists()
     assert newcomer.open(lost.reference).error
     assert kept.saved
@@ -176,8 +176,8 @@ def test_a_client_that_leaves(web: Web, katik: Katik) -> None:
     katik.begin("web_open", sources=[GAUGE, "https://spa.example.org/"])
     page.reached()
     data.reached()
-    browser = katik.children()
-    assert katik.leave() < 2
+    browser = katik.child_pidfds()
+    assert katik.seconds_to_leave() < 2
     assert page.abandoned(2)
     assert data.abandoned(2)
-    assert ended(browser, 2), "The browser outlives its session."
+    assert all_end_within(browser, 2), "The browser outlives its session."

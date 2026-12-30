@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from providers import Providers
 
-from client import BRAVE_KEY, OPENAI_KEY, Katik, install
+from client import BRAVE_KEY, OPENAI_KEY, Katik, set_up_home
 from web import Web
 
 
@@ -23,7 +23,7 @@ def providers(web: Web) -> Providers:
 
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
-    install(tmp_path, Path(os.environ["KATIK_VERSIONS"]))
+    set_up_home(tmp_path, Path(os.environ["KATIK_VERSIONS"]))
     return tmp_path
 
 

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urldefrag, urlsplit
 
-from client import Katik, stranger
+from client import Katik, fresh_session_without_keys
 from markdown import Comparison, compare
 from web import CUT, Answer, Inconclusive, Web, redirect
 
@@ -100,7 +100,7 @@ def serve(web: Web, page: Page) -> None:
 
 def visit(web: Web, versions: Path, page: Page) -> Visit:
     try:
-        with stranger(versions) as katik:
+        with fresh_session_without_keys(versions) as katik:
             return judge(web, katik, page)
     except AssertionError as surprise:
         return Visit(page, reason=f"a reply that breaks the format: {surprise}")
