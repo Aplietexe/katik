@@ -6,7 +6,7 @@ Katik gives Codex, Claude Code, Antigravity and OpenCode three local MCP tools t
 
 Call a page readable only if it answers the request. A sign-in form is the right answer for a sign-in URL but a [failed visit](#failed-visits) in place of a public post. When in doubt, report the failure so the caller won't cite a substitute.
 
-Give callers the source's words and a way to read anything omitted for space. Preserve the meaning of numbers, dates, tables, code and links. Include text that opens within the page, such as the answer under a question, but leave out closed menus and popups. If the transfer stops partway through the content, return what arrived as a partial result.
+Give callers the source's words and a way to read anything omitted for space. Preserve the meaning of numbers, dates, tables, code and links. Include text that opens within the page, such as the answer under a question, but leave out closed menus, forms and notices. If the transfer stops partway through the content, return what arrived as a partial result.
 
 A site's own "not found" page is a readable answer about that address. Return it with its HTTP `status`. If a paywall covers an article the site sent in full, return the article and mention the paywall.
 
@@ -33,7 +33,7 @@ To distinguish sources from Katik's instructions, mark each line from a site or 
 | `exclude_domains` | Optional list of domains to exclude, including subdomains. Can't be combined with `domains`. |
 | `max_age_days` | Optional positive integer. Exclude results known to be older than this many days since publication or update. |
 
-Filters apply to every query. A `site:` restriction can narrow an individual query further.
+Filters apply to every query, and an empty list filters nothing. A `site:` restriction can narrow an individual query further.
 
 Send each valid query to OpenAI and Brave in parallel. Report provider failures and return the available results without retries or substitutions. Open a hit only when asked.
 
@@ -99,7 +99,7 @@ With `raw`, show the final document as the server sent it, without rewriting lin
 
 #### Reopening a source
 
-Reuse a complete response, including one from a failed visit, for 15 minutes after its last open by URL. On reuse, say when Katik fetched the copy and how to refresh it. Opening the copy by reference doesn't depend on that window or extend it.
+Reuse a complete response, including one from a failed visit, for 15 minutes after its last open by URL. Failures for `cut`, `timeout` and `katik` don't count as complete, since another visit may succeed. On reuse, say when Katik fetched the copy and how to refresh it. Opening the copy by reference doesn't depend on that window or extend it.
 
 A refresh reports the new visit's result. It never extends the earlier copy's window.
 
@@ -171,7 +171,7 @@ Calls in the same session share a download when they need the same copy. On canc
 - Connect only to public destinations. Block access to this computer and its local network, including through redirects and requests a page starts. If this prevents opening the requested page, return a safety error for that input. Explain which destination Katik blocked and omit the [failure fields](#failed-visits).
 - Leave personal profiles and logins alone. Cookies last one visit, except those a site sets while Katik passes its check, since nothing tells which of them the check needs. Reuse those only on the same host until the session ends.
 - Send each key only to its provider and keep credentials out of replies. Katik sends fetched text to an external model only for a `web_find` question.
-- Keep files private to the owner. If a session holds more than 256 MiB when a download starts, remove the least recently used copies and their references together. Delete session files on exit and clean up abandoned sessions on the next start.
+- Keep files private to the owner. If a session holds more than 256 MiB when a download starts, remove the least recently used copies that no call is showing, together with their references. Delete session files on exit and clean up abandoned sessions on the next start.
 - Keep credentials, URLs, page text and searches out of logs. Remember what worked without keeping a browsing history.
 
 ### Investigating possible mistakes

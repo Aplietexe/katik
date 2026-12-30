@@ -245,9 +245,9 @@ fn tools() -> Vec<Tool> {
         })
     };
     let strings = |most: Option<usize>, what: &str| {
-        let mut list = json!({"type": "array", "items": {"type": "string"}, "minItems": 1, "description": what});
+        let mut list = json!({"type": "array", "items": {"type": "string"}, "description": what});
         if let Some(most) = most {
-            list["maxItems"] = most.into();
+            (list["minItems"], list["maxItems"]) = (1.into(), most.into());
         }
         list
     };
@@ -277,7 +277,7 @@ fn tools() -> Vec<Tool> {
                 "sources": sources("One to four URLs or references: s1-k7qm:r3 is a search result, p4-k7qm:L211 starts a saved copy at line 211, p6-k7qm:p12 starts a PDF at page 12."),
                 "max_lines": {"type": "integer", "minimum": 1, "default": 200, "description": "The most lines to show per source."},
                 "format": {"type": "string", "enum": ["auto", "raw", "image"], "default": "auto", "description": "auto converts pages to Markdown. raw shows the response as the server sent it, for markup, notebook outputs or a page judged as blocked. Its line numbers differ, so keep raw to continue. image draws one PDF page, for scans, charts and layout."},
-                "refresh": {"type": "boolean", "default": false, "description": "Fetch a URL or search result again. Otherwise a copy up to 15 minutes old may answer."},
+                "refresh": {"type": "boolean", "default": false, "description": "Fetch a URL or search result again instead of reusing a copy that this session opened in the last 15 minutes."},
             }),
             "sources",
         ),

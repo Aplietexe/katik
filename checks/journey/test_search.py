@@ -107,7 +107,7 @@ def test_filters(providers: Providers, katik: Katik) -> None:
         found["wheel"] = [inside, outside]
     only = katik.search("wheel", domains=["mill.example.org"])
     assert [hit.lines[1] for hit in only.hits] == [inside.url]
-    but = katik.search("wheel", exclude_domains=["mill.example.org"])
+    but = katik.search("wheel", domains=[], exclude_domains=["mill.example.org"])
     assert [hit.lines[1] for hit in but.hits] == [outside.url]
     sent = {
         (a.provider, n): json.dumps(a.details) for n, a in enumerate(sorted(providers.asked, key=lambda a: a.provider))

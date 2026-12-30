@@ -21,7 +21,7 @@ case "${1-}" in
     cargo fmt --check
     (python ruff format --quiet --check checks && python ruff check --quiet checks && python ty check --quiet checks) &
     cargo clippy --quiet --workspace --all-targets -- -D warnings
-    cargo test --quiet --workspace
+    cargo test --quiet --workspace --no-fail-fast
     wait $!
     ;;
 journey)
