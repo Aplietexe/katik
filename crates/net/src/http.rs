@@ -1,7 +1,7 @@
 //! One request and its answer, as Chrome or under Katik's own name.
 
 mod body;
-mod chrome;
+pub(crate) mod chrome;
 mod curl;
 mod katik;
 mod names;
