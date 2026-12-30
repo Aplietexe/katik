@@ -33,6 +33,8 @@ impl Address {
     }
 }
 
+pub const MAX_SOURCES: usize = 4;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
     Address(Address),
@@ -152,7 +154,7 @@ impl Find {
 }
 
 fn parse_sources(sources: &[String]) -> Result<Vec<Result<Source, String>>, String> {
-    count(sources, 4, "sources")?;
+    count(sources, MAX_SOURCES, "sources")?;
     Ok(sources.iter().map(|s| Source::parse(s)).collect())
 }
 
