@@ -49,11 +49,12 @@ def test_bodies_arrive_unpacked(site: Site, send: Send, who: str) -> None:
         "two-gzip-parts": ("gzip", gzip.compress(BODY[:half]) + gzip.compress(BODY[half:])),
         "two-zstd-parts": ("zstd", zstd.compress(BODY[:half]) + zstd.compress(BODY[half:])),
         "twice": ("gzip, br", brotli.compress(gzip.compress(BODY))),
+        "twice-on-two-lines": ("gzip\nbr", brotli.compress(gzip.compress(BODY))),
         "padded": ("gzip", gzip.compress(BODY) + bytes(8)),
         "unknown": ("UTF-8", BODY),
     }
     for name, (encoding, body) in bodies.items():
-        site.answers[f"/packed/{name}"] = Answer(body, [("Content-Encoding", encoding)])
+        site.answers[f"/packed/{name}"] = Answer(body, [("Content-Encoding", line) for line in encoding.splitlines()])
     pages = [f"{scheme}://site.example/packed/{name}" for scheme, name in product(("http", "https"), bodies)]
     for page, result in zip(pages, send(*({"who": who, "url": page} for page in pages)), strict=True):
         assert (result["start"], result["length"], result["end"]) == (TEXT, len(BODY), "Complete"), page
@@ -92,6 +93,8 @@ def test_a_cut_body_keeps_what_arrived(site: Site, send: Send, who: str) -> None
     for name in PACKED:
         site.answers[f"/cut/{name}"] = cut(packed(name, noticeable=True), LONG)
         site.answers[f"/cut/quietly/{name}"] = cut(packed(name, noticeable=False), LONG)
+    two_parts = gzip.compress(BODY) + gzip.compress(LONG)[:1000]
+    site.answers["/cut/second-part"] = Answer(two_parts, [("Content-Encoding", "gzip")])
     bases = ("http://site.example", "https://site.example:8443")
     for base in bases:
         for result in send(*({"who": who, "url": f"{base}/cut/{name}"} for name in ("counted", "chunked"))):
@@ -101,6 +104,8 @@ def test_a_cut_body_keeps_what_arrived(site: Site, send: Send, who: str) -> None
             assert (result["status"], result["end"]) == (200, "Cut"), result["address"]
             assert result["start"].encode() == LONG[:4096], result["address"]
             assert 0.3 < result["length"] / len(LONG) < 0.6, result["address"]
+        [result] = send({"who": who, "url": f"{base}/cut/second-part"})
+        assert (result["end"], result["start"][: len(TEXT)]) == ("Cut", TEXT)
 
 
 @BOTH
