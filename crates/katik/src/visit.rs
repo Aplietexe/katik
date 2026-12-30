@@ -1,7 +1,7 @@
 //! One visit, from the request to a saved copy.
 
 use crate::{
-    notes::{Notes, Suspicion},
+    notes::Notes,
     paths::Shown,
     reading::{self, Reading, Request, read},
     saved::{Failed, Files, Original, Outcome, Saved},
@@ -343,14 +343,14 @@ impl Visitor {
                 notes.learn(&url, method, SystemTime::now());
             }
             if let Some(url) = lesson.late_block {
-                notes.suspect(&url, Suspicion::LateBlock, SystemTime::now());
+                notes.suspect(&url, "late block", SystemTime::now());
             }
         });
     }
 
     /// The caller looks behind a block that Katik reported.
     pub fn suspect(&self, url: Url) {
-        self.with_notes(move |notes| notes.suspect(&url, Suspicion::CallerLookedCloser, SystemTime::now()));
+        self.with_notes(move |notes| notes.suspect(&url, "caller looked closer", SystemTime::now()));
     }
 
     fn with_notes(&self, write: impl FnOnce(&Notes) + Send + 'static) {

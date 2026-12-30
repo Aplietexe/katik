@@ -3,9 +3,10 @@
 use crate::paths;
 use hmac::{Hmac, KeyInit, Mac};
 use katik_core::route::{Identity, Method, USUAL};
-use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use sha2::Sha256;
 use std::{
+    error::Error,
     fs, io,
     path::Path,
     sync::{Mutex, PoisonError},
@@ -36,9 +37,9 @@ pub struct Notes {
 }
 
 impl Notes {
-    /// `directory` is `~/.local/share/katik`. A damaged database is replaced by an empty one.
+    /// `directory` is `~/.local/share/katik`.
     pub fn open(directory: &Path) -> Result<Self, String> {
-        let open = || -> Result<Self, Problem> {
+        let open = || -> Result<Self, Box<dyn Error>> {
             paths::make_private(directory)?;
             let secret = directory.join("notes.key");
             create_once(&secret, |new| {
@@ -46,30 +47,21 @@ impl Notes {
                 getrandom::fill(&mut random).map_err(io::Error::other)?;
                 Ok(fs::write(new, random)?)
             })?;
-            let secret = fs::read(secret)?.try_into().map_err(|_| io::Error::other("notes.key is damaged"))?;
+            let secret = fs::read(secret)?.try_into().map_err(|_| "notes.key is damaged")?;
             let database = directory.join(FILE);
-            let (reader, writer) = match connect(&database) {
-                Err(Problem::Database(e)) if is_damage(&e) => {
-                    // The database goes last. A new one must never meet the old log.
-                    for file in ["notes.db-wal", "notes.db-shm", FILE] {
-                        match fs::remove_file(directory.join(file)) {
-                            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
-                            _ => {}
-                        }
-                    }
-                    connect(&database)?
-                }
-                connected => connected?,
+            create_once(&database, |new| Ok(Connection::open(new)?.execute_batch(TABLES)?))?;
+            let connect = || {
+                let db = Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+                db.busy_timeout(Duration::from_secs(30))?;
+                // Without syncing, only a power failure can lose or damage anything. Deleted URLs are overwritten.
+                db.execute_batch("PRAGMA synchronous = OFF; PRAGMA secure_delete = ON;")?;
+                Ok::<_, rusqlite::Error>(db)
             };
+            let (reader, writer) = (connect()?, connect()?);
+            reader.busy_timeout(Duration::ZERO)?;
             Ok(Self { secret, reader: Mutex::new(reader), writer: Mutex::new(writer) })
         };
-        open().map_err(|problem| {
-            let reason = match problem {
-                Problem::File(e) => e.to_string(),
-                Problem::Database(e) => e.to_string(),
-            };
-            format!("Katik can't use its notes in {}: {reason}.", directory.display())
-        })
+        open().map_err(|e| format!("Katik can't use its notes in {}: {e}.", directory.display()))
     }
 
     /// The method for this URL, or else for its host.
@@ -105,11 +97,7 @@ impl Notes {
     }
 
     /// Keeps a URL for 30 days to investigate a possible mistake. Can wait, like `learn`.
-    pub fn suspect(&self, url: &Url, why: Suspicion, now: SystemTime) {
-        let why = match why {
-            Suspicion::CallerLookedCloser => "caller looked closer",
-            Suspicion::LateBlock => "late block",
-        };
+    pub fn suspect(&self, url: &Url, why: &str, now: SystemTime) {
         self.write(now, |db| {
             // Repeating it doesn't extend the 30 days.
             let new = (url.as_str(), why, seconds(now) + SUSPECT_LASTS);
@@ -146,58 +134,8 @@ impl Notes {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Suspicion {
-    /// The caller read a blocked page with `raw`.
-    CallerLookedCloser,
-    /// The browser showed a block that looked like a page needing scripts.
-    LateBlock,
-}
-
-enum Problem {
-    File(io::Error),
-    Database(rusqlite::Error),
-}
-
-impl From<io::Error> for Problem {
-    fn from(e: io::Error) -> Self {
-        Self::File(e)
-    }
-}
-
-impl From<rusqlite::Error> for Problem {
-    fn from(e: rusqlite::Error) -> Self {
-        Self::Database(e)
-    }
-}
-
-fn is_damage(e: &rusqlite::Error) -> bool {
-    matches!(e.sqlite_error_code(), Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase))
-}
-
-/// A connection for reading and one for writing.
-fn connect(database: &Path) -> Result<(Connection, Connection), Problem> {
-    create_once(database, |new| Ok(Connection::open(new)?.execute_batch(TABLES)?))?;
-    let connect = || {
-        let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        db.busy_timeout(Duration::from_secs(30))?;
-        // Without syncing, only a power failure can lose or damage anything. Deleted URLs are overwritten. Counting
-        // reads every page, so it finds damage.
-        db.execute_batch(
-            "PRAGMA synchronous = OFF;
-            PRAGMA secure_delete = ON;
-            SELECT count(*) FROM methods;
-            SELECT count(*) FROM suspects;",
-        )?;
-        Ok::<_, rusqlite::Error>(db)
-    };
-    let (reader, writer) = (connect()?, connect()?);
-    reader.busy_timeout(Duration::ZERO)?;
-    Ok((reader, writer))
-}
-
 /// Puts a complete file in place unless another process was faster.
-fn create_once(path: &Path, fill: impl FnOnce(&Path) -> Result<(), Problem>) -> Result<(), Problem> {
+fn create_once(path: &Path, fill: impl FnOnce(&Path) -> Result<(), Box<dyn Error>>) -> Result<(), Box<dyn Error>> {
     if path.exists() {
         return Ok(());
     }
@@ -216,7 +154,6 @@ fn seconds(time: SystemTime) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::error::Error;
 
     const KATIK: Method = Method { identity: Identity::Katik, browser: false };
     const SCRIPTS: Method = Method { identity: Identity::Chrome, browser: true };
@@ -249,25 +186,6 @@ mod tests {
 
         other.learn(&sibling, USUAL, now + 20 * 24 * HOUR);
         assert_eq!(one.known(&sibling, now + 20 * 24 * HOUR), None);
-        Ok(())
-    }
-
-    #[test]
-    fn a_damaged_database_starts_empty() -> Result<(), Box<dyn Error>> {
-        let home = tempfile::tempdir()?;
-        let now = SystemTime::now();
-        let page = Url::parse("https://example.org/")?;
-        fs::write(home.path().join(FILE), [b'x'; 5000])?;
-        for _ in 0..2 {
-            let notes = Notes::open(home.path())?;
-            notes.learn(&page, KATIK, now);
-            assert_eq!(notes.known(&page, now), Some(KATIK));
-            drop(notes);
-            // Damage past the header, in the pages that hold the tables.
-            let mut bytes = fs::read(home.path().join(FILE))?;
-            bytes[4096..].fill(0xAA);
-            fs::write(home.path().join(FILE), bytes)?;
-        }
         Ok(())
     }
 }
