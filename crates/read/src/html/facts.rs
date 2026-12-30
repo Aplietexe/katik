@@ -157,6 +157,9 @@ impl<'a> Reader<'a> {
                 page.unlinked_letters += unlinked;
                 page.paragraph_letters += in_paragraph;
                 add(&mut page.text, &text);
+                if unlinked == 0 {
+                    add(&mut page.linked_lines, &text);
+                }
             }
             Place::Title => add(&mut page.title, &text),
             Place::Hidden => {

@@ -102,6 +102,7 @@ pub(super) const NOTICES: [Wording; 12] = [
         phrases: &[
             "sqlstate",
             "fatal|application|internal|server|database|unexpected|critical error",
+            "error establishing a database connection",
             "something went wrong",
             "service|currently|temporarily unavailable",
             "under|scheduled|for maintenance",
@@ -202,14 +203,14 @@ pub(super) fn countries_served(line: &str) -> Option<String> {
     })
 }
 
-/// Finds the first notice that fits the case and occurs in a line, and that line.
+/// Finds the first notice that occurs in a line and fits the case there, and that line.
 pub(super) fn notice<'a>(
     lines: impl Iterator<Item = &'a str>,
-    fits: impl Fn(&Wording) -> bool,
+    fits: impl Fn(&Wording, &str) -> bool,
 ) -> Option<(&'static Wording, &'a str)> {
     let lines: Vec<(&str, Vec<String>)> = lines.map(|line| (line, words(line))).collect();
-    NOTICES.iter().filter(|wording| fits(wording)).find_map(|wording| {
-        let (line, _) = lines.iter().find(|(_, words)| wording.occurs_in(words))?;
+    NOTICES.iter().find_map(|wording| {
+        let (line, _) = lines.iter().find(|(line, words)| wording.occurs_in(words) && fits(wording, line))?;
         Some((wording, *line))
     })
 }

@@ -26,6 +26,8 @@ pub struct Page {
     pub headings: String,
     /// The headings and the rest of the main part, one line for each block.
     pub text: String,
+    /// The lines of `text` that are links or buttons as a whole.
+    pub linked_lines: String,
     /// Menus, footers, dialogs, hidden parts and what stands in text fields.
     pub text_elsewhere: String,
     /// Scripts, their addresses, and the ids of elements.
@@ -281,10 +283,16 @@ fn text_obstacle(arrival: &Arrival<'_>, text: &str) -> Option<Obstacle> {
         return Some(explained(refusal, arrival, &lines, told.unwrap_or(&"")));
     }
     // Some APIs send their errors with a status that says all is well.
-    let fits = |wording: &Wording| matches!(wording.reason, Reason::Login | Reason::RateLimit);
+    let is_error = |field: &&[&str]| {
+        let name = field[0].to_lowercase();
+        field[1].trim_start().starts_with(':')
+            && ["error", "message", "info", "note", "detail"].iter().any(|word| name.contains(word))
+    };
+    let errors = lines.windows(3).filter(is_error).map(|field| field[2]);
+    let fits = |wording: &Wording, _: &str| matches!(wording.reason, Reason::Login | Reason::RateLimit);
     if is_json
         && letters(text) < MAX_NOTICE_LETTERS
-        && let Some(found) = wording::notice(lines.iter().copied(), fits)
+        && let Some(found) = wording::notice(errors, fits)
     {
         return Some(Obstacle::noticed(found, &lines));
     }
@@ -313,7 +321,7 @@ fn explained(refusal: Obstacle, arrival: &Arrival<'_>, lines: &[&str], told: &st
         Reason::SiteError => !matches!(status, 401 | 403 | 429),
         _ => false,
     };
-    if let Some(found) = wording::notice(lines.iter().copied(), |wording| outweighs(wording.reason)) {
+    if let Some(found) = wording::notice(lines.iter().copied(), |wording, _| outweighs(wording.reason)) {
         return Obstacle::noticed(found, lines);
     }
     holds_a_check(arrival, told).unwrap_or_else(|| if told.is_empty() { refusal } else { refusal.quote(told) })
@@ -363,11 +371,14 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
     if page.unlinked_letters < MAX_NOTICE_LETTERS && page.links < MAX_NOTICE_LINKS {
         let topic = topic(page, requested);
         let asks_for_login = address::mentions_login(requested);
-        let fits = |wording: &Wording| match wording.reason {
+        let is_among = |line: &str, lines: &str| lines.lines().any(|other| other == line);
+        let fits = |wording: &Wording, line: &str| match wording.reason {
             _ if wording.is_in(topic) => false,
             Reason::Login => !asks_for_login,
             Reason::Check | Reason::Country => true,
-            _ => !is_missing,
+            Reason::Empty => !is_missing,
+            // An error that only the title or a link names is what the page is about, as on Hacker News.
+            _ => !is_missing && is_among(line, &page.text) && !is_among(line, &page.linked_lines),
         };
         let lines = opening(page, MAX_LETTERS_BEFORE_A_NOTICE);
         if let Some(found) = wording::notice(lines.iter().copied(), fits) {
@@ -391,7 +402,9 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         let finding = "The page only sends visitors on to another address.";
         return Some(Obstacle::new(Reason::Empty, Cause::Page, Stage::Document, finding).scripts(true));
     }
-    let is_shell = page.unlinked_letters <= 15 && arrival.browser.is_none() && page.can_still_change();
+    // Scripts can still replace a short text, unless the status says the same or they have run.
+    let says_so = page.text.lines().any(wording::says_missing) && (is_absent(status) || arrival.browser.is_some());
+    let is_shell = page.unlinked_letters <= 15 && page.can_still_change() && !says_so;
     if (is_missing || is_absent(status)) && !is_shell {
         return None;
     }

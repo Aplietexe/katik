@@ -239,10 +239,13 @@ fn pages_without_the_requested_content() {
         <div id=root></div><script src=/static/js/main.js></script>";
     check(shell, "Empty Page, scripts");
     Visit { status: 404, html: shell, ..VISIT }.check("Empty Page, scripts");
-    check(
-        "<title>404 crossings of the harbor</title><div id=root></div><script src=/main.js></script>",
-        "Empty Page, scripts",
-    );
+    let crossings = "<title>404 crossings of the harbor</title><div id=root></div><script src=/main.js></script>";
+    check(crossings, "Empty Page, scripts");
+    Visit { browser: Some(&RENDERED), html: crossings, ..VISIT }.check("Empty Page");
+    let gone = "<title>Ferry Museum</title><p>Page not found</p><script src=/main.js></script>";
+    check(gone, "Empty Page, scripts");
+    Visit { status: 404, html: gone, ..VISIT }.check("readable");
+    Visit { browser: Some(&RENDERED), html: gone, ..VISIT }.check("readable");
     let topic = "https://ferry.example/forum/index.php?/topic/1936-letters-from-the-crossings/";
     Visit { requested: topic, address: topic, html: shell, ..VISIT }.check("Empty Page, scripts");
     let consent =
