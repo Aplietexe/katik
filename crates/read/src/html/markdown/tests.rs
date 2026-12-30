@@ -97,6 +97,7 @@ fn tables_keep_every_value_in_its_column() {
         "| a | b |\n| a | c |\n| d | e |",
     );
     check("<table><tr><td>a<td>b</tr><caption>In metres</caption></table>", "In metres\n| a | b |");
+    check("<table><tr><td>a<td>b<tr><td colspan=9999999999999>c<td>d</table>", "| a | b |\n| c | c | d |");
     let article = "A long column of text. ".repeat(100);
     check(
         &format!("<table role=presentation><tr><td>Menu<td>Home</table><table><tr><td>Menu<td>{article}</table>"),

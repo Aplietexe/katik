@@ -6,6 +6,9 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use url::{Position, Url};
 
+/// From the HTML standard.
+const MOST_COLUMNS_IN_A_CELL: usize = 1000;
+
 pub fn read(root: NodeRef<'_>, address: &Url, base: &Url) -> Outline {
     let mut reader =
         Reader { address, base, nodes: Vec::new(), steps: Vec::new(), lists: Vec::new(), explained: HashSet::new() };
@@ -183,7 +186,11 @@ impl<'a> Reader<'a> {
             "td" | "th" => {
                 let span = |name: &str| attribute(name).and_then(|value| value.trim().parse().ok()).unwrap_or(1);
                 let to_the_end = |rows: usize| if rows == 0 { usize::MAX } else { rows };
-                Kind::Cell { header: name == "th", columns: span("colspan").max(1), rows: to_the_end(span("rowspan")) }
+                Kind::Cell {
+                    header: name == "th",
+                    columns: span("colspan").clamp(1, MOST_COLUMNS_IN_A_CELL),
+                    rows: to_the_end(span("rowspan")),
+                }
             }
             "body" | "html" | "div" | "center" | "summary" | "legend" | "figcaption" | "hgroup" | "search"
             | "optgroup" | "frameset" => Kind::Block,
