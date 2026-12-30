@@ -62,7 +62,7 @@ impl Mark {
         }
     }
 
-    pub fn markdown_after_asterisks(self) -> &'static str {
+    pub fn markdown_beside_asterisks(self) -> &'static str {
         match self {
             Self::Bold => "__",
             Self::Italic => "_",

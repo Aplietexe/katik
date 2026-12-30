@@ -204,8 +204,8 @@ impl Inline {
                         open.text_start = Some(same_emphasis.text_start);
                         continue;
                     }
-                    if just_closed.is_some_and(|closed| closed.written.starts_with('*')) {
-                        *written = mark.markdown_after_asterisks();
+                    if next.starts_with('*') || just_closed.is_some_and(|closed| closed.written.starts_with('*')) {
+                        *written = mark.markdown_beside_asterisks();
                     }
                     self.line.text.push_str(written);
                 }
