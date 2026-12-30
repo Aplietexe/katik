@@ -52,7 +52,7 @@ def compare(source: str, markdown: str) -> Comparison:
     if missing.total() > max(TOLERATED_MISSING_WORDS, TOLERATED_MISSING_SHARE * len(page)):
         some = ", ".join(word for word, _ in missing.most_common(8))
         problems.append(f"lost: {missing.total()} of {len(page)} words, such as {some}")
-    glued = {a + b: f"{a} {b}" for a, b in pairwise(page) if len(a) > 2 and len(b) > 2}
+    glued = {a + b: f"{a} {b}" for a, b in pairwise(page) if {a, b} <= missing.keys() and len(a) > 2 and len(b) > 2}
     if len(found := glued.keys() & known - set(page)) >= MIN_GLUED_PAIRS:
         problems.append(f"glued: {', '.join(sorted(glued[word] for word in found))}")
     problems += _tables_with_moved_values(body, markdown)
@@ -85,6 +85,9 @@ def _hidden(node: LexborNode) -> bool:
     style = re.sub(r"\s", "", attributes.get("style") or "").lower()
     closed = node.tag == "dialog" and "open" not in attributes
     if LINE_NUMBER_CLASS.search(attributes.get("class") or "") and re.fullmatch(r"[\d\s]*", node.text()):
+        return True
+    # Laravel has its samples twice in a row, once for each theme.
+    if "data-theme" in attributes and node.prev and node.prev.text() == node.text():
         return True
     return closed or "hidden" in attributes or "display:none" in style or "visibility:hidden" in style
 
