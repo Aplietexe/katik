@@ -17,13 +17,19 @@ pub struct Document {
     pub response: Response,
 }
 
+#[derive(Clone, Debug)]
+pub struct NoDocument {
+    pub final_url: Url,
+    pub why: NoResponse,
+}
+
 pub async fn fetch(
     http: &Http,
     who: Identity,
     url: &Url,
     cookies: &mut Cookies,
     until: Instant,
-) -> Result<Document, (Url, NoResponse)> {
+) -> Result<Document, NoDocument> {
     let mut address = url.clone();
     let mut redirects = 0;
     loop {
@@ -35,7 +41,8 @@ pub async fn fetch(
             headers: cookies.header(&address).map(|cookies| ("Cookie".into(), cookies)).into_iter().collect(),
             body: Vec::new(),
         };
-        let response = http.send(who, request, until).await.map_err(|problem| (address.clone(), problem))?;
+        let response =
+            http.send(who, request, until).await.map_err(|why| NoDocument { final_url: address.clone(), why })?;
         cookies.store(&address, &response.headers);
         match target(&address, &response).filter(|_| redirects < REDIRECTS) {
             Some(target) => address = target,

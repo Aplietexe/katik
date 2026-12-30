@@ -8,7 +8,7 @@ mod process;
 
 use crate::{
     cookies::Cookies,
-    document::Document,
+    document::{Document, NoDocument},
     http::{Http, NoResponse, chrome, katik},
 };
 use channel::Commands;
@@ -18,7 +18,6 @@ use page::Visit;
 use serde_json::{Value, json};
 use std::{
     convert::Infallible,
-    future::pending,
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -26,7 +25,6 @@ use tokio::{
     sync::{Semaphore, mpsc},
     time::{Instant, timeout_at},
 };
-use url::Url;
 
 const PAGES_AT_ONCE: usize = 4;
 
@@ -63,9 +61,9 @@ impl Browser {
         cookies: &mut Cookies,
         until: Instant,
         enough: impl FnMut(&Rendered) -> bool + Send,
-    ) -> Result<Rendered, (Url, NoResponse)> {
-        let address = document.final_url.clone();
-        let failed = |why: &str| Err((address, NoResponse::Katik(why.into())));
+    ) -> Result<Rendered, NoDocument> {
+        let final_url = document.final_url.clone();
+        let failed = |why: &str| Err(NoDocument { final_url, why: NoResponse::Katik(why.into()) });
         let Ok(_turn) = timeout_at(until, self.turns.acquire()).await else {
             return failed("Other pages kept the browser busy until time ran out.");
         };
@@ -83,12 +81,12 @@ impl Browser {
                     break;
                 }
             }
-            pending::<Infallible>().await
+            None::<Infallible>
         };
         let visit = Visit { http, who, cookies, until, enough };
         tokio::select! {
             rendered = page::run(Commands::new(queue), said, document, visit) => rendered,
-            never = send => match never {},
+            Some(never) = send => match never {},
         }
     }
 }

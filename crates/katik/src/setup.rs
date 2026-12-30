@@ -5,7 +5,7 @@ use katik_core::{
 };
 use katik_net::{
     cookies::Cookies,
-    document,
+    document::{self, NoDocument},
     http::{Http, NoResponse, Response},
 };
 use sha2::{Digest, Sha256};
@@ -134,7 +134,7 @@ fn download(url: &str) -> Result<Vec<u8>, String> {
         let until = Instant::now() + Duration::from_secs(60 * 60);
         let http = Http::new()?;
         let answer = document::fetch(&http, Identity::Katik, &url, &mut Cookies::default(), until).await;
-        let document = answer.map_err(|(_, why)| match why {
+        let document = answer.map_err(|NoDocument { why, .. }| match why {
             NoResponse::Katik(why) | NoResponse::Site(Silence::Unreachable(why)) => why,
             NoResponse::Blocked(_) => "its address isn't public".into(),
             NoResponse::Site(Silence::Cut | Silence::Timeout) => "it didn't answer".into(),

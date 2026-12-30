@@ -4,7 +4,7 @@ use katik_core::route::Identity;
 use katik_net::{
     browser::Browser,
     cookies::Cookies,
-    document::{self, Document},
+    document::{self, Document, NoDocument},
     http::{Http, NoResponse},
 };
 use serde_json::{Value, json};
@@ -30,13 +30,13 @@ async fn main() -> io::Result<()> {
         running.push(tokio::spawn(async move { run(&tools.0, &tools.1, &url, &order).await }));
     }
     for result in running {
-        let result = result.await?.unwrap_or_else(|(address, problem)| failed(&address, &problem));
+        let result = result.await?.unwrap_or_else(|missing| failed(&missing));
         writeln!(io::stdout(), "{result}")?;
     }
     Ok(())
 }
 
-async fn run(http: &Http, browser: &Browser, url: &Url, order: &Value) -> Result<Value, (Url, NoResponse)> {
+async fn run(http: &Http, browser: &Browser, url: &Url, order: &Value) -> Result<Value, NoDocument> {
     let who = if order["who"] == "katik" { Identity::Katik } else { Identity::Chrome };
     let until = Instant::now() + Duration::from_millis(order["within"].as_u64().unwrap_or(20_000));
     let mut cookies = Cookies::default();
@@ -63,11 +63,11 @@ async fn run(http: &Http, browser: &Browser, url: &Url, order: &Value) -> Result
     }))
 }
 
-fn failed(address: &Url, problem: &NoResponse) -> Value {
-    let (kind, why) = match problem {
+fn failed(NoDocument { final_url, why }: &NoDocument) -> Value {
+    let (kind, why) = match why {
         NoResponse::Site(silence) => ("silence", format!("{silence:?}")),
         NoResponse::Blocked(what) => ("blocked", what.unmarked().to_owned()),
         NoResponse::Katik(why) => ("katik", why.clone()),
     };
-    json!({ "address": address.as_str(), kind: why })
+    json!({ "address": final_url.as_str(), kind: why })
 }

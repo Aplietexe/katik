@@ -3,7 +3,7 @@
 use katik_core::{judge::Silence, route::Identity};
 use katik_net::{
     cookies::Cookies,
-    document,
+    document::{self, NoDocument},
     http::{Http, NoResponse, Purpose, Request, Response},
 };
 use serde_json::{Value, json};
@@ -50,7 +50,7 @@ async fn run(http: &Http, order: &Value) -> Result<Value, String> {
             let result = document::fetch(http, who, &address, &mut cookies, until).await;
             return match result {
                 Ok(document) => described(&document.final_url, Ok(document.response)),
-                Err((address, problem)) => described(&address, Err(problem)),
+                Err(NoDocument { final_url, why }) => described(&final_url, Err(why)),
             };
         }
         let request = Request {

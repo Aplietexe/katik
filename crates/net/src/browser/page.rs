@@ -1,12 +1,12 @@
 use super::{
     Rendered,
-    channel::{Commands, Paused, Resource, Said, parse},
+    channel::{CommandId, Commands, Paused, Resource, Said, parse},
     navigator_properties,
     patience::{Look, MOMENT, Next, Reading},
 };
 use crate::{
     cookies::Cookies,
-    document::Document,
+    document::{Document, NoDocument},
     http::{Http, NoResponse, Purpose, Request, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -21,6 +21,7 @@ use std::{
     collections::HashSet,
     hash::{BuildHasher, Hasher, RandomState},
     mem::take,
+    ops::ControlFlow,
     pin::Pin,
 };
 use tokio::time::{Instant, sleep_until, timeout_at};
@@ -40,7 +41,6 @@ pub struct Visit<'a, F> {
     pub enough: F,
 }
 
-type Failure = (Url, NoResponse);
 type Answer<'a> = Pin<Box<dyn Future<Output = (Paused, Url, Result<Response, NoResponse>)> + Send + 'a>>;
 
 #[derive(Debug)]
@@ -70,7 +70,7 @@ struct Page<'a, F> {
     redirected: bool,
     departures: usize,
     answered: u64,
-    asked: Option<(u32, Question)>,
+    asked: Option<(CommandId, Question)>,
     look_at: Option<Instant>,
 }
 
@@ -79,11 +79,11 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
     mut said: impl Stream<Item = tungstenite::Result<Message>> + Unpin,
     document: Document,
     visit: Visit<'_, F>,
-) -> Result<Rendered, Failure> {
-    let (address, until) = (document.final_url.clone(), visit.until);
+) -> Result<Rendered, NoDocument> {
+    let (final_url, until) = (document.final_url.clone(), visit.until);
     let stopped = || {
         let why = "The browser stopped while it ran the page's scripts. Open the page again to retry.";
-        (address.clone(), NoResponse::Katik(why.into()))
+        NoDocument { final_url: final_url.clone(), why: NoResponse::Katik(why.into()) }
     };
     let unguessable_global = format!("_{:x}", RandomState::new().build_hasher().finish());
     let opened = open(&mut commands, &mut said, &document, &visit, &unguessable_global);
@@ -113,7 +113,7 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
             message = next(&mut said) => match message.ok_or_else(stopped)? {
                 Said::Paused(paused) => page.wants(paused),
                 Said::Reply(id, value) => {
-                    if page.hears(id, value) {
+                    if page.hears(id, value).is_break() {
                         return Ok(page.rendered);
                     }
                 }
@@ -122,9 +122,11 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
             Some((paused, address, response)) = page.answers.next() => page.answers(&paused, address, response)?,
             () = sleep_until(look_at.unwrap_or(until)), if look_at.is_some() => page.look(),
             () = sleep_until(until) => {
-                let silent = NoResponse::Site(Silence::Timeout);
-                let read = !page.reading.is_empty();
-                return if read { Ok(page.rendered) } else { Err((page.rendered.document.final_url, silent)) };
+                if !page.reading.is_empty() {
+                    return Ok(page.rendered);
+                }
+                let why = NoResponse::Site(Silence::Timeout);
+                return Err(NoDocument { final_url: page.rendered.document.final_url, why });
             }
         }
     }
@@ -192,10 +194,10 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
         paused: &Paused,
         address: Url,
         response: Result<Response, NoResponse>,
-    ) -> Result<(), Failure> {
+    ) -> Result<(), NoDocument> {
         if paused.resource == Resource::Document {
             self.documents_in_flight -= 1;
-            let response = response.map_err(|problem| (address.clone(), problem))?;
+            let response = response.map_err(|why| NoDocument { final_url: address.clone(), why })?;
             if !stays(&response) {
                 self.commands.send("Fetch.fulfillRequest", answer(paused, &response));
                 self.answered += 1;
@@ -246,8 +248,10 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
         self.asked = Some((self.commands.send("Runtime.evaluate", parameters), question));
     }
 
-    fn hears(&mut self, id: u32, value: Option<Value>) -> bool {
-        let Some((_, question)) = self.asked.take_if(|(asked, _)| *asked == id) else { return false };
+    fn hears(&mut self, id: CommandId, value: Option<Value>) -> ControlFlow<()> {
+        let Some((_, question)) = self.asked.take_if(|(asked, _)| *asked == id) else {
+            return ControlFlow::Continue(());
+        };
         let look = match question {
             Question::Look => evaluated(value),
             Question::Read(look) => evaluated::<Shown>(value).map(|shown| {
@@ -261,12 +265,14 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
                 if let Some(cookies) = value.and_then(|mut answer| Cookies::from_browser(answer["cookies"].take())) {
                     *self.visit.cookies = cookies;
                 }
-                return true;
+                return ControlFlow::Break(());
             }
         };
-        let Some(look) = look.filter(|_| self.look_at.is_none() && self.documents_in_flight == 0) else {
+        let nothing_arrived_since_asking = self.look_at.is_none();
+        let is_settled = nothing_arrived_since_asking && self.documents_in_flight == 0;
+        let Some(look) = look.filter(|_| is_settled) else {
             self.look_at.get_or_insert(Instant::now() + MOMENT);
-            return false;
+            return ControlFlow::Continue(());
         };
         let loading = !self.answers.is_empty();
         match self.reading.next(&look, loading, self.arrived_at.elapsed(), self.visit.until - self.arrived_at) {
@@ -276,7 +282,7 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
             }
             Next::Wait(time) => self.look_at = Some(Instant::now() + time),
         }
-        false
+        ControlFlow::Continue(())
     }
 }
 
@@ -290,7 +296,7 @@ async fn next(said: &mut (impl Stream<Item = tungstenite::Result<Message>> + Unp
 
 async fn reply(
     said: &mut (impl Stream<Item = tungstenite::Result<Message>> + Unpin),
-    id: u32,
+    id: CommandId,
     field: &str,
 ) -> Option<String> {
     loop {
@@ -318,14 +324,17 @@ fn request(paused: &Paused, page: &Url, purpose: Purpose) -> Option<Request> {
     let url = url.filter(|url| matches!(url.scheme(), "http" | "https"))?;
     let mut page = page.clone();
     page.set_fragment(None);
+    let client_writes = |name: &str| match name {
+        "user-agent" | "accept-language" | "accept-encoding" => true,
+        "accept" => paused.resource == Resource::Document,
+        _ => name.starts_with("sec-ch-ua"),
+    };
     let mut referrer = None;
     let mut headers = Vec::new();
     for (name, value) in &wanted.headers {
         let value = value.as_str()?;
         match name.to_ascii_lowercase().as_str() {
-            "user-agent" | "accept-language" | "accept-encoding" => {}
-            "accept" if paused.resource == Resource::Document => {}
-            name if name.starts_with("sec-ch-ua") => {}
+            name if client_writes(name) => {}
             "referer" => referrer = Some(value.to_owned()),
             _ => headers.push((name.clone(), value.to_owned())),
         }

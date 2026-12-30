@@ -1,26 +1,29 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandId(u32);
 
 #[derive(Debug)]
 pub struct Commands {
     queue: mpsc::UnboundedSender<Message>,
     session: Option<String>,
-    last: u32,
+    last: CommandId,
 }
 
 impl Commands {
     pub fn new(queue: mpsc::UnboundedSender<Message>) -> Self {
-        Self { queue, session: None, last: 0 }
+        Self { queue, session: None, last: CommandId(0) }
     }
 
     pub fn attach(&mut self, session: String) {
         self.session = Some(session);
     }
 
-    pub fn send(&mut self, method: &str, parameters: Value) -> u32 {
-        self.last += 1;
+    pub fn send(&mut self, method: &str, parameters: Value) -> CommandId {
+        self.last.0 += 1;
         let mut command = json!({ "id": self.last, "method": method, "params": parameters });
         if let Some(session) = &self.session {
             command["sessionId"] = json!(session);
@@ -33,7 +36,7 @@ impl Commands {
 #[derive(Debug)]
 pub enum Said {
     /// None if the browser refused the command or the page left before it was done.
-    Reply(u32, Option<Value>),
+    Reply(CommandId, Option<Value>),
     Paused(Paused),
     Other,
 }
@@ -79,7 +82,7 @@ pub struct Part {
 pub fn parse(text: &str) -> serde_json::Result<Said> {
     #[derive(Deserialize)]
     struct Frame {
-        id: Option<u32>,
+        id: Option<CommandId>,
         result: Option<Value>,
         method: Option<String>,
         params: Option<Value>,

@@ -16,7 +16,7 @@ use katik_core::{
 use katik_net::{
     browser::{Browser, Rendered},
     cookies::Cookies,
-    document::{self, Document},
+    document::{self, Document, NoDocument},
     http::{Http, NoResponse},
 };
 use katik_read::{kind::Kind, pdf};
@@ -174,15 +174,15 @@ impl Visitor {
         };
         let (address, finding, arrived) = match arrived {
             Ok((finding, arrived)) => (arrived.document.final_url.clone(), finding, Some(arrived)),
-            Err((_, NoResponse::Blocked(destination))) => {
+            Err(NoDocument { why: NoResponse::Blocked(destination), .. }) => {
                 let mut reply = Reply::default();
                 reply.say("Blocked: Katik connects only to public addresses.");
                 reply.quote(&destination);
                 return Err(reply);
             }
-            Err((address, NoResponse::Site(silence))) => (address, judge_silence(&silence), None),
-            Err((address, NoResponse::Katik(problem))) => {
-                (address, Finding::Failed(Failure::Katik(problem), Hope::default()), None)
+            Err(NoDocument { final_url, why: NoResponse::Site(silence) }) => (final_url, judge_silence(&silence), None),
+            Err(NoDocument { final_url, why: NoResponse::Katik(problem) }) => {
+                (final_url, Finding::Failed(Failure::Katik(problem), Hope::default()), None)
             }
         };
         Ok(Attempt { method, address, finding, arrived })
