@@ -251,7 +251,7 @@ impl Visitor {
             .render(&self.http, who, Document::clone(&document), cookies, until, |page| {
                 let reading = tokio::task::block_in_place(|| read(request, &page.document, Some(page)));
                 let enough = matches!(reading.finding, Finding::Readable { .. });
-                latest = enough.then_some(reading);
+                latest = Some(reading);
                 enough
             })
             .await?;
