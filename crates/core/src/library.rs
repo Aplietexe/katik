@@ -100,10 +100,13 @@ impl<T> Library<T> {
         self.running.remove(&copy);
     }
 
-    pub fn save_search(&mut self, content: impl FnOnce(CopyId) -> T, bytes: u64) -> CopyId {
-        let copy = self.number(Kind::Search);
-        self.add(copy, Entry { content: content(copy), bytes, used: 0, reuse: None });
-        copy
+    /// The copy that the next search will become.
+    pub fn number_search(&mut self) -> CopyId {
+        self.number(Kind::Search)
+    }
+
+    pub fn save_search(&mut self, copy: CopyId, content: T, bytes: u64) {
+        self.add(copy, Entry { content, bytes, used: 0, reuse: None });
     }
 
     /// Opens a copy by reference, which counts as a use.
@@ -330,11 +333,11 @@ mod tests {
     #[test]
     fn the_least_recently_used_copy_goes_first() {
         let mut library = Library::new(10);
-        let first = library.save_search(|_| "first", 4);
-        let copies = [first, library.save_search(|_| "second", 4), {
-            library.get(first);
-            library.save_search(|_| "third", 4)
-        }];
+        let copies = [(); 3].map(|()| library.number_search());
+        library.save_search(copies[0], "first", 4);
+        library.save_search(copies[1], "second", 4);
+        library.get(copies[0]);
+        library.save_search(copies[2], "third", 4);
         assert_eq!(copies.map(|copy| library.get(copy).is_some()), [true, false, true]);
         library.grow(copies[2], 3);
         assert_eq!(copies.map(|copy| library.get(copy).is_some()), [false, false, true]);

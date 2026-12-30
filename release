@@ -1,0 +1,21 @@
+#!/bin/sh
+# Builds Katik for this kind of computer and prints where the program is. On Linux it starts on Ubuntu 22.04 and later.
+set -eu
+cd "$(dirname "$0")"
+# A program needs at least the C library it was built with, and Ubuntu 22.04 has 2.35.
+library=$(getconf GNU_LIBC_VERSION 2>/dev/null | cut -d ' ' -f 2)
+if [ "$(printf '%s\n' "$library" 2.35 | sort -V | tail -n 1)" = 2.35 ]; then
+    cargo build --release --locked
+    echo target/release/katik
+    exit
+fi
+rust=$(rustc --print sysroot)
+docker build --quiet --tag katik-release - >/dev/null <<'IMAGE'
+FROM ubuntu:22.04
+RUN apt-get update && apt-get install -y build-essential ca-certificates curl
+IMAGE
+docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/katik" --workdir /katik \
+    --volume "$rust:/rust:ro" --env "PATH=/rust/bin:/usr/bin:/bin" \
+    --env HOME=/katik/target/ubuntu-22.04/home --env CARGO_TARGET_DIR=target/ubuntu-22.04 \
+    katik-release cargo build --release --locked
+echo target/ubuntu-22.04/release/katik
