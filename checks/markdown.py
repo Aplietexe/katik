@@ -28,8 +28,9 @@ EXPLAINED_NAMES = (
 # In names such as "token-line" and "CodeLines".
 LINE_CLASS = re.compile(r"\s*\S*(?:(?<![a-zA-Z])l|L)ine")
 MAY_SPLIT_HERE = "\0"
-INVISIBLE_OR_SYNTAX = dict.fromkeys([*b"*~`", *range(0x80, 0xA0), 0xAD, *range(0x200B, 0x2010), 0x2060, 0xFEFF])
-INVISIBLE_IN_CODE = INVISIBLE_OR_SYNTAX | dict.fromkeys([*range(9), *range(11, 32)]) | dict.fromkeys([0x0C, 0xA0], " ")
+INVISIBLE = dict.fromkeys([*range(0x80, 0xA0), 0xAD, *range(0x200B, 0x2010), 0x2060, 0xFEFF])
+INVISIBLE_OR_SYNTAX = INVISIBLE | dict.fromkeys(b"*~`")
+INVISIBLE_IN_CODE = INVISIBLE | dict.fromkeys([*range(9), *range(11, 32)]) | dict.fromkeys([0x0C, 0xA0], " ")
 ADDRESS = r"\((?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))*\)"
 PICTURE = re.compile(rf"!\[(?:[^\]\\]|\\.)*\]{ADDRESS}")
 LINK = re.compile(rf"\]{ADDRESS}")
@@ -185,25 +186,31 @@ def _is_shown(node: LexborNode | None) -> bool:
 
 
 type Rows = list[list[str]]
+type Places = Counter[tuple[str, str, str]]
 
 
 def _tables_with_moved_values(body: LexborNode, markdown: str) -> Iterator[str]:
-    made = list(_pipe_tables(markdown))
+    made = [(rows, set(chain(*rows))) for rows in _pipe_tables(markdown)]
     for table in body.css("table"):
         if table.css("table table, script, style, pre, select, [hidden], [style*=display]"):
             continue
         rows = _grid(table)
         values = {value for row in rows for value in row if value}
-        # A page can repeat a table with more in it.
-        same = max(made, key=lambda other: (len(values & set(chain(*other))), -len(set(chain(*other)))), default=[])
-        shared = values & set(chain(*same))
-        is_written_as_a_table = len(shared) >= 0.8 * len(values)
+        most = max((len(values & others) for _, others in made), default=0)
+        is_written_as_a_table = values and most >= 0.8 * len(values)
         if not is_written_as_a_table:
             continue
-        want, got = _values_with_titles_and_labels(rows, shared), _values_with_titles_and_labels(same, shared)
-        if (wrong := want - got).total() > max(TOLERATED_MOVED_VALUES, TOLERATED_MOVED_SHARE * want.total()):
+        # Several tables of a page can have the same values.
+        alike = ((other, values & others) for other, others in made if len(values & others) == most)
+        want, wrong = min((_moved_values(rows, *pair) for pair in alike), key=lambda found: found[1].total())
+        if wrong.total() > max(TOLERATED_MOVED_VALUES, TOLERATED_MOVED_SHARE * want.total()):
             title, label, value = next(iter(wrong))
             yield f"moved: {wrong.total()} of {want.total()} values, such as {value} ({label}, {title})"
+
+
+def _moved_values(page: Rows, made: Rows, shared: set[str]) -> tuple[Places, Places]:
+    want, got = (_values_with_titles_and_labels(rows, shared) for rows in (page, made))
+    return want, want - got
 
 
 def _grid(table: LexborNode) -> Rows:
@@ -241,7 +248,7 @@ def _pipe_tables(markdown: str) -> Iterator[Rows]:
             table = []
 
 
-def _values_with_titles_and_labels(rows: Rows, shared: set[str]) -> Counter[tuple[str, str, str]]:
+def _values_with_titles_and_labels(rows: Rows, shared: set[str]) -> Places:
     rows = [[value if value in shared else "" for value in row] for row in rows]
     rows = [row for row in rows if len(set(filter(None, row))) > 1]
     different_columns = {column for column in zip_longest(*rows, fillvalue="") if any(column)}
