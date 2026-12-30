@@ -30,11 +30,14 @@ impl Html {
             title.parent().is_some_and(|parent| !parent.has_name("head") && !parent.has_name("body"))
         };
         let is_shared = |meta: &NodeRef<'_>| meta.attr("property").is_some_and(|property| &*property == "og:title");
-        let own = self.elements("title").filter(|title| !names_drawing(title)).map(|title| title.text());
+        let text = |node: NodeRef<'_>| Some(values::flat(&node.text())).filter(|text| !text.is_empty());
+        let own: Vec<_> = self.elements("title").filter(|title| !names_drawing(title)).filter_map(text).collect();
+        // Medium starts with a title that's only its own name, which the title of the article contains.
+        let is_part = |title: &String| own.iter().any(|other| other != title && other.contains(title.as_str()));
+        let own = own.iter().find(|title| !is_part(title)).cloned();
         let shared = self.elements("meta").filter(is_shared).filter_map(|meta| meta.attr("content"));
-        let headings = self.elements("h1").map(|heading| heading.text());
-        let mut titles = own.chain(shared).chain(headings).map(|title| values::flat(&title));
-        titles.find(|title| !title.is_empty()).map(|title| Remote::new(&title))
+        let shared = shared.map(|title| values::flat(&title)).find(|title| !title.is_empty());
+        own.or(shared).or_else(|| self.elements("h1").find_map(text)).map(|title| Remote::new(&title))
     }
 
     /// `address` turns relative links into full ones.
@@ -105,8 +108,10 @@ fn shows_most_of(page: &Outline, article: &Outline) -> bool {
     let (page, article) = (letters(page), letters(article).chars().collect::<Vec<_>>());
     let step = (article.len() / SAMPLES).max(LENGTH);
     let samples: Vec<String> = article.chunks(step).map(|part| part.iter().take(LENGTH).collect()).collect();
-    let found = samples.iter().filter(|sample| page.contains(sample.as_str())).count();
-    found * 5 >= samples.len() * 4
+    let is_shown = |sample: &String| page.contains(sample.as_str());
+    // A preview can be most of an article.
+    let is_shown_to_the_end = samples.iter().rev().take(2).any(is_shown);
+    is_shown_to_the_end && samples.iter().filter(|sample| is_shown(sample)).count() * 5 >= samples.len() * 4
 }
 
 fn letters(outline: &Outline) -> String {
