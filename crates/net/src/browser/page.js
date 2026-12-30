@@ -42,8 +42,15 @@
   replace(window, "requestIdleCallback", (original, self, [callback]) => apply(original, self, [callback, { timeout: 1 }]));
 
   const timers = new Map();
-  // The timer whose task is running. A timer that it sets carries on its work.
+  // A timer or connection that a timer starts carries on its work. `ran` is what that timer has seen of the news.
   let running = null;
+  const carry = ran => {
+    const task = (running = { ran });
+    // After this task and its promises.
+    setTimeout(() => {
+      if (running === task) running = null;
+    });
+  };
   const watch = (set, clear, delay, repeats) => {
     replace(window, set, (original, self, args) => {
       const [callback, ...rest] = args;
@@ -55,11 +62,7 @@
           if (repeats) timer.due = performance.now() + wait;
           else timers.delete(id);
           timer.ran = news;
-          running = timer;
-          // After this task and its promises.
-          setTimeout(() => {
-            if (running === timer) running = null;
-          });
+          carry(news);
           return apply(callback, this, values);
         },
         ...rest,
@@ -84,11 +87,14 @@
     window[kind] = cover(window[kind], {
       construct(original, args, target) {
         const other = Reflect.construct(original, args, target);
+        const ran = running ? running.ran : -1;
         silent.add(other);
         for (const answer of answers) {
           other.addEventListener(answer, () => {
             silent.delete(other);
-            news++;
+            // Connections always fail, and pages that dial again never stop.
+            if (kind === "WebSocket") carry(ran);
+            else news++;
           });
         }
         return other;
@@ -96,7 +102,7 @@
     });
   };
   follow("Worker", ["message", "error"]);
-  follow("WebSocket", ["error"]);
+  follow("WebSocket", ["error", "close"]);
   replace(Worker.prototype, "postMessage", (original, worker, args) => {
     silent.add(worker);
     return apply(original, worker, args);
