@@ -31,6 +31,7 @@ WRONG = {
     "nine patterns": ("web_find", {"sources": [URL], "patterns": list("abcdefghi")}),
     "no patterns": ("web_find", {"sources": [URL], "patterns": []}),
     "a blank pattern": ("web_find", {"sources": [URL], "patterns": ["a", " "]}),
+    "a number as pattern": ("web_find", {"sources": [URL], "patterns": [41, "metres"]}),
     "an empty question": ("web_find", {"sources": [URL], "question": "  "}),
 }
 
@@ -71,10 +72,11 @@ def test_one_bad_source(web: Web, providers: Providers, katik: Katik) -> None:
         wrong, good = katik.begin("web_open", sources=[bad, URL]).entries()
         assert wrong.error, bad
         assert "The gauge read 41 metres." in good.text
-    empty, *_ = katik.begin("web_search", queries=["", "river", 41]).entries()
+    empty, number, river = katik.begin("web_search", queries=["", 41, "river"]).entries()
     assert empty.error
-    assert {asked.query for asked in providers.asked} == {"river", "41"}
-    assert katik.begin("web_find", sources=[URL], patterns=[41, "metres"]).entry().counts == {1: 1, 2: 1}
+    assert number.error
+    assert not river.error
+    assert {asked.query for asked in providers.asked} == {"river"}
 
 
 def test_a_format_that_does_not_fit(web: Web, providers: Providers, katik: Katik) -> None:

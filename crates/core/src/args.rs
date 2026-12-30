@@ -3,6 +3,9 @@
 use crate::reference::Reference;
 use url::Url;
 
+/// A source or a query as the caller wrote it, or what's wrong with it.
+pub type Item = Result<String, String>;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Address(Url);
 
@@ -66,7 +69,7 @@ pub struct Open {
 }
 
 impl Open {
-    pub fn parse(sources: &[String], max_lines: Option<i64>, format: Format, refresh: bool) -> Result<Self, String> {
+    pub fn parse(sources: Vec<Item>, max_lines: Option<i64>, format: Format, refresh: bool) -> Result<Self, String> {
         Ok(Self {
             sources: parse_sources(sources)?,
             max_lines: match max_lines {
@@ -98,14 +101,14 @@ pub struct Search {
 
 impl Search {
     pub fn parse(
-        queries: &[String],
+        queries: Vec<Item>,
         domains: Option<Vec<String>>,
         exclude_domains: Option<Vec<String>>,
         max_age_days: Option<i64>,
     ) -> Result<Self, String> {
-        count(queries, MAX_QUERIES, "queries")?;
+        count(&queries, MAX_QUERIES, "queries")?;
         Ok(Self {
-            queries: queries.iter().map(|q| parse_query(q)).collect(),
+            queries: queries.into_iter().map(|query| parse_query(query?)).collect(),
             sites: match (domains.filter(|d| !d.is_empty()), exclude_domains.filter(|d| !d.is_empty())) {
                 (None, None) => Sites::All,
                 (Some(only), None) => Sites::Only(only.iter().map(|d| parse_domain(d)).collect::<Result<_, _>>()?),
@@ -136,7 +139,7 @@ pub struct Find {
 }
 
 impl Find {
-    pub fn parse(sources: &[String], patterns: Option<Vec<String>>, question: Option<String>) -> Result<Self, String> {
+    pub fn parse(sources: Vec<Item>, patterns: Option<Vec<String>>, question: Option<String>) -> Result<Self, String> {
         let what = match (patterns, question) {
             (Some(patterns), None) => {
                 count(&patterns, MAX_PATTERNS, "patterns")?;
@@ -153,17 +156,17 @@ impl Find {
     }
 }
 
-fn parse_sources(sources: &[String]) -> Result<Vec<Result<Source, String>>, String> {
-    count(sources, MAX_SOURCES, "sources")?;
-    Ok(sources.iter().map(|s| Source::parse(s)).collect())
+fn parse_sources(sources: Vec<Item>) -> Result<Vec<Result<Source, String>>, String> {
+    count(&sources, MAX_SOURCES, "sources")?;
+    Ok(sources.into_iter().map(|source| Source::parse(&source?)).collect())
 }
 
-fn count(items: &[String], most: usize, name: &str) -> Result<(), String> {
+fn count<T>(items: &[T], most: usize, name: &str) -> Result<(), String> {
     if (1..=most).contains(&items.len()) { Ok(()) } else { Err(format!("Pass one to {most} {name}.")) }
 }
 
 /// Brave refuses longer queries.
-fn parse_query(query: &str) -> Result<String, String> {
+fn parse_query(query: String) -> Result<String, String> {
     let (characters, words) = (query.chars().count(), query.split_whitespace().count());
     if words == 0 {
         return Err("The query is empty.".into());
@@ -173,7 +176,7 @@ fn parse_query(query: &str) -> Result<String, String> {
             "The query has {characters} characters and {words} words. The most Katik can send is 600 characters and 75 words."
         ));
     }
-    Ok(query.to_owned())
+    Ok(query)
 }
 
 fn parse_domain(domain: &str) -> Result<String, String> {
@@ -194,7 +197,7 @@ mod tests {
     #[test]
     fn long_queries_fail_alone() {
         let search = Search::parse(
-            &[vec!["é"; 75].join(" "), vec!["a"; 76].join(" "), "é".repeat(600), "é".repeat(601)],
+            [vec!["é"; 75].join(" "), vec!["a"; 76].join(" "), "é".repeat(600), "é".repeat(601)].map(Ok).into(),
             Some(strings(&["Example.ORG", "*.bücher.example"])),
             None,
             Some(30),

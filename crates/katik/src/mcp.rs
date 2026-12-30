@@ -9,7 +9,7 @@ use crate::{
 use base64::{Engine, prelude::BASE64_STANDARD};
 use futures_util::future::BoxFuture;
 use katik_core::{
-    args::{Find, Format, MAX_PATTERNS, MAX_QUERIES, MAX_SOURCES, Open, Search, What},
+    args::{Find, Format, Item, MAX_PATTERNS, MAX_QUERIES, MAX_SOURCES, Open, Search, What},
     reply::Reply,
 };
 use rmcp::{
@@ -139,7 +139,7 @@ async fn search_for(
     begun: Instant,
 ) -> Content {
     let args = Search::parse(
-        &arguments.items("queries")?,
+        arguments.items("queries")?,
         arguments.take("domains", STRINGS)?,
         arguments.take("exclude_domains", STRINGS)?,
         arguments.take("max_age_days", INTEGER)?,
@@ -156,7 +156,7 @@ async fn open_all(mut arguments: Arguments, session: Arc<Session>, begun: Instan
         Some(_) => return Err(format!("format must be {FORMAT}.")),
     };
     let args = Open::parse(
-        &arguments.items("sources")?,
+        arguments.items("sources")?,
         arguments.take("max_lines", INTEGER)?,
         format,
         arguments.take("refresh", "true or false")?.unwrap_or_default(),
@@ -173,8 +173,8 @@ async fn find_in(
     begun: Instant,
 ) -> Content {
     let args = Find::parse(
-        &arguments.items("sources")?,
-        arguments.take("patterns", STRINGS)?.map(texts_of),
+        arguments.items("sources")?,
+        arguments.take("patterns", STRINGS)?,
         arguments.take("question", "a string")?,
     )?;
     arguments.finish()?;
@@ -217,9 +217,12 @@ impl Arguments {
         }
     }
 
-    fn items(&mut self, name: &str) -> Result<Vec<String>, String> {
-        let items = self.take(name, STRINGS)?.map(texts_of);
-        items.ok_or_else(|| format!("{} needs {name}: {STRINGS}.", self.tool))
+    /// Something other than a string is a mistake in that item alone.
+    fn items(&mut self, name: &str) -> Result<Vec<Item>, String> {
+        let items: Option<Vec<Value>> = self.take(name, STRINGS)?;
+        let items = items.ok_or_else(|| format!("{} needs {name}: {STRINGS}.", self.tool))?;
+        let text = |item| serde_json::from_value(item).map_err(|_| "This isn't a string.".to_owned());
+        Ok(items.into_iter().map(text).collect())
     }
 
     fn finish(self) -> Result<(), String> {
@@ -228,12 +231,6 @@ impl Arguments {
             Some(name) => Err(format!("{} has no argument named {name}.", self.tool)),
         }
     }
-}
-
-/// Something other than a string is a mistake in that item alone, so whoever parses the item judges its text.
-fn texts_of(items: Vec<Value>) -> Vec<String> {
-    let text = |item| if let Value::String(text) = item { text } else { item.to_string() };
-    items.into_iter().map(text).collect()
 }
 
 const INSTRUCTIONS: &str = "Search the public web, open sources and find passages in them. Results carry references \
