@@ -563,7 +563,16 @@ fn treatment<'n>(name: &'n str, element: &Element, node: NodeRef<'_>) -> (&'n st
     };
     // Lobsters calls each comment a heading.
     let is_heading = role == "heading" && !node.descendants_it().any(|inside| inside.has_name("p"));
-    (if is_heading { "heading" } else { name }, region)
+    // The documentation sites of Mintlify have their paragraphs in such a `<span>`.
+    let is_paragraph = element.attr("data-as").is_some_and(|name| &*name == "p");
+    let treated_as = if is_heading {
+        "heading"
+    } else if is_paragraph {
+        "p"
+    } else {
+        name
+    };
+    (treated_as, region)
 }
 
 fn level(name: &str, element: &Element) -> usize {
