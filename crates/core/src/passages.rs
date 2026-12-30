@@ -88,7 +88,7 @@ pub fn of_lines(listing: &Listing, ranges: &[RangeInclusive<usize>], heading_lin
     let rows = Rows::new(listing);
     let mut chosen = vec![false; rows.total() + 1];
     let mut choice = Choice::new(listing, &rows, room);
-    let most_rows_per_line = room / 2 / ROW_BYTES;
+    let most_rows_per_line = (room / 2 / ROW_BYTES).max(1);
     for range in ranges {
         for row in range.clone().flat_map(|line| rows.of_line(line).take(most_rows_per_line)) {
             chosen[row] = true;
@@ -242,6 +242,8 @@ mod tests {
             panic!("{chosen:?}")
         };
         assert_eq!((last.line, chosen.shown, chosen.total), (3, 2, 2));
+        let without_room = of_lines(&listing, &[1..=1, 3..=3], 1, 0);
+        assert_eq!((without_room.shown, without_room.total), (0, 2));
     }
 
     proptest! {
