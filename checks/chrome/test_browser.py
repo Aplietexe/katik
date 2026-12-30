@@ -116,6 +116,10 @@ def test_text_arrives_however_a_page_brings_it(site: Site, render: Render) -> No
         "/worker": page("new Worker('/worker.js').onmessage = message => write(message.data)"),
         "/worker.js": Answer(b"fetch('/answer').then(a => a.text()).then(text => postMessage(text))", SCRIPT),
         "/socket": page("new WebSocket('wss://site.example/').onerror = () => write('needle')"),
+        "/redials": page(
+            "const dial = () => { new WebSocket('ws://site.example/').onclose = () => setTimeout(dial, 100); };"
+            "dial(); write('needle');"
+        ),
         "/noscript": Answer(
             b"<!doctype html><script>const tag = '<noscript>'</script><p>needle</p><noscript>Please enable</noscript>",
             HTML,
@@ -128,7 +132,15 @@ def test_text_arrives_however_a_page_brings_it(site: Site, render: Render) -> No
         ),
     }
     slowest = {"data": 1.0, "timer": 1.9, "both": 2.5, "polls": 1.7, "idle": 0.4, "leaves": 1.3, "module": 0.8}
-    slowest |= {"shadow": 0.7, "worker": 1.1, "socket": 0.4, "noscript": 0.4, "windows-1252": 0.4, "meta": 0.4}
+    slowest |= {
+        "shadow": 0.7,
+        "worker": 1.1,
+        "socket": 0.4,
+        "redials": 0.4,
+        "noscript": 0.4,
+        "windows-1252": 0.4,
+        "meta": 0.4,
+    }
     paths = list(slowest)
     # Four at once, so that no page waits for its turn.
     orders = [{"url": f"http://site.example/{path}"} | more for more in ({"need": "needle"}, {}) for path in paths]

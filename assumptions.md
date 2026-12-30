@@ -4,17 +4,21 @@ We don't write code or tests for cases that can arise only outside these conditi
 
 ## Local callers
 
-One person controls the machine. Local programs and agents don't deliberately tamper with Katik or its files. They can still pass on hostile URLs, send invalid requests, run concurrently or disconnect. Callers expecting a reply keep reading so they don't block delivery.
+One person controls the machine. Local programs and agents don't deliberately tamper with Katik or its files. They read saved files without changing them. They can still pass on hostile URLs, send invalid requests, run concurrently or disconnect. Callers expecting a reply keep reading so they don't block delivery.
 
 ## Sites and providers
 
 When judging whether the requested page arrived, assume sites may resist automation but don't study Katik's rules to fool it. An ordinary site can still return a convincing substitute at the right URL.
 
-For safety and privacy, treat all remote input as hostile, including redirects, scripts, downloads and provider replies.
+For safety and privacy, treat all remote input as hostile, including redirects, scripts, downloads and provider replies. The exception is that nobody builds a page to use up this computer's memory or processor time.
+
+Sites send their full certificate chain. A page that keeps moving on to other pages by itself, more than five times in a visit, never settles on one.
 
 ## The computer
 
-There's room on disk, and the operating system can schedule Katik and its callers while the computer is awake. The machine can be busy or low on memory. We exclude power loss and host failure.
+There's room on disk, the clock is right, and the operating system can schedule Katik and its callers while the computer is awake. The machine can be busy or low on memory. We exclude power loss and host failure. In WSL, the Windows drive is mounted at `/mnt/c`.
+
+Katik may lose what it remembers about sites, since that only slows down later visits.
 
 Assume independent local faults come one at a time. A browser crash that interrupts several visits counts as one fault. During recovery, sites and providers can still fail together, callers can start or cancel requests and deadlines can expire.
 

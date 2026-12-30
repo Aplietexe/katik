@@ -105,10 +105,13 @@ fn page(url: &Url) -> String {
     let path = percent_decode_str(url.path()).decode_utf8_lossy();
     let path = path.strip_suffix(".html").unwrap_or(&path);
     let path = path.strip_suffix("/index").unwrap_or(path).trim_end_matches('/');
-    let tracking = |name: &str| {
-        name.starts_with("utm_") || ["gclid", "fbclid", "msclkid", "srsltid", "mc_cid", "mc_eid"].contains(&name)
+    // LinkedIn adds `trk`, AMP pages add `amp_ga`, and Medium adds `source=post_page-…`.
+    let tracking = |name: &str, value: &str| {
+        name.starts_with("utm_")
+            || ["gclid", "fbclid", "msclkid", "srsltid", "mc_cid", "mc_eid", "trk", "amp_ga"].contains(&name)
+            || name == "source" && value.starts_with("post_page-")
     };
-    let query: Vec<_> = url.query_pairs().filter(|(name, _)| !tracking(name)).collect();
+    let query: Vec<_> = url.query_pairs().filter(|(name, value)| !tracking(name, value)).collect();
     // Some sites keep the page in a fragment such as `#/a`.
     let fragment = url.fragment().filter(|fragment| fragment.starts_with(['/', '!']));
     format!("{host} {:?} {path} {query:?} {fragment:?}", url.port())
@@ -291,10 +294,17 @@ mod tests {
                 "https://example.org/a",
                 "http://www.example.org/a/",
                 "https://example.org/%61?fbclid=1#top",
-                "https://example.org./a#page=2",
+                "https://example.org./a?source=post_page-----9db8#page=2",
             ],
         ),
-        ("example.org", &["https://example.org/a?b=1", "https://www.example.org/a/?b=1&utm_medium=y"]),
+        (
+            "example.org",
+            &[
+                "https://example.org/a?b=1",
+                "https://www.example.org/a/?b=1&utm_medium=y",
+                "https://example.org/a?trk=public_post&b=1&amp_ga=1.5",
+            ],
+        ),
         (
             "docs.example.org",
             &[

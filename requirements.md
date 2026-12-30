@@ -37,7 +37,7 @@ Filters apply to every query. A `site:` restriction can narrow an individual que
 
 Send each valid query to OpenAI and Brave in parallel. Report provider failures and return the available results without retries or substitutions. Open a hit only when asked.
 
-Each query gets a ranked list with its own reference and a count of hits shown out of the total. List each URL once with its title, date and distinct excerpts quoted from the providers. Mark approximate or missing dates. When filtering by age, put undated hits last.
+Each query gets a ranked list with its own reference and a count of hits shown out of the total. List each page once with its title, date and distinct excerpts quoted from the providers. Addresses lead to the same page if they differ only in the scheme, `www.`, `.html`, `index.html`, a final slash or tracking parameters. Mark approximate or missing dates. When filtering by age, put undated hits last.
 
 ### References
 
@@ -83,7 +83,7 @@ For a partial result, put `Incomplete` on its own line before the reference and 
 
 | Source | Result with `auto` |
 |---|---|
-| HTML | Markdown with full link URLs and the main content first. Say if Katik moves menus to the end. Keep the original order if rearranging the page would lose text or its context. |
+| HTML | Markdown with full link URLs and the main content first. Links within the page keep only their text. Say if Katik moves menus to the end. Keep the original order if rearranging the page would lose text or its context. |
 | JSON | The same data, indented. |
 | Text, code, Markdown, CSV, XML, YAML | The original text. |
 | PDF | Text by page. Suggest `image` for pages with little or no text. |
@@ -119,7 +119,7 @@ A refresh reports the new visit's result. It never extends the earlier copy's wi
 
 Pass exactly one of `patterns` and `question`. Both use the `auto` text and ignore line and page suffixes. If there's no searchable text, explain why.
 
-Katik matches `patterns` locally across the whole source, including all PDF pages or the full search with titles, URLs and omitted excerpts. Matching ignores case, line breaks, variations in quotes and dashes, and Markdown emphasis. Show matches in context and give the total for each pattern in each source, including zero.
+Katik matches `patterns` locally across the whole source, including all PDF pages or the full search with titles, URLs and omitted excerpts. Matching ignores case, line breaks, variations in quotes and dashes, and Markdown emphasis. A phrase can run through a link, as if its URL weren't there. Show matches in context and give the total for each pattern in each source, including zero.
 
 For `question`, send the question and source text to OpenAI. Quote the `auto` text at the valid line numbers the model selects. Report how many lines the model selected out of the source's total and which parts didn't fit in the model's input.
 
@@ -164,14 +164,14 @@ Remember what worked for a URL or host so later visits from this computer can sk
 
 Each call has one deadline that includes waiting and delivery. By then, return what's ready and identify unfinished items.
 
-Calls in the same session share a download when they need the same copy. On cancellation, stop work that nobody else needs. A late result can't replace a newer copy or answer a call that didn't request it.
+Calls in the same session share a download when they need the same copy. On cancellation, stop work that nobody else needs. A late result can't replace a newer readable copy or answer a call that didn't request it.
 
 ## Safety and privacy
 
 - Connect only to public destinations. Block access to this computer and its local network, including through redirects and requests a page starts. If this prevents opening the requested page, return a safety error for that input. Explain which destination Katik blocked and omit the [failure fields](#failed-visits).
 - Leave personal profiles and logins alone. Cookies last one visit, except those needed to reuse a passed check. Reuse those only on the same host until the session ends.
 - Send each key only to its provider and keep credentials out of replies. Katik sends fetched text to an external model only for a `web_find` question.
-- Keep files private to the owner. At the session's storage limit, remove the least recently used copies and their references together. Delete session files on exit and clean up abandoned sessions on the next start.
+- Keep files private to the owner. At the session's storage limit of 256 MiB, remove the least recently used copies and their references together. Delete session files on exit and clean up abandoned sessions on the next start.
 - Keep credentials, URLs, page text and searches out of logs. Remember what worked without keeping a browsing history.
 
 ### Investigating possible mistakes
@@ -187,4 +187,6 @@ First, help callers reach more sources sooner, accounting for time spent on fail
 
 ## Out of scope
 
-Katik doesn't log in, solve CAPTCHAs, operate a page for the caller or take website screenshots. It doesn't offer country or language selection, specialized searches such as news or image search, site-specific scrapers or generated summaries. Callers can use the saved files for tasks such as regular expressions, table calculations and archive extraction.
+Katik doesn't log in, solve CAPTCHAs, operate a page for the caller or take website screenshots. It doesn't offer country or language selection, specialized searches such as news or image search, site-specific scrapers or generated summaries. It rejects URLs with a user name or password, PDFs that need a password and downloads over 256 MiB. It doesn't read what a page loads into frames or over WebSockets, notebooks older than format 4, or PNG, GIF and WebP images that arrive incomplete.
+
+Callers can use the saved files for tasks such as regular expressions, table calculations and archive extraction.
