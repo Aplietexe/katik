@@ -191,7 +191,7 @@ fn headers(request: &Request) -> Vec<(String, String)> {
         match headers.iter_mut().find(|(known, _)| known.eq_ignore_ascii_case(name)) {
             Some((_, old)) => old.clone_from(value),
             None => {
-                let known = place(name).and_then(|place| order.split_whitespace().nth(place));
+                let known = order.split_whitespace().find(|known| known.eq_ignore_ascii_case(name));
                 headers.push((known.unwrap_or(name).into(), value.clone()));
             }
         }

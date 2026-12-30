@@ -44,7 +44,7 @@ pub struct Visit<'a, F> {
 }
 
 type Failure = (Url, NoResponse);
-type Answer<'a> = Pin<Box<dyn Future<Output = (Paused, Result<Response, NoResponse>)> + Send + 'a>>;
+type Answer<'a> = Pin<Box<dyn Future<Output = (Paused, Url, Result<Response, NoResponse>)> + Send + 'a>>;
 
 /// What Katik has asked the browser and waits for.
 #[derive(Debug)]
@@ -98,7 +98,6 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
         let why = "The browser stopped while it ran the page's scripts. Open the page again to retry.";
         (address.clone(), NoResponse::Katik(why.into()))
     };
-    // A page can't guess it.
     let name = format!("_{:x}", RandomState::new().build_hasher().finish());
     let opened = open(&mut commands, &mut said, &document, &visit, &name);
     let frame = timeout_at(until, opened).await.ok().flatten().ok_or_else(stopped)?;
@@ -133,7 +132,7 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
                 }
                 Said::Other => {}
             },
-            Some((paused, response)) = page.answers.next() => page.answers(&paused, response)?,
+            Some((paused, address, response)) = page.answers.next() => page.answers(&paused, address, response)?,
             () = sleep_until(look_at.unwrap_or(until)), if look_at.is_some() => page.look(),
             () = sleep_until(until) => {
                 let silent = NoResponse::Site(Silence::Timeout { connected: true });
@@ -176,21 +175,25 @@ async fn open<F>(
 
 impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
     fn wants(&mut self, paused: Paused) {
+        let mut starts_worker = || paused.frame_id != self.frame && self.workers.insert(paused.frame_id.clone());
+        let purpose = match paused.resource {
+            Resource::Document if take(&mut self.redirected) => Purpose::Redirected,
+            Resource::Document => Purpose::Document,
+            Resource::Script if starts_worker() => Purpose::Worker,
+            Resource::Script => Purpose::Script,
+            Resource::Data => Purpose::Data,
+        };
         let navigates = paused.resource == Resource::Document;
-        let redirected = navigates && take(&mut self.redirected);
-        let starts_worker = paused.frame_id != self.frame && self.workers.insert(paused.frame_id.clone());
-        let request = request(&paused, &self.rendered.document.address, starts_worker);
-        if navigates && !redirected && request.is_some() {
+        let request = request(&paused, &self.rendered.document.address, purpose);
+        if purpose == Purpose::Document && request.is_some() {
             self.departures += 1;
         }
         match request {
-            Some(mut request) if !navigates || self.departures <= DEPARTURES => {
-                if redirected {
-                    request.purpose = Purpose::Redirected;
-                }
+            Some(request) if !navigates || self.departures <= DEPARTURES => {
                 let Visit { http, who, until, .. } = self.visit;
                 self.leaving += usize::from(navigates);
-                self.answers.push(Box::pin(async move { (paused, http.send(who, request, until).await) }));
+                let address = request.url.clone();
+                self.answers.push(Box::pin(async move { (paused, address, http.send(who, request, until).await) }));
             }
             // Without an answer, the browser stays on the page. So does Chrome if it doesn't know the scheme.
             _ if navigates => {}
@@ -198,11 +201,14 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
         }
     }
 
-    fn answers(&mut self, paused: &Paused, response: Result<Response, NoResponse>) -> Result<(), Failure> {
-        let address = Url::parse(&format!("{}{}", paused.request.url, paused.request.url_fragment));
+    fn answers(
+        &mut self,
+        paused: &Paused,
+        address: Url,
+        response: Result<Response, NoResponse>,
+    ) -> Result<(), Failure> {
         if paused.resource == Resource::Document {
             self.leaving -= 1;
-            let address = address.unwrap_or_else(|_| self.rendered.document.address.clone());
             let response = response.map_err(|problem| (address.clone(), problem))?;
             if !stays(&response) {
                 self.commands.send("Fetch.fulfillRequest", answer(paused, &response));
@@ -216,7 +222,7 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
             match response {
                 Ok(response) if response.end == End::Complete => {
                     if paused.resource == Resource::Data && matches!(response.status, 401 | 403 | 429 | 451) {
-                        self.rendered.scripts.refused.extend(address.ok().map(|address| (address, response.status)));
+                        self.rendered.scripts.refused.push((address, response.status));
                     }
                     self.commands.send("Fetch.fulfillRequest", answer(paused, &response));
                     self.answered += 1;
@@ -274,23 +280,18 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
                 return true;
             }
         };
-        let now = self.since.elapsed();
-        let next = match &look {
-            // The page was leaving.
-            None => Next::Wait(MOMENT),
-            // Something arrived in the meantime, or another document is about to.
-            Some(_) if self.look_at.is_some() || self.leaving > 0 => Next::Wait(MOMENT),
-            Some(look) => self.reading.next(look, !self.answers.is_empty(), now, self.visit.until - self.since),
+        // The page was leaving, something arrived in the meantime, or another document is about to.
+        let Some(look) = look.filter(|_| self.look_at.is_none() && self.leaving == 0) else {
+            self.look_at.get_or_insert(Instant::now() + MOMENT);
+            return false;
         };
-        match (next, look) {
-            (Next::Read, Some(look)) => self.evaluate("read()", Question::Read(look)),
-            (Next::End, _) => {
+        let loading = !self.answers.is_empty();
+        match self.reading.next(&look, loading, self.since.elapsed(), self.visit.until - self.since) {
+            Next::Read => self.evaluate("read()", Question::Read(look)),
+            Next::End => {
                 self.asked = Some((self.commands.send("Network.getAllCookies", json!({})), Question::Cookies));
             }
-            (Next::Wait(time), _) => {
-                self.look_at.get_or_insert(Instant::now() + time);
-            }
-            (Next::Read, None) => {}
+            Next::Wait(time) => self.look_at = Some(Instant::now() + time),
         }
         false
     }
@@ -332,9 +333,10 @@ fn stays(response: &Response) -> bool {
 }
 
 /// The page's own request, or None if its address isn't one of the web.
-fn request(paused: &Paused, page: &Url, starts_worker: bool) -> Option<Request> {
+fn request(paused: &Paused, page: &Url, purpose: Purpose) -> Option<Request> {
     let wanted = &paused.request;
-    let url = Url::parse(&wanted.url).ok().filter(|url| matches!(url.scheme(), "http" | "https"))?;
+    let url = Url::parse(&format!("{}{}", wanted.url, wanted.url_fragment)).ok();
+    let url = url.filter(|url| matches!(url.scheme(), "http" | "https"))?;
     let mut page = page.clone();
     page.set_fragment(None);
     let mut referrer = None;
@@ -350,12 +352,6 @@ fn request(paused: &Paused, page: &Url, starts_worker: bool) -> Option<Request> 
             _ => headers.push((name.clone(), value.to_owned())),
         }
     }
-    let purpose = match paused.resource {
-        Resource::Document => Purpose::Document,
-        Resource::Script if starts_worker => Purpose::Worker,
-        Resource::Script => Purpose::Script,
-        Resource::Data => Purpose::Data,
-    };
     // Unlike Chrome, the browser names none for a worker's own file and for an `XMLHttpRequest` to another origin. The
     // second has an `Origin` that says as much.
     let referrer = referrer.or_else(|| match purpose {

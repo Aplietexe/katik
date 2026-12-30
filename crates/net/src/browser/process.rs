@@ -35,47 +35,39 @@ const ARGUMENTS: [&str; 12] = [
     "--unix-socket",
 ];
 
-/// The browser runs until this is dropped.
-#[derive(Debug)]
-pub struct Process {
-    _keeper: ChildStdin,
-}
-
-impl Process {
-    /// `socket` is an absolute path without a colon where no file exists yet.
-    pub async fn start(program: &Path, socket: &Path) -> io::Result<(Self, WebSocketStream<UnixStream>)> {
-        let mut child = Command::new("/bin/sh")
-            .args(["-c", KEEPER])
-            .arg(program)
-            .args(ARGUMENTS)
-            .arg(socket)
-            .env_clear()
-            .env("LIGHTPANDA_DISABLE_TELEMETRY", "true")
-            // A signal to Katik's group must not end the keeper before the browser.
-            .process_group(0)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let (Some(keeper), Some(messages)) = (child.stdin.take(), child.stderr.take()) else {
-            return Err(io::ErrorKind::BrokenPipe.into());
-        };
-        let process = Self { _keeper: keeper };
-        let mut messages = BufReader::new(messages);
-        let mut line = String::new();
-        while !line.contains("server running") {
-            line.clear();
-            if messages.read_line(&mut line).await? == 0 {
-                return Err(io::ErrorKind::UnexpectedEof.into());
-            }
+/// Starts a browser that runs until the first part of the result is dropped. `socket` is an absolute path without a
+/// colon where no file exists yet.
+pub async fn start(program: &Path, socket: &Path) -> io::Result<(ChildStdin, WebSocketStream<UnixStream>)> {
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", KEEPER])
+        .arg(program)
+        .args(ARGUMENTS)
+        .arg(socket)
+        .env_clear()
+        .env("LIGHTPANDA_DISABLE_TELEMETRY", "true")
+        // A signal to Katik's group must not end the keeper before the browser.
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let (Some(keeper), Some(messages)) = (child.stdin.take(), child.stderr.take()) else {
+        return Err(io::ErrorKind::BrokenPipe.into());
+    };
+    let mut messages = BufReader::new(messages);
+    let mut line = String::new();
+    while !line.contains("server running") {
+        line.clear();
+        if messages.read_line(&mut line).await? == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        // The rest can hold addresses and page text.
-        tokio::spawn(async move { copy(&mut messages, &mut sink()).await });
-        let stream = UnixStream::connect(socket).await;
-        std::fs::remove_file(socket)?;
-        let config = WebSocketConfig::default().max_message_size(None).max_frame_size(None);
-        let (stream, _) =
-            client_async_with_config("ws://localhost/", stream?, Some(config)).await.map_err(io::Error::other)?;
-        Ok((process, stream))
     }
+    // The rest can hold addresses and page text.
+    tokio::spawn(async move { copy(&mut messages, &mut sink()).await });
+    let stream = UnixStream::connect(socket).await;
+    std::fs::remove_file(socket)?;
+    let config = WebSocketConfig::default().max_message_size(None).max_frame_size(None);
+    let (stream, _) =
+        client_async_with_config("ws://localhost/", stream?, Some(config)).await.map_err(io::Error::other)?;
+    Ok((keeper, stream))
 }

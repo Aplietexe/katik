@@ -16,7 +16,6 @@ use channel::Commands;
 use futures_util::{SinkExt, StreamExt};
 use katik_core::{judge::Scripts, route::Identity};
 use page::Visit;
-use process::Process;
 use serde_json::{Value, json};
 use std::{
     convert::Infallible,
@@ -76,7 +75,7 @@ impl Browser {
             return failed("Other pages kept the browser busy until time ran out.");
         };
         let socket = self.directory.join(format!("b{}.sock", self.started.fetch_add(1, Ordering::Relaxed)));
-        let (_process, stream) = match timeout_at(until, Process::start(&self.program, &socket)).await {
+        let (_keeper, stream) = match timeout_at(until, process::start(&self.program, &socket)).await {
             Ok(Ok(started)) => started,
             Ok(Err(_)) => return failed("The browser didn't start. Run `katik doctor`."),
             Err(_) => return failed("Time ran out before the browser could run the page's scripts."),
