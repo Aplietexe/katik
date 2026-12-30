@@ -17,6 +17,7 @@ exec 2>&-
 read -r _
 kill -9 $!"#;
 
+/// Every address is blocked, so a request that Katik doesn't answer goes nowhere.
 const ARGUMENTS: [&str; 12] = [
     "serve",
     "--block-private-networks",

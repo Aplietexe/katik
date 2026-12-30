@@ -11,37 +11,22 @@ pub enum Kind {
     Label,
     Mark(&'static str),
     Code,
-    Script {
-        raised: bool,
-    },
+    Script { raised: bool },
     Link(String),
     LinkedBlocks(String),
     Block,
     Paragraph,
     Heading(usize),
-    Preformatted {
-        language: String,
-        text: String,
-        links: Vec<(String, String)>,
-    },
+    Preformatted { language: String, text: String, links: Vec<(String, String)> },
     Quote,
     List,
     Item(String),
     Term,
     Definition,
-    Table {
-        layout: bool,
-    },
+    Table { layout: bool },
     Caption,
-    Row {
-        group: Option<NodeId>,
-        header: bool,
-    },
-    Cell {
-        header: bool,
-        columns: usize,
-        rows: usize,
-    },
+    Row { group: Option<NodeId>, header: bool },
+    Cell { header: bool, columns: usize, rows: usize },
     Rule,
 }
 

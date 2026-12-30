@@ -3,6 +3,7 @@
 use if_addrs::{IfAddr, get_if_addrs};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+/// False for this computer, its networks and any address that isn't globally reachable.
 pub fn is_public(address: IpAddr) -> bool {
     let address = unwrapped(address);
     is_global(address) && !is_nearby(address)

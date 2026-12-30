@@ -17,10 +17,7 @@ enum Gap {
 
 enum Context {
     Quote,
-    Indent {
-        marker: Option<String>,
-        width: usize,
-    },
+    Indent { marker: Option<String>, width: usize },
 }
 
 struct BlockLink {
