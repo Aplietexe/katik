@@ -84,7 +84,7 @@ For a partial result, put `Incomplete` on its own line before the reference and 
 | Source | Result with `auto` |
 |---|---|
 | HTML | Markdown with full link URLs and the main content first. Links within the page keep only their text. Say if Katik moves menus to the end. Keep the original order if rearranging the page would lose text or its context. |
-| JSON | The same data, indented. |
+| JSON | The same data, indented. A file on GitHub that has several lines stays as it is. |
 | Text, code, Markdown, CSV, XML, YAML | The original text. |
 | PDF | Text by page. Suggest `image` for pages with little or no text. |
 | PNG, JPEG, GIF, WebP | The image, with its original dimensions if reduced for display. |

@@ -43,7 +43,7 @@ fn read_all(requested: &Url, document: &Document, rendered: Option<&Rendered>) -
     let content_type = response.headers.get("content-type");
     let mut kind = identify(&document.final_url, content_type, &response.body);
     let is_on_github = document.final_url.host_str() == Some(GITHUB_FILES);
-    if is_on_github && kind.kind == Kind::Json {
+    if is_on_github && kind.kind == Kind::Json && response.body.trim_ascii().contains(&b'\n') {
         // So that line numbers stay those of the file.
         kind.kind = Kind::Text;
     }
