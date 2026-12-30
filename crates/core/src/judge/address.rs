@@ -80,9 +80,18 @@ fn numbered_parameters(url: &Url) -> Vec<String> {
     numbers.map(|(name, _)| name.into_owned()).collect()
 }
 
+/// Does somebody's short link, such as `aka.ms/vscode`, lead to another site? Its name can be anything.
+fn follows_short_link(requested: &Url, address: &Url) -> bool {
+    let is_single_name = matches!(&segments(requested)[..], [name] if runs(name).count() == 1);
+    // The end of a host name. It can be the same for two sites, as in `co.uk`.
+    let site = |url: &Url| host(url).rsplit('.').take(2).map(str::to_owned).collect::<Vec<_>>();
+    is_single_name && site(requested) != site(address)
+}
+
 /// After a redirect, is the final page about something other than what was asked for?
 pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bool {
-    if address == requested || mentions_login(requested) && mentions_login(address) {
+    let is_login = mentions_login(requested) && mentions_login(address);
+    if address == requested || is_login || follows_short_link(requested, address) {
         return false;
     }
     let (from, to) = (segments(requested), segments(address));
@@ -109,8 +118,8 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
         return true;
     }
     let mentioned_in = |text: &Text| words.iter().filter(|word| text.mentions(word)).count();
-    // A long page uses many words, so its top counts by itself.
-    words.len() >= 2 && (2 * mentioned_in(&all) < words.len() || 4 * mentioned_in(&top) < words.len())
+    // A long page uses many words, so its top counts by itself for a name of several words.
+    words.len() >= 2 && 2 * mentioned_in(&all) < words.len() || words.len() >= 4 && 4 * mentioned_in(&top) < words.len()
 }
 
 /// Does the page miss most of what was searched for, or everything that its own address names?
@@ -216,7 +225,8 @@ fn codes(path: &str) -> impl Iterator<Item = String> + '_ {
 
 /// The words that a page about them would mention, apart from the name of the site.
 fn words(text: &str, url: &Url) -> HashSet<String> {
-    runs(text).filter(|run| is_word(run) && !is_in_host(run, url) && run != "html").collect()
+    let is_ending = |run: &str| matches!(run, "html" | "shtml" | "xhtml" | "aspx");
+    runs(text).filter(|run| is_word(run) && !is_in_host(run, url) && !is_ending(run)).collect()
 }
 
 fn is_in_host(run: &str, url: &Url) -> bool {
