@@ -22,14 +22,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urldefrag, urlsplit
 
-from client import Katik, stranger
+from client import Katik, fresh_session_without_keys
 from markdown import Comparison, compare
 from web import CUT, Answer, Inconclusive, Web, redirect
 
 COLLECTION = Path("/work/katik-checks")
-SAMPLE = 1500
-WHOLE = 599_000
-AT_ONCE = 24
+UNLABELED_SITES = 1500
+CUT_WHEN_SAVED_FROM = 599_000
+VISITS_AT_ONCE = 24
 type Label = dict[str, Any]
 
 
@@ -54,10 +54,14 @@ class Page:
 @dataclass(frozen=True)
 class Visit:
     page: Page
-    reason: str = ""
+    reason: str | None = None
     cause: str = ""
-    text: Comparison | None = None
-    inconclusive: str = ""
+    comparison: Comparison | None = None
+    inconclusive: str | None = None
+
+    @property
+    def called_readable(self) -> bool:
+        return self.reason is None
 
 
 def read_collection(folder: Path) -> list[Page]:
@@ -69,21 +73,22 @@ def read_collection(folder: Path) -> list[Page]:
     labelled, sites = [], dict[str, tuple[bytes, Page]]()
     for line in pages_file.open():
         found = json.loads(line)
-        if "source" not in found:
+        site_answered = "source" in found
+        if not site_answered:
             continue
         url, source = found["url"], found["source"]
         page = Page(url, found["final"], found["status"], dict(found["headers"]), source, labels.pop(url, {}))
         if page.label:
             labelled.append(page)
-        elif page.status == 200 and page.kind == "text/html" and 0 < len(source) < WHOLE:
+        elif page.status == 200 and page.kind == "text/html" and 0 < len(source) < CUT_WHEN_SAVED_FROM:
             draw = sha256(url.encode()).digest()
             sites[page.site] = min((draw, page), sites.get(page.site, (b"\xff" * 33, page)), key=lambda one: one[0])
     if labels:
         sys.exit(f"{len(labels)} labels have no page in {pages_file}, such as the one for {min(labels)}.")
-    return labelled + [page for _, page in sorted(sites.values(), key=lambda one: one[0])[:SAMPLE]]
+    return labelled + [page for _, page in sorted(sites.values(), key=lambda one: one[0])[:UNLABELED_SITES]]
 
 
-def address(url: str) -> str:
+def as_requested(url: str) -> str:
     url = urldefrag(url).url
     return url if urlsplit(url).path else f"{url}/"
 
@@ -93,14 +98,14 @@ def serve(web: Web, page: Page) -> None:
     headers = {name: value for name, value in page.headers.items() if name not in about_the_transfer}
     if page.kind:
         headers["content-type"] = f"{page.kind}; charset=utf-8"
-    web[address(page.final)] = Answer((page.source.encode(),), page.status, tuple(headers.items()), None)
-    if address(page.url) != address(page.final):
-        web[address(page.url)] = redirect(page.final)
+    web[as_requested(page.final)] = Answer((page.source.encode(),), page.status, tuple(headers.items()), None)
+    if as_requested(page.url) != as_requested(page.final):
+        web[as_requested(page.url)] = redirect(page.final)
 
 
 def visit(web: Web, versions: Path, page: Page) -> Visit:
     try:
-        with stranger(versions) as katik:
+        with fresh_session_without_keys(versions) as katik:
             return judge(web, katik, page)
     except AssertionError as surprise:
         return Visit(page, reason=f"a reply that breaks the format: {surprise}")
@@ -108,23 +113,25 @@ def visit(web: Web, versions: Path, page: Page) -> Visit:
 
 def judge(web: Web, katik: Katik, page: Page) -> Visit:
     reply = katik.open(page.url)
-    if not web.seen(address(page.final)):
+    if not web.seen(as_requested(page.final)):
         return Visit(page, inconclusive="Katik never asked for the saved page.")
     if reply.failure:
-        late = "Time ran out." if reply.failure["reason"] == "timeout" else ""
+        late = "Time ran out." if reply.failure["reason"] == "timeout" else None
         return Visit(page, reply.failure["reason"], reply.failure.get("cause", ""), inconclusive=late)
     if reply.error or reply.blocked:
         return Visit(page, reply.error or "blocked")
     is_markdown = reply.saved is not None and reply.saved.suffix == ".md" and not katik.ran_scripts(reply)
-    return Visit(page, text=compare(page.source, reply.saved.read_text()) if reply.saved and is_markdown else None)
+    return Visit(
+        page, comparison=compare(page.source, reply.saved.read_text()) if reply.saved and is_markdown else None
+    )
 
 
-def outcomes(visits: list[Visit]) -> list[str]:
+def wrong_outcomes(visits: list[Visit]) -> list[str]:
     judged = [visit for visit in visits if "readable" in visit.page.label]
     problems, accepted = [], 0
     for visit in judged:
         label = visit.page.label
-        if label["readable"] != bool(visit.reason):
+        if label["readable"] == visit.called_readable:
             continue
         truth = "readable" if label["readable"] else label["reason"]
         said = f"{visit.page.url} is {truth}, not {visit.reason or 'readable'}"
@@ -135,7 +142,7 @@ def outcomes(visits: list[Visit]) -> list[str]:
         else:
             print(f"  perhaps {said}")
     print(f"{len(judged)} pages with a label: {len(problems)} surely wrong, {accepted} accepted.")
-    failures = [visit for visit in judged if visit.reason and not visit.page.label["readable"]]
+    failures = [visit for visit in judged if not (visit.called_readable or visit.page.label["readable"])]
     for name in ("reason", "cause"):
         pairs = [(visit.page.label[name], getattr(visit, name)) for visit in failures]
         wrong = Counter(pair for pair in pairs if pair[0] != pair[1] and pair != ("scripts", "empty"))
@@ -144,14 +151,16 @@ def outcomes(visits: list[Visit]) -> list[str]:
     return problems
 
 
-def texts(visits: list[Visit]) -> list[str]:
-    compared = [(visit.page, visit.text) for visit in visits if visit.text and "accepted" not in visit.page.label]
+def damaged_texts(visits: list[Visit]) -> list[str]:
+    compared = [
+        (visit.page, visit.comparison) for visit in visits if visit.comparison and "accepted" not in visit.page.label
+    ]
     if not compared:
         msg = "No page could be compared with its Markdown."
         raise Inconclusive(msg)
-    words, missing = (sum(getattr(text, name) for _, text in compared) for name in ("words", "missing"))
+    words, missing = (sum(getattr(comparison, name) for _, comparison in compared) for name in ("words", "missing"))
     print(f"The text of {len(compared)} pages: {missing} of {words} words missing, {missing / words:.3%}.")
-    return [f"{page.url} {problem}" for page, text in compared for problem in text.problems]
+    return [f"{page.url} {problem}" for page, comparison in compared for problem in comparison.problems]
 
 
 def show(title: str, lines: Iterable[str]) -> None:
@@ -165,14 +174,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("collection", type=Path, nargs="?", default=COLLECTION)
     pages = read_collection(parser.parse_args().collection)
-    with Web() as web, ThreadPoolExecutor(AT_ONCE) as pool:
+    with Web() as web, ThreadPoolExecutor(VISITS_AT_ONCE) as pool:
         web.missing = CUT
         for page in pages:
             serve(web, page)
         visits = list(pool.map(partial(visit, web, Path(os.environ["KATIK_VERSIONS"])), pages))
     open_questions = [f"{visit.page.url} {visit.inconclusive}" for visit in visits if visit.inconclusive]
     visits = [visit for visit in visits if not visit.inconclusive]
-    wrong, damaged = outcomes(visits), texts(visits)
+    wrong, damaged = wrong_outcomes(visits), damaged_texts(visits)
     others = Counter(visit.reason or "readable" for visit in visits if not visit.page.label)
     print(f"Pages without a label: {', '.join(f'{reason} {times}' for reason, times in others.most_common())}.")
     show("Outcomes that are surely wrong", wrong)

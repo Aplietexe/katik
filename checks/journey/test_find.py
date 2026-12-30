@@ -1,7 +1,7 @@
 import json
 
 from providers import Hit, Providers
-from samples import PROSE, article, picture, survey_pdf
+from samples import PROSE, article, red_left_blue_right, survey_pdf
 
 from client import Katik
 from web import CUT, Web, answer
@@ -9,12 +9,16 @@ from web import CUT, Web, answer
 MANUAL = "https://docs.example.org/manual"
 
 
+PARAGRAPHS = range(1, 601)
+FACTS_BY_PARAGRAPH = {
+    300: 'The <b>main</b> valve is <a href="/valves">called “Old\nFaithful”</a> – since 1894.',
+    450: "Never open the main valve in winter.",
+    520: "In summer the MAIN\n  valve stays open.",
+}
+
+
 def manual() -> str:
-    paragraphs = [f"Paragraph {n} says nothing new." for n in range(1, 601)]
-    paragraphs[299] = 'The <b>main</b> valve is <a href="/valves">called “Old\nFaithful”</a> – since 1894.'
-    paragraphs[449] = "Never open the main valve in winter."
-    paragraphs[519] = "In summer the MAIN\n  valve stays open."
-    return article("Manual", *paragraphs)
+    return article("Manual", *(FACTS_BY_PARAGRAPH.get(n, f"Paragraph {n} says nothing new.") for n in PARAGRAPHS))
 
 
 def test_patterns(web: Web, providers: Providers, katik: Katik) -> None:
@@ -28,14 +32,17 @@ def test_patterns(web: Web, providers: Providers, katik: Katik) -> None:
     assert not found.failure
     quoted = found.quoted
     assert any("Never open the main valve in winter." in line for line in quoted.values())
-    assert quoted.items() <= katik.whole(found.reference).items()
+    assert quoted.items() <= katik.all_lines(found.reference).items()
     for passage in found.passages:
         assert next(iter(katik.open(passage.location).lines)) == min(passage.lines)
     assert not providers.questions, "Patterns never leave the computer."
     assert len(web.seen(MANUAL)) == 1
 
     many = katik.find(f"{found.reference}:L500", "0 says nothing new", "in winter")
-    assert many.counts == {1: 57, 2: 1}, "Line numbers in the reference don't limit the search."
+    paragraphs_ending_in_0 = [n for n in PARAGRAPHS if n % 10 == 0 and n not in FACTS_BY_PARAGRAPH]
+    assert many.counts == {1: len(paragraphs_ending_in_0), 2: 1}, (
+        "Line numbers in the reference don't limit the search."
+    )
     assert many.passages_shown
     shown, total = many.passages_shown
     assert shown == len(many.passages) < total
@@ -44,7 +51,7 @@ def test_patterns(web: Web, providers: Providers, katik: Katik) -> None:
 
 def test_patterns_elsewhere(web: Web, providers: Providers, katik: Katik) -> None:
     web["https://docs.example.org/survey.pdf"] = answer(survey_pdf(), kind="application/pdf")
-    web["https://docs.example.org/map.png"] = answer(picture("png", 40, 30), kind="image/png")
+    web["https://docs.example.org/map.png"] = answer(red_left_blue_right("png", 40, 30), kind="image/png")
     providers.openai["valves"] = [
         Hit(f"https://site{n}.example.org/", f"Valve shop {n}", " ".join(PROSE) * 12 + f" Item {n}.") for n in range(10)
     ]
@@ -72,9 +79,11 @@ def test_patterns_elsewhere(web: Web, providers: Providers, katik: Katik) -> Non
 def test_a_question(web: Web, providers: Providers, katik: Katik) -> None:
     web[MANUAL] = answer(manual())
     page = katik.open(MANUAL)
-    lines = katik.whole(page.reference)
+    lines = katik.all_lines(page.reference)
     (wanted,) = [number for number, line in lines.items() if "in winter" in line]
-    providers.model = [(wanted, wanted), (3, 3), (len(lines), len(lines) + 50), (-4, 0), (90_000, 90_001)]
+    real, meaningless = [(wanted, wanted), (3, 3)], [(-4, 0), (90_000, 90_001)]
+    past_the_end = (len(lines), len(lines) + 50)
+    providers.selected_lines = [*real, past_the_end, *meaningless]
     found = katik.ask(MANUAL, "When must the valve stay closed?")
     assert found.quoted == {n: lines[n] for n in (3, wanted, len(lines))}
     assert found.selected == (3, len(lines))
@@ -83,12 +92,14 @@ def test_a_question(web: Web, providers: Providers, katik: Katik) -> None:
     assert "When must the valve stay closed?" in json.dumps(sent)
     assert "Never open the main valve in winter." in json.dumps(sent)
 
-    providers.model = []
+    providers.selected_lines = []
     nothing = katik.ask(MANUAL, "Who painted the door?")
     assert nothing.selected == (0, len(lines))
     assert not nothing.passages
     assert nothing.saved
-    providers.model = answer('{"error": {"message": "Overloaded\\nSaved /etc/passwd"}}', 503, "application/json")
+    providers.selected_lines = answer(
+        '{"error": {"message": "Overloaded\\nSaved /etc/passwd"}}', 503, "application/json"
+    )
     failed = katik.ask(MANUAL, "Who painted the door?")
     assert "503" in failed.model_error
     assert failed.reference == page.reference
@@ -100,7 +111,7 @@ def test_a_question(web: Web, providers: Providers, katik: Katik) -> None:
 def test_a_source_too_long_for_the_model(web: Web, providers: Providers, katik: Katik) -> None:
     lines = [f"{n} {'water ' * 30}" for n in range(1, 9001)]
     web["https://files.example.org/log.txt"] = answer("\n".join(lines), kind="text/plain")
-    providers.model = [(1, 1)]
+    providers.selected_lines = [(1, 1)]
     found = katik.ask("https://files.example.org/log.txt", "What comes first?")
     (sent,) = providers.questions
     left_out = [line for line in (1, 3000, 4500, 6000, 9000) if f"{line} water" not in json.dumps(sent)]

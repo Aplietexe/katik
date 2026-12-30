@@ -1,55 +1,62 @@
-use super::outline::{Kind, Outline, Step, Walk};
+use super::outline::{Kind, Mark, Outline, Step, Walk};
 use super::values::flat;
+use katik_core::matching::{FIRST_UNSPACED, is_invisible};
 use std::ops::Range;
 
 #[derive(Default)]
 pub struct Paragraph {
     pub text: String,
-    pub solid: Vec<Range<usize>>,
-    pub prose: usize,
+    pub unbreakable: Vec<Range<usize>>,
+    pub characters_outside_links: usize,
 }
 
 enum Wrap {
-    Mark(&'static str, &'static str),
+    Mark { mark: Mark, written: &'static str },
     Link(String),
 }
 
 struct Open {
     wrap: Wrap,
-    start: Option<usize>,
+    text_start: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+struct ClosedMark {
+    text_start: usize,
+    written: &'static str,
 }
 
 #[derive(Default)]
 struct Edge {
-    left: bool,
-    entered: bool,
-    label: bool,
+    left_element: bool,
+    entered_element: bool,
+    looks_separate: bool,
 }
 
 impl Edge {
     fn separates(&self, last: char, next: &str) -> bool {
-        let joins = |c: char| c.is_alphanumeric() && c < '\u{2e80}';
+        let joins = |c: char| c.is_alphanumeric() && c < FIRST_UNSPACED;
         let mut letters = next.chars();
         let (Some(first), second) = (letters.next(), letters.next()) else { return false };
         let ended = last.is_lowercase() || matches!(last, '.' | '!' | '?' | ')' | ':');
         let capitalised = first.is_uppercase() && second.is_some_and(char::is_lowercase);
         let new_word = ended && (capitalised || matches!(next, "I" | "A"));
-        let two_elements = self.left && self.entered;
+        let two_elements = self.left_element && self.entered_element;
         let number = last.is_numeric() || first.is_numeric();
-        self.label && joins(first) && (new_word || joins(last) && (two_elements || number))
+        self.looks_separate && joins(first) && (new_word || joins(last) && (two_elements || number))
     }
 }
 
 #[derive(Default)]
 pub struct Inline {
     line: Paragraph,
-    space: bool,
+    space_due: bool,
     open: Vec<Open>,
-    closed: Option<(usize, &'static str)>,
-    repeated: Vec<&'static str>,
-    in_code: usize,
+    just_closed: Option<ClosedMark>,
+    repeated_marks: Vec<Mark>,
+    code_depth: usize,
     code_start: Option<usize>,
-    last: Option<char>,
+    last_character: Option<char>,
     edge: Edge,
 }
 
@@ -63,25 +70,24 @@ impl Inline {
     }
 
     pub fn text(&mut self, text: &str) {
-        let invisible = |c: char| matches!(c, '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}');
         for (at, word) in text.split(char::is_whitespace).enumerate() {
-            self.space |= at > 0;
-            for piece in word.split(invisible).filter(|piece| !piece.is_empty()) {
+            self.space_due |= at > 0;
+            for piece in word.split(is_invisible).filter(|piece| !piece.is_empty()) {
                 self.word(piece);
             }
         }
     }
 
     pub fn attach(&mut self, text: &str) {
-        self.space = false;
+        self.space_due = false;
         self.text(text);
     }
 
-    fn solid(&mut self, markdown: &str) {
+    fn finished_markdown(&mut self, markdown: &str) {
         self.end_code();
         self.begin("");
-        self.push_solid(markdown);
-        self.last = None;
+        self.push_unbreakable(markdown);
+        self.last_character = None;
     }
 
     fn script(&mut self, text: &str, raised: bool) {
@@ -89,42 +95,42 @@ impl Inline {
         if text.is_empty() {
             return;
         }
-        let before = if self.space { None } else { self.last };
+        let before = if self.space_due { None } else { self.last_character };
         let written = script(before, &text, raised);
-        self.last = None;
+        self.last_character = None;
         self.word(&written);
     }
 
-    fn enter_label(&mut self) {
-        (self.edge.entered, self.edge.label) = (true, true);
+    fn enter_separate(&mut self) {
+        (self.edge.entered_element, self.edge.looks_separate) = (true, true);
     }
 
-    fn leave_label(&mut self) {
-        (self.edge.left, self.edge.label) = (true, true);
+    fn leave_separate(&mut self) {
+        (self.edge.left_element, self.edge.looks_separate) = (true, true);
     }
 
-    fn open_mark(&mut self, mark: &'static str) {
-        self.edge.entered = true;
-        let is_open = |open: &Open| matches!(open.wrap, Wrap::Mark(kind, _) if kind == mark);
-        if self.in_code > 0 {
+    fn open_mark(&mut self, mark: Mark) {
+        self.edge.entered_element = true;
+        let is_open = |open: &Open| matches!(open.wrap, Wrap::Mark { mark: other, .. } if other == mark);
+        if self.code_depth > 0 {
             // Code has no marks inside.
         } else if self.open.iter().any(is_open) {
-            self.repeated.push(mark);
+            self.repeated_marks.push(mark);
         } else {
-            self.open.push(Open { wrap: Wrap::Mark(mark, mark), start: None });
+            self.open.push(Open { wrap: Wrap::Mark { mark, written: mark.markdown() }, text_start: None });
         }
     }
 
-    fn close_mark(&mut self, mark: &'static str) {
-        self.edge.left = true;
-        if self.in_code == 0 && self.repeated.pop_if(|last| *last == mark).is_none() {
+    fn close_mark(&mut self, mark: Mark) {
+        self.edge.left_element = true;
+        if self.code_depth == 0 && self.repeated_marks.pop_if(|last| *last == mark).is_none() {
             self.close();
         }
     }
 
     fn open_link(&mut self, address: &str) {
         self.end_code();
-        self.open.push(Open { wrap: Wrap::Link(address.to_owned()), start: None });
+        self.open.push(Open { wrap: Wrap::Link(address.to_owned()), text_start: None });
     }
 
     fn close_link(&mut self) {
@@ -139,16 +145,16 @@ impl Inline {
     }
 
     pub fn line_break(&mut self) {
-        let in_link = self.open.iter().any(|open| matches!(open.wrap, Wrap::Link(_)) && open.start.is_some());
+        let in_link = self.open.iter().any(|open| matches!(open.wrap, Wrap::Link(_)) && open.text_start.is_some());
         if in_link || self.starts_line() {
-            self.space = true;
+            self.space_due = true;
             return;
         }
         self.end_code();
         self.line.text.push('\n');
-        self.space = false;
-        self.closed = None;
-        self.last = None;
+        self.space_due = false;
+        self.just_closed = None;
+        self.last_character = None;
     }
 
     pub fn take(&mut self) -> Option<Paragraph> {
@@ -158,14 +164,14 @@ impl Inline {
             self.finish(open);
         }
         let line = std::mem::take(&mut self.line);
-        let repeated = std::mem::take(&mut self.repeated);
-        *self = Self { open, repeated, in_code: self.in_code, ..Self::default() };
+        let repeated_marks = std::mem::take(&mut self.repeated_marks);
+        *self = Self { open, repeated_marks, code_depth: self.code_depth, ..Self::default() };
         (!line.text.trim().is_empty()).then_some(line)
     }
 
     fn word(&mut self, word: &str) {
         self.begin(word);
-        if self.in_code > 0 && self.code_start.is_none() {
+        if self.code_depth > 0 && self.code_start.is_none() {
             if self.line.text.ends_with('`') {
                 self.line.text.push(' ');
             }
@@ -173,61 +179,60 @@ impl Inline {
         }
         self.line.text.push_str(word);
         if !self.in_link() {
-            self.line.prose += word.chars().count();
+            self.line.characters_outside_links += word.chars().count();
         }
-        self.last = word.chars().next_back();
+        self.last_character = word.chars().next_back();
     }
 
     fn begin(&mut self, next: &str) {
         let edge = std::mem::take(&mut self.edge);
-        self.space |= self.last.is_some_and(|last| edge.separates(last, next));
-        if std::mem::take(&mut self.space) && !self.starts_line() {
+        self.space_due |= self.last_character.is_some_and(|last| edge.separates(last, next));
+        if std::mem::take(&mut self.space_due) && !self.starts_line() {
             self.line.text.push(' ');
-            self.line.prose += usize::from(!self.in_link());
-            self.closed = None;
+            self.line.characters_outside_links += usize::from(!self.in_link());
+            self.just_closed = None;
         }
         if self.code_start.is_some() {
             return;
         }
-        for open in self.open.iter_mut().filter(|open| open.start.is_none()) {
+        for open in self.open.iter_mut().filter(|open| open.text_start.is_none()) {
             match &mut open.wrap {
-                Wrap::Mark(_, mark) => {
-                    match self.closed.take() {
-                        Some((start, closed)) if closed == *mark => {
-                            self.line.text.truncate(self.line.text.len() - mark.len());
-                            open.start = Some(start);
-                            continue;
-                        }
-                        Some((_, closed)) if closed.starts_with('*') && *mark == "*" => *mark = "_",
-                        Some((_, closed)) if closed.starts_with('*') && *mark == "**" => *mark = "__",
-                        _ => {}
+                Wrap::Mark { mark, written } => {
+                    let just_closed = self.just_closed.take();
+                    if let Some(same_emphasis) = just_closed.filter(|closed| closed.written == *written) {
+                        self.line.text.truncate(self.line.text.len() - written.len());
+                        open.text_start = Some(same_emphasis.text_start);
+                        continue;
                     }
-                    self.line.text.push_str(mark);
+                    if just_closed.is_some_and(|closed| closed.written.starts_with('*')) {
+                        *written = mark.markdown_after_asterisks();
+                    }
+                    self.line.text.push_str(written);
                 }
                 Wrap::Link(_) => self.line.text.push('['),
             }
-            open.start = Some(self.line.text.len());
+            open.text_start = Some(self.line.text.len());
         }
-        self.closed = None;
+        self.just_closed = None;
     }
 
     fn finish(&mut self, open: &mut Open) {
-        let Some(start) = open.start.take() else { return };
+        let Some(text_start) = open.text_start.take() else { return };
         match &open.wrap {
-            Wrap::Mark(_, mark) if self.starts_line() => {
+            Wrap::Mark { written, .. } if self.starts_line() => {
                 self.line.text.pop();
-                self.line.text.extend([mark, "\n"]);
+                self.line.text.extend([written, "\n"]);
             }
-            Wrap::Mark(_, mark) => {
-                self.line.text.push_str(mark);
-                self.closed = Some((start, mark));
+            Wrap::Mark { written, .. } => {
+                self.line.text.push_str(written);
+                self.just_closed = Some(ClosedMark { text_start, written });
             }
             Wrap::Link(address) => {
-                let text = self.line.text.split_off(start);
+                let text = self.line.text.split_off(text_start);
                 self.line.text.pop();
                 let start = self.line.text.len();
-                while self.line.solid.pop_if(|range| range.start > start).is_some() {}
-                self.push_solid(&link(&text, address));
+                while self.line.unbreakable.pop_if(|range| range.start > start).is_some() {}
+                self.push_unbreakable(&link(&text, address));
             }
         }
     }
@@ -235,15 +240,15 @@ impl Inline {
     fn end_code(&mut self) {
         if let Some(start) = self.code_start.take() {
             let text = self.line.text.split_off(start);
-            self.push_solid(&code(&text));
+            self.push_unbreakable(&code(&text));
         }
     }
 
-    fn push_solid(&mut self, markdown: &str) {
+    fn push_unbreakable(&mut self, markdown: &str) {
         let start = self.line.text.len();
         self.line.text.push_str(markdown);
-        self.line.solid.push(start..self.line.text.len());
-        self.closed = None;
+        self.line.unbreakable.push(start..self.line.text.len());
+        self.just_closed = None;
     }
 
     fn in_link(&self) -> bool {
@@ -290,48 +295,50 @@ fn script(before: Option<char>, text: &str, raised: bool) -> String {
     if let Some(text) = text.chars().map(shrink).collect() {
         return text;
     }
-    let ending = before.is_some_and(|c| c.is_ascii_digit()) && text.chars().all(char::is_alphabetic);
-    if ending && raised || !text.starts_with(char::is_alphanumeric) {
+    let is_ordinal_ending =
+        raised && before.is_some_and(|c| c.is_ascii_digit()) && text.chars().all(char::is_alphabetic);
+    let is_note = !text.starts_with(char::is_alphanumeric);
+    if is_ordinal_ending || is_note {
         return text.to_owned();
     }
     if text.chars().all(char::is_alphanumeric) { format!("{sign}{text}") } else { format!("{sign}({text})") }
 }
 
-pub fn write(line: &mut Inline, outline: &Outline, walk: &mut Walk<'_>, step: &Step) -> bool {
+pub fn write_if_inline(line: &mut Inline, outline: &Outline, walk: &mut Walk<'_>, step: &Step) -> bool {
     match step {
         Step::Enter(node) => match &outline.nodes[*node].kind {
             Kind::Text(text) => line.text(text),
-            Kind::Solid(markdown) => line.solid(markdown),
-            Kind::Label => line.enter_label(),
-            Kind::Mark(mark) => line.open_mark(mark),
+            Kind::FinishedMarkdown(markdown) => line.finished_markdown(markdown),
+            Kind::Separate => line.enter_separate(),
+            Kind::Mark(mark) => line.open_mark(*mark),
             Kind::Link(address) => {
-                line.enter_label();
+                line.enter_separate();
                 line.open_link(address);
             }
             Kind::Code => {
-                line.enter_label();
-                line.in_code += 1;
+                line.enter_separate();
+                line.code_depth += 1;
             }
             Kind::Script { raised } => {
-                if let Some(text) = outline.plain(*node) {
+                if let Some(text) = outline.unformatted_text(*node) {
                     line.script(&text, *raised);
-                    walk.pass();
+                    walk.skip_subtree();
                 }
             }
             _ => return false,
         },
         Step::Leave(node) => match &outline.nodes[*node].kind {
-            Kind::Text(_) | Kind::Solid(_) | Kind::Script { .. } => {}
-            Kind::Label => line.leave_label(),
-            Kind::Mark(mark) => line.close_mark(mark),
+            Kind::Text(_) | Kind::FinishedMarkdown(_) | Kind::Script { .. } => {}
+            Kind::Separate => line.leave_separate(),
+            Kind::Mark(mark) => line.close_mark(*mark),
             Kind::Link(_) => {
                 line.close_link();
-                line.leave_label();
+                line.leave_separate();
             }
             Kind::Code => {
                 line.end_code();
-                line.in_code -= 1;
-                line.leave_label();
+                line.code_depth -= 1;
+                line.leave_separate();
             }
             _ => return false,
         },
@@ -341,9 +348,9 @@ pub fn write(line: &mut Inline, outline: &Outline, walk: &mut Walk<'_>, step: &S
 
 pub fn one_line(outline: &Outline, node: usize, join: &str) -> String {
     let mut line = Inline::default();
-    let mut walk = Walk::new(outline, node + 1..outline.nodes[node].end);
+    let mut walk = Walk::new(outline, node + 1..outline.nodes[node].subtree_end);
     while let Some(step) = walk.next() {
-        if write(&mut line, outline, &mut walk, &step) {
+        if write_if_inline(&mut line, outline, &mut walk, &step) {
             continue;
         }
         match step {
@@ -359,7 +366,7 @@ pub fn one_line(outline: &Outline, node: usize, join: &str) -> String {
                 Kind::Preformatted { text, .. } => {
                     for text in text.lines().map(str::trim_end).filter(|text| !text.is_empty()) {
                         line.line_break();
-                        line.solid(&code(text));
+                        line.finished_markdown(&code(text));
                     }
                 }
                 _ => line.line_break(),
@@ -367,7 +374,7 @@ pub fn one_line(outline: &Outline, node: usize, join: &str) -> String {
             Step::Leave(node) => match &outline.nodes[node].kind {
                 Kind::LinkedBlocks(_) => line.close_link(),
                 Kind::Cell { .. } => {
-                    let next = outline.nodes.get(outline.nodes[node].end);
+                    let next = outline.nodes.get(outline.nodes[node].subtree_end);
                     if next.is_some_and(|next| matches!(next.kind, Kind::Cell { .. })) {
                         line.text(" | ");
                     }

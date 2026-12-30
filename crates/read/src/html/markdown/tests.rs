@@ -257,9 +257,7 @@ fn page() -> impl Strategy<Value = String> {
         let entry = (parts(inner.clone()).prop_map(inside("dt")), parts(inner.clone()).prop_map(inside("dd")));
         prop_oneof![
             6 => (tags.clone(), parts(inner.clone())).prop_map(move |(tag, parts)| match tag {
-                "code" | "pre" => ["a href=https://e.org/", "a", "button"].iter().fold(inside(tag)(parts), |html, name| {
-                    html.replace(&format!("<{name}>"), "<u>").replace(&format!("</{name}>"), "</u>")
-                }),
+                "code" | "pre" => without_links_and_buttons(inside(tag)(parts)),
                 _ => inside(tag)(parts),
             }),
             2 => parts(item.boxed()).prop_map(inside("ul")),
@@ -268,6 +266,12 @@ fn page() -> impl Strategy<Value = String> {
             1 => parts(inner).prop_map(|parts| parts.join("<br>")),
         ]
     })
+}
+
+fn without_links_and_buttons(html: String) -> String {
+    ["a href=https://e.org/", "a", "button"]
+        .iter()
+        .fold(html, |html, name| html.replace(&format!("<{name}>"), "<u>").replace(&format!("</{name}>"), "</u>"))
 }
 
 fn words(text: &str) -> Vec<String> {

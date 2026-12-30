@@ -27,66 +27,96 @@ pub struct Type {
     pub extension: String,
 }
 
-const SIGNATURES: &[(usize, &[u8], &str, &str)] = &[
-    (30, b"mimetypeapplication/epub+zip", "EPUB book", "epub"),
-    (30, b"mimetypeapplication/vnd.oasis.opendocument.text", "OpenDocument text", "odt"),
-    (30, b"mimetypeapplication/vnd.oasis.opendocument.spreadsheet", "OpenDocument spreadsheet", "ods"),
-    (30, b"mimetypeapplication/vnd.oasis.opendocument.presentation", "OpenDocument presentation", "odp"),
-    (0, b"PK\x03\x04", "ZIP archive", "zip"),
-    (0, b"PK\x05\x06", "ZIP archive", "zip"),
-    (0, b"{\\rtf", "RTF document", "rtf"),
-    (0, b"AT&TFORM", "DjVu document", "djvu"),
-    (60, b"BOOKMOBI", "Kindle book", "mobi"),
-    (0, b"\x1f\x8b", "gzip archive", "gz"),
-    (0, b"BZh?1AY&SY", "bzip2 archive", "bz2"),
-    (0, b"\xfd7zXZ\0", "XZ archive", "xz"),
-    (0, b"\x28\xb5\x2f\xfd", "Zstandard archive", "zst"),
-    (0, b"7z\xbc\xaf\x27\x1c", "7-Zip archive", "7z"),
-    (0, b"Rar!\x1a\x07", "RAR archive", "rar"),
-    (257, b"ustar", "tar archive", "tar"),
-    (0, b"MSCF\0", "Windows cabinet archive", "cab"),
-    (0, b"!<arch>\ndebian-binary", "Debian package", "deb"),
-    (0, b"\xed\xab\xee\xdb", "RPM package", "rpm"),
-    (32769, b"CD001", "Disc image", "iso"),
-    (0, b"\x7fELF", "Linux program", "elf"),
-    (0, b"MZ?\0", "Windows program", "exe"),
-    (0, b"\xcf\xfa\xed\xfe", "macOS program", "macho"),
-    (0, b"\0asm", "WebAssembly module", "wasm"),
-    (0, b"SQLite format 3\0", "SQLite database", "sqlite"),
-    (0, b"PAR1", "Parquet table", "parquet"),
-    (0, b"ID3?\0", "MP3 audio", "mp3"),
-    (0, b"fLaC\0", "FLAC audio", "flac"),
-    (0, b"OggS\0", "Ogg audio or video", "ogg"),
-    (0, b"RIFF????WAVE", "WAV audio", "wav"),
-    (0, b"MThd\0", "MIDI music", "mid"),
-    (0, b"RIFF????AVI ", "AVI video", "avi"),
-    (0, b"\x1a\x45\xdf\xa3", "WebM or Matroska video", "webm"),
-    (0, b"FLV\x01", "Flash video", "flv"),
-    (0, b"????ftypavif", "AVIF image", "avif"),
-    (0, b"????ftyphei", "HEIC image", "heic"),
-    (0, b"????ftypmif1", "HEIC image", "heic"),
-    (0, b"????ftypM4A", "M4A audio", "m4a"),
-    (0, b"????ftypqt", "QuickTime video", "mov"),
-    (0, b"????ftyp", "MP4 video", "mp4"),
-    (0, b"II*\0", "TIFF image", "tiff"),
-    (0, b"MM\0*", "TIFF image", "tiff"),
-    (0, b"BM????\0\0\0\0", "BMP image", "bmp"),
-    (0, b"\0\0\x01\0", "Windows icon", "ico"),
-    (0, b"8BPS\0", "Photoshop image", "psd"),
-    (0, b"\xff\x0a", "JPEG XL image", "jxl"),
-    (0, b"\0\0\0\x0cJXL ", "JPEG XL image", "jxl"),
-    (0, b"\0\0\0\x0cjP  ", "JPEG 2000 image", "jp2"),
-    (0, b"wOF2", "WOFF2 font", "woff2"),
-    (0, b"wOFF", "WOFF font", "woff"),
-    (0, b"OTTO\0", "OpenType font", "otf"),
-    (0, b"\0\x01\0\0\0", "TrueType font", "ttf"),
-    (0, b"ttcf\0", "TrueType font collection", "ttc"),
+const ANY_BYTE: u8 = b'?';
+
+struct Signature {
+    offset: usize,
+    pattern: &'static [u8],
+    name: &'static str,
+    extension: &'static str,
+}
+
+const SIGNATURES: &[Signature] = &[
+    Signature { offset: 30, pattern: b"mimetypeapplication/epub+zip", name: "EPUB book", extension: "epub" },
+    Signature {
+        offset: 30,
+        pattern: b"mimetypeapplication/vnd.oasis.opendocument.text",
+        name: "OpenDocument text",
+        extension: "odt",
+    },
+    Signature {
+        offset: 30,
+        pattern: b"mimetypeapplication/vnd.oasis.opendocument.spreadsheet",
+        name: "OpenDocument spreadsheet",
+        extension: "ods",
+    },
+    Signature {
+        offset: 30,
+        pattern: b"mimetypeapplication/vnd.oasis.opendocument.presentation",
+        name: "OpenDocument presentation",
+        extension: "odp",
+    },
+    Signature { offset: 0, pattern: b"PK\x03\x04", name: "ZIP archive", extension: "zip" },
+    Signature { offset: 0, pattern: b"PK\x05\x06", name: "ZIP archive", extension: "zip" },
+    Signature { offset: 0, pattern: b"{\\rtf", name: "RTF document", extension: "rtf" },
+    Signature { offset: 0, pattern: b"AT&TFORM", name: "DjVu document", extension: "djvu" },
+    Signature { offset: 60, pattern: b"BOOKMOBI", name: "Kindle book", extension: "mobi" },
+    Signature { offset: 0, pattern: b"\x1f\x8b", name: "gzip archive", extension: "gz" },
+    Signature { offset: 0, pattern: b"BZh?1AY&SY", name: "bzip2 archive", extension: "bz2" },
+    Signature { offset: 0, pattern: b"\xfd7zXZ\0", name: "XZ archive", extension: "xz" },
+    Signature { offset: 0, pattern: b"\x28\xb5\x2f\xfd", name: "Zstandard archive", extension: "zst" },
+    Signature { offset: 0, pattern: b"7z\xbc\xaf\x27\x1c", name: "7-Zip archive", extension: "7z" },
+    Signature { offset: 0, pattern: b"Rar!\x1a\x07", name: "RAR archive", extension: "rar" },
+    Signature { offset: 257, pattern: b"ustar", name: "tar archive", extension: "tar" },
+    Signature { offset: 0, pattern: b"MSCF\0", name: "Windows cabinet archive", extension: "cab" },
+    Signature { offset: 0, pattern: b"!<arch>\ndebian-binary", name: "Debian package", extension: "deb" },
+    Signature { offset: 0, pattern: b"\xed\xab\xee\xdb", name: "RPM package", extension: "rpm" },
+    Signature { offset: 32769, pattern: b"CD001", name: "Disc image", extension: "iso" },
+    Signature { offset: 0, pattern: b"\x7fELF", name: "Linux program", extension: "elf" },
+    Signature { offset: 0, pattern: b"MZ?\0", name: "Windows program", extension: "exe" },
+    Signature { offset: 0, pattern: b"\xcf\xfa\xed\xfe", name: "macOS program", extension: "macho" },
+    Signature { offset: 0, pattern: b"\0asm", name: "WebAssembly module", extension: "wasm" },
+    Signature { offset: 0, pattern: b"SQLite format 3\0", name: "SQLite database", extension: "sqlite" },
+    Signature { offset: 0, pattern: b"PAR1", name: "Parquet table", extension: "parquet" },
+    Signature { offset: 0, pattern: b"ID3?\0", name: "MP3 audio", extension: "mp3" },
+    Signature { offset: 0, pattern: b"fLaC\0", name: "FLAC audio", extension: "flac" },
+    Signature { offset: 0, pattern: b"OggS\0", name: "Ogg audio or video", extension: "ogg" },
+    Signature { offset: 0, pattern: b"RIFF????WAVE", name: "WAV audio", extension: "wav" },
+    Signature { offset: 0, pattern: b"MThd\0", name: "MIDI music", extension: "mid" },
+    Signature { offset: 0, pattern: b"RIFF????AVI ", name: "AVI video", extension: "avi" },
+    Signature { offset: 0, pattern: b"\x1a\x45\xdf\xa3", name: "WebM or Matroska video", extension: "webm" },
+    Signature { offset: 0, pattern: b"FLV\x01", name: "Flash video", extension: "flv" },
+    Signature { offset: 0, pattern: b"????ftypavif", name: "AVIF image", extension: "avif" },
+    Signature { offset: 0, pattern: b"????ftyphei", name: "HEIC image", extension: "heic" },
+    Signature { offset: 0, pattern: b"????ftypmif1", name: "HEIC image", extension: "heic" },
+    Signature { offset: 0, pattern: b"????ftypM4A", name: "M4A audio", extension: "m4a" },
+    Signature { offset: 0, pattern: b"????ftypqt", name: "QuickTime video", extension: "mov" },
+    Signature { offset: 0, pattern: b"????ftyp", name: "MP4 video", extension: "mp4" },
+    Signature { offset: 0, pattern: b"II*\0", name: "TIFF image", extension: "tiff" },
+    Signature { offset: 0, pattern: b"MM\0*", name: "TIFF image", extension: "tiff" },
+    Signature { offset: 0, pattern: b"BM????\0\0\0\0", name: "BMP image", extension: "bmp" },
+    Signature { offset: 0, pattern: b"\0\0\x01\0", name: "Windows icon", extension: "ico" },
+    Signature { offset: 0, pattern: b"8BPS\0", name: "Photoshop image", extension: "psd" },
+    Signature { offset: 0, pattern: b"\xff\x0a", name: "JPEG XL image", extension: "jxl" },
+    Signature { offset: 0, pattern: b"\0\0\0\x0cJXL ", name: "JPEG XL image", extension: "jxl" },
+    Signature { offset: 0, pattern: b"\0\0\0\x0cjP  ", name: "JPEG 2000 image", extension: "jp2" },
+    Signature { offset: 0, pattern: b"wOF2", name: "WOFF2 font", extension: "woff2" },
+    Signature { offset: 0, pattern: b"wOFF", name: "WOFF font", extension: "woff" },
+    Signature { offset: 0, pattern: b"OTTO\0", name: "OpenType font", extension: "otf" },
+    Signature { offset: 0, pattern: b"\0\x01\0\0\0", name: "TrueType font", extension: "ttf" },
+    Signature { offset: 0, pattern: b"ttcf\0", name: "TrueType font collection", extension: "ttc" },
 ];
 
-const ZIPPED: &[(&[u8], &str, &str)] = &[
-    (b"word/document", "Word document", "docx"),
-    (b"xl/workbook", "Excel spreadsheet", "xlsx"),
-    (b"ppt/presentation", "PowerPoint presentation", "pptx"),
+struct ZippedOffice {
+    listed_file: &'static [u8],
+    name: &'static str,
+    extension: &'static str,
+}
+
+const ZIPPED_OFFICE: &[ZippedOffice] = &[
+    ZippedOffice { listed_file: b"word/document", name: "Word document", extension: "docx" },
+    ZippedOffice { listed_file: b"xl/workbook", name: "Excel spreadsheet", extension: "xlsx" },
+    ZippedOffice { listed_file: b"ppt/presentation", name: "PowerPoint presentation", extension: "pptx" },
 ];
 
 const OLDER_OFFICE: &[u8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
@@ -151,12 +181,13 @@ pub fn identify(address: &Url, content_type: Option<&str>, body: &[u8]) -> Type 
             None => of(Kind::Json, "JSON", "json"),
         };
     }
-    let root = root(start);
+    let root = after_prolog(start);
     let html = match declared.as_str() {
         // Browsers show the source, and code hosts send it this way.
         "text/plain" => false,
         "text/html" | "application/xhtml+xml" => {
-            is_page(root) || !start.starts_with("<?xml") && (has_tags(start) || start.trim_end().lines().count() < 2)
+            let is_text_structured_by_lines = || !has_tags(start) && start.trim_end().lines().count() >= 2;
+            is_page(root) || !start.starts_with("<?xml") && !is_text_structured_by_lines()
         }
         "" | "application/octet-stream" | "binary/octet-stream" => {
             is_page(root) || matches!(extension.as_str(), "html" | "htm")
@@ -199,18 +230,19 @@ fn signature(body: &[u8]) -> Option<(&'static str, &'static str)> {
             Some((*name, *extension))
         });
     }
-    let matches = |start: usize, pattern: &[u8]| {
-        let bytes = body.get(start..start + pattern.len());
-        bytes.is_some_and(|bytes| bytes.iter().zip(pattern).all(|(byte, wanted)| *wanted == b'?' || byte == wanted))
+    let matches = |signature: &&Signature| {
+        let bytes = body.get(signature.offset..signature.offset + signature.pattern.len());
+        let is_wanted = |(byte, wanted): (&u8, &u8)| *wanted == ANY_BYTE || byte == wanted;
+        bytes.is_some_and(|bytes| bytes.iter().zip(signature.pattern).all(is_wanted))
     };
-    let (_, _, name, extension) = *SIGNATURES.iter().find(|(start, pattern, ..)| matches(*start, pattern))?;
-    if extension == "zip" {
+    let found = SIGNATURES.iter().find(matches)?;
+    if found.extension == "zip" {
         let contents = zip_contents(body);
-        if let Some((_, name, extension)) = ZIPPED.iter().find(|(file, ..)| find(contents, file).is_some()) {
-            return Some((name, extension));
+        if let Some(office) = ZIPPED_OFFICE.iter().find(|office| find(contents, office.listed_file).is_some()) {
+            return Some((office.name, office.extension));
         }
     }
-    Some((name, extension))
+    Some((found.name, found.extension))
 }
 
 /// The list of files at the end of a ZIP archive, or all of it if the end is missing.
@@ -226,7 +258,7 @@ fn is_binary(sample: &str) -> bool {
     sample.chars().filter(odd).count() * 20 > sample.chars().count()
 }
 
-fn root(mut text: &str) -> &str {
+fn after_prolog(mut text: &str) -> &str {
     loop {
         text = text.trim_start();
         let end = if text.starts_with("<!--") {

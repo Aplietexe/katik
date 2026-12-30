@@ -113,7 +113,10 @@ mod tests {
         RgbaImage::from_fn(width, height, |x, _| if x < width / 2 { left } else { right }).into()
     }
 
-    fn turned(orientation: u8) -> Vec<u8> {
+    const EXIF_UPRIGHT: u8 = 1;
+    const EXIF_QUARTER_TURN_RIGHT: u8 = 6;
+
+    fn exif(orientation: u8) -> Vec<u8> {
         [&b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0"[..], &[orientation, 0, 0, 0, 0, 0, 0]].concat()
     }
 
@@ -137,14 +140,15 @@ mod tests {
 
     #[test]
     fn a_large_photo_shrinks_and_stands_upright() {
-        let image = fit(&jpeg(halves(3000, 1500, RED, BLUE), turned(6))).expect("an image");
+        let image = fit(&jpeg(halves(3000, 1500, RED, BLUE), exif(EXIF_QUARTER_TURN_RIGHT))).expect("an image");
         assert_eq!(image.media_type, "image/jpeg");
         assert_eq!(image.original, Size { width: 1500, height: 3000 });
         assert_eq!(image.shown, Size { width: 1024, height: 2048 });
         let pixels = shown(&image);
         assert_eq!(pixels.dimensions(), (1024, 2048));
-        assert!(pixels[(500, 100)].0[0] > 240 && pixels[(500, 100)].0[2] < 15);
-        assert!(pixels[(500, 1900)].0[2] > 240 && pixels[(500, 1900)].0[0] < 15);
+        let (top, bottom) = (pixels[(500, 100)].0, pixels[(500, 1900)].0);
+        assert!(top[0] > 240 && top[2] < 15);
+        assert!(bottom[2] > 240 && bottom[0] < 15);
     }
 
     #[test]
@@ -157,7 +161,7 @@ mod tests {
 
     #[test]
     fn clients_never_get_a_broken_file() {
-        let photo = jpeg(halves(1000, 1000, RED, BLUE), turned(1));
+        let photo = jpeg(halves(1000, 1000, RED, BLUE), exif(EXIF_UPRIGHT));
         let cut = fit(&photo[..photo.len() / 2]).expect("the part that arrived");
         assert!(cut.bytes.ends_with(b"\xff\xd9"));
         assert!(shown(&cut)[(100, 100)].0[0] > 240);

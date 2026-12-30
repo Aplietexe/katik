@@ -2,14 +2,14 @@ use super::table;
 use dom_query::NodeId;
 use html5ever::tendril::StrTendril;
 
-pub const RUNNING: usize = 80;
+pub const MIN_RUNNING_CHARACTERS: usize = 80;
 
 pub enum Kind {
     Text(StrTendril),
-    Solid(String),
+    FinishedMarkdown(String),
     LineBreak,
-    Label,
-    Mark(&'static str),
+    Separate,
+    Mark(Mark),
     Code,
     Script { raised: bool },
     Link(String),
@@ -35,14 +35,39 @@ impl Kind {
         matches!(
             self,
             Self::Text(_)
-                | Self::Solid(_)
+                | Self::FinishedMarkdown(_)
                 | Self::LineBreak
-                | Self::Label
+                | Self::Separate
                 | Self::Mark(_)
                 | Self::Code
                 | Self::Script { .. }
                 | Self::Link(_)
         )
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    Bold,
+    Italic,
+    Strikethrough,
+}
+
+impl Mark {
+    pub fn markdown(self) -> &'static str {
+        match self {
+            Self::Bold => "**",
+            Self::Italic => "*",
+            Self::Strikethrough => "~~",
+        }
+    }
+
+    pub fn markdown_after_asterisks(self) -> &'static str {
+        match self {
+            Self::Bold => "__",
+            Self::Italic => "_",
+            Self::Strikethrough => "~~",
+        }
     }
 }
 
@@ -58,15 +83,15 @@ pub enum Region {
 
 pub struct Node {
     pub kind: Kind,
-    pub end: usize,
+    pub subtree_end: usize,
     pub region: Option<Region>,
     pub hidden: bool,
 }
 
 pub struct Outline {
     pub nodes: Vec<Node>,
-    text: Vec<usize>,
-    running: Vec<usize>,
+    text_before: Vec<usize>,
+    running_before: Vec<usize>,
 }
 
 impl Outline {
@@ -80,49 +105,49 @@ impl Outline {
         }
     }
 
-    pub fn text(&self, node: usize) -> usize {
-        self.text[self.nodes[node].end] - self.text[node]
+    pub fn characters(&self, node: usize) -> usize {
+        self.text_before[self.nodes[node].subtree_end] - self.text_before[node]
     }
 
-    pub fn running(&self, node: usize) -> usize {
-        self.running[self.nodes[node].end] - self.running[node]
+    pub fn running_characters(&self, node: usize) -> usize {
+        self.running_before[self.nodes[node].subtree_end] - self.running_before[node]
     }
 
-    pub fn has_data(&self, node: usize) -> bool {
-        (node..self.nodes[node].end)
+    pub fn has_table_or_code(&self, node: usize) -> bool {
+        (node..self.nodes[node].subtree_end)
             .any(|at| matches!(self.nodes[at].kind, Kind::Preformatted { .. }) || table::is_data(self, at))
     }
 
-    pub fn headings(&self, node: usize) -> impl Iterator<Item = usize> {
-        (node..self.nodes[node].end).filter_map(|at| match self.nodes[at].kind {
-            Kind::Heading(level) if self.text(at) > 0 => Some(level),
+    pub fn heading_levels(&self, node: usize) -> impl Iterator<Item = usize> {
+        (node..self.nodes[node].subtree_end).filter_map(|at| match self.nodes[at].kind {
+            Kind::Heading(level) if self.characters(at) > 0 => Some(level),
             _ => None,
         })
     }
 
-    pub fn is_heavy(&self, node: usize) -> bool {
-        self.nodes[node..self.nodes[node].end].iter().any(|node| {
+    pub fn overflows_a_cell(&self, node: usize) -> bool {
+        self.nodes[node..self.nodes[node].subtree_end].iter().any(|node| {
             matches!(node.kind, Kind::Preformatted { .. } | Kind::Table { .. } | Kind::Quote | Kind::Heading(1 | 2))
         })
     }
 
-    pub fn find(&self, node: usize, wanted: fn(&Kind) -> bool) -> impl Iterator<Item = usize> {
+    pub fn outermost(&self, node: usize, wanted: fn(&Kind) -> bool) -> impl Iterator<Item = usize> {
         let mut next = node + 1;
-        (next..self.nodes[node].end).filter(move |at| {
+        (next..self.nodes[node].subtree_end).filter(move |at| {
             let found = *at >= next && wanted(&self.nodes[*at].kind);
             if found {
-                next = self.nodes[*at].end;
+                next = self.nodes[*at].subtree_end;
             }
             found
         })
     }
 
-    pub fn plain(&self, node: usize) -> Option<String> {
+    pub fn unformatted_text(&self, node: usize) -> Option<String> {
         let mut plain = String::new();
-        for node in &self.nodes[node + 1..self.nodes[node].end] {
+        for node in &self.nodes[node + 1..self.nodes[node].subtree_end] {
             match &node.kind {
                 Kind::Text(text) => plain.push_str(text),
-                Kind::Label => {}
+                Kind::Separate => {}
                 _ => return None,
             }
         }
@@ -134,29 +159,29 @@ impl Outline {
         let mut blocks: Vec<usize> = Vec::new();
         let mut link_end = 0;
         for (at, node) in nodes.iter().enumerate() {
-            while blocks.pop_if(|block| nodes[*block].end <= at).is_some() {}
+            while blocks.pop_if(|block| nodes[*block].subtree_end <= at).is_some() {}
             match &node.kind {
                 Kind::Text(piece) => {
-                    text[at] = length(piece);
+                    text[at] = visible_length(piece);
                     if at >= link_end
                         && let Some(block) = blocks.last()
                     {
                         running[*block] += text[at];
                     }
                 }
-                Kind::Solid(_) => text[at] = 1,
-                Kind::Preformatted { text: lines, .. } => text[at] = length(lines),
-                Kind::Link(_) | Kind::LinkedBlocks(_) => link_end = link_end.max(node.end),
+                Kind::FinishedMarkdown(_) => text[at] = 1,
+                Kind::Preformatted { text: lines, .. } => text[at] = visible_length(lines),
+                Kind::Link(_) | Kind::LinkedBlocks(_) => link_end = link_end.max(node.subtree_end),
                 _ => {}
             }
             if !node.kind.is_inline() {
                 blocks.push(at);
             }
         }
-        for own in running.iter_mut().filter(|own| **own < RUNNING) {
+        for own in running.iter_mut().filter(|own| **own < MIN_RUNNING_CHARACTERS) {
             *own = 0;
         }
-        Self { nodes, text: sums(text), running: sums(running) }
+        Self { nodes, text_before: prefix_sums(text), running_before: prefix_sums(running) }
     }
 
     fn without_hidden_scraps(self) -> Vec<Node> {
@@ -164,20 +189,21 @@ impl Outline {
         let mut at = 0;
         while at < self.nodes.len() {
             let node = &self.nodes[at];
-            if node.hidden && self.running(at) == 0 && !self.has_data(at) {
-                dropped[at..node.end].fill(1);
-                at = node.end;
+            if node.hidden && self.running_characters(at) == 0 && !self.has_table_or_code(at) {
+                dropped[at..node.subtree_end].fill(1);
+                at = node.subtree_end;
             } else {
                 at += 1;
             }
         }
-        let dropped = sums(dropped);
-        let kept = self.nodes.into_iter().enumerate().filter(|(at, _)| dropped[*at] == dropped[at + 1]);
-        kept.map(|(_, node)| Node { end: node.end - dropped[node.end], ..node }).collect()
+        let dropped_before = prefix_sums(dropped);
+        let kept = self.nodes.into_iter().enumerate().filter(|(at, _)| dropped_before[*at] == dropped_before[at + 1]);
+        kept.map(|(_, node)| Node { subtree_end: node.subtree_end - dropped_before[node.subtree_end], ..node })
+            .collect()
     }
 }
 
-fn sums(mut counts: Vec<usize>) -> Vec<usize> {
+fn prefix_sums(mut counts: Vec<usize>) -> Vec<usize> {
     let mut sum = 0;
     for count in &mut counts {
         sum += std::mem::replace(count, sum);
@@ -188,27 +214,27 @@ fn sums(mut counts: Vec<usize>) -> Vec<usize> {
 
 fn separate_blocks(nodes: &mut [Node]) {
     let mut open: Vec<usize> = Vec::new();
-    let mut done = 0;
+    let mut known_to_hold_a_block = 0;
     for at in 0..nodes.len() {
-        while open.pop_if(|above| nodes[*above].end <= at).is_some() {}
-        done = done.min(open.len());
+        while open.pop_if(|above| nodes[*above].subtree_end <= at).is_some() {}
+        known_to_hold_a_block = known_to_hold_a_block.min(open.len());
         if !nodes[at].kind.is_inline() {
-            for above in open[done..].iter().rev() {
+            for above in open[known_to_hold_a_block..].iter().rev() {
                 let kind = &mut nodes[*above].kind;
                 match kind {
                     Kind::Link(address) => *kind = Kind::LinkedBlocks(std::mem::take(address)),
-                    Kind::Label | Kind::Code | Kind::Script { .. } => *kind = Kind::Block,
+                    Kind::Separate | Kind::Code | Kind::Script { .. } => *kind = Kind::Block,
                     Kind::Mark(_) => {}
                     _ => break,
                 }
             }
-            done = open.len();
+            known_to_hold_a_block = open.len();
         }
         open.push(at);
     }
 }
 
-fn length(text: &str) -> usize {
+fn visible_length(text: &str) -> usize {
     let mut after_space = true;
     let mut length = 0;
     for c in text.chars() {
@@ -236,9 +262,9 @@ impl<'a> Walk<'a> {
         Self { nodes: &outline.nodes, next: nodes.start, end: nodes.end, open: Vec::new() }
     }
 
-    pub fn pass(&mut self) {
+    pub fn skip_subtree(&mut self) {
         if let Some(node) = self.open.pop() {
-            self.next = self.nodes[node].end;
+            self.next = self.nodes[node].subtree_end;
         }
     }
 }
@@ -247,7 +273,7 @@ impl Iterator for Walk<'_> {
     type Item = Step;
 
     fn next(&mut self) -> Option<Step> {
-        if let Some(node) = self.open.pop_if(|node| self.nodes[*node].end <= self.next) {
+        if let Some(node) = self.open.pop_if(|node| self.nodes[*node].subtree_end <= self.next) {
             return Some(Step::Leave(node));
         }
         if self.next >= self.end {

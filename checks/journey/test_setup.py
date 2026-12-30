@@ -41,12 +41,17 @@ class Computer:
         done = subprocess.run(command, env=self.environment, cwd="/", capture_output=True, text=True, check=False)
         return done.returncode, done.stdout + done.stderr
 
-    def newer(self) -> Path:
+    def newer_build(self) -> Path:
         program = self.home / "downloads/katik"
         program.parent.mkdir(exist_ok=True)
         program.write_bytes((program if program.exists() else PROGRAM).read_bytes() + b"\n")
         program.chmod(0o755)
         return program
+
+    def make_installed_browser_outdated(self) -> None:
+        (browser,) = self.versions.glob("*/lightpanda")
+        with browser.open("ab") as file:
+            file.write(b"\n")
 
 
 def add_agent(folder: Path, name: str) -> Path:
@@ -99,7 +104,7 @@ def test_setup_and_an_update(web: Web, computer: Computer, start: Callable[..., 
 
     old = start()
     assert opens_a_page_with_scripts(old)
-    code, said = computer.run(computer.newer(), "setup")
+    code, said = computer.run(computer.newer_build(), "setup")
     assert code == 0, said
     new = start()
     assert runs(new) != runs(old)
@@ -128,11 +133,9 @@ DOWNLOADS = {
 
 def test_a_browser_that_does_not_arrive(web: Web, computer: Computer, start: Callable[..., Katik]) -> None:
     computer.run(PROGRAM, "setup")
-    (browser,) = computer.versions.glob("*/lightpanda")
-    with browser.open("ab") as file:
-        file.write(b"\n")
+    computer.make_installed_browser_outdated()
     installed = computer.command.resolve()
-    newer = computer.newer()
+    newer = computer.newer_build()
     for name, download in DOWNLOADS.items():
         web[DOWNLOAD] = download
         code, said = computer.run(newer, "setup")

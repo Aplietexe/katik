@@ -4,7 +4,7 @@ from pathlib import Path
 from providers import Providers
 from samples import article
 from test_copies import Clock
-from test_visits import SHELL, learns
+from test_visits import SHELL, eventually_starts_with
 
 from client import Katik
 from web import Web, answer
@@ -51,7 +51,9 @@ def test_what_stays_after_a_session(
     assert late.failure["reason"] == "login"
     katik.search("lock keeper")
     assert providers.asked
-    assert learns(web, katik, "https://shop.example.org", "Katik"), "Without this, there's nothing to remember."
+    assert eventually_starts_with(web, katik, "https://shop.example.org", "Katik"), (
+        "Without this, there's nothing to remember."
+    )
     katik.open(inspected.reference, format="raw")
     katik.leave()
     assert kept() == {INSPECTED, LATE_LOGIN}, "Only these two may be mistakes of Katik's."
@@ -63,4 +65,4 @@ def test_what_stays_after_a_session(
         if still:
             katik.open(katik.open(INSPECTED).reference, format="raw")
         katik.leave()
-        assert kept() == still, "They last 30 days."
+        assert kept() == still, "They last 30 days, and another look doesn't add any."

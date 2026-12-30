@@ -1,14 +1,14 @@
 use serde::de::IgnoredAny;
 
-const WIDTH: usize = 100;
-const DEEPEST: usize = 20;
+const MAX_LINE_WIDTH: usize = 100;
+const DEEPEST_INDENT: usize = 20;
 
 /// `None` if the text isn't JSON. Keeps the order of keys, repeated keys and the digits of numbers.
 pub fn indent(text: &str) -> Option<String> {
     // Reading into `IgnoredAny` doesn't recurse, so depth can't overflow the stack.
     serde_json::from_str::<IgnoredAny>(text).ok()?;
     let text = unescape(text);
-    let mut page = Page { text: String::with_capacity(text.len() + text.len() / 2), line: 0, depth: 0 };
+    let mut page = Page { text: String::with_capacity(text.len() + text.len() / 2), line_start: 0, depth: 0 };
     let mut tokens = Tokens(&text);
     while let Some(token) = tokens.next() {
         match token {
@@ -18,7 +18,7 @@ pub fn indent(text: &str) -> Option<String> {
                 if let Some(close @ ("}" | "]")) = ahead.next() {
                     page.push(close);
                     tokens = ahead;
-                } else if let Some(width) = tokens.plain_list() {
+                } else if let Some(width) = tokens.width_if_plain_list() {
                     page.fill(&mut tokens, width);
                 } else {
                     page.depth += 1;
@@ -91,11 +91,12 @@ impl<'a> Iterator for Tokens<'a> {
 }
 
 impl Tokens<'_> {
-    fn plain_list(&self) -> Option<usize> {
+    fn width_if_plain_list(&self) -> Option<usize> {
+        let closing_bracket_and_comma = 2;
         let mut width = 0;
         for token in Tokens(self.0) {
             match token {
-                "]" => return Some(width + 2),
+                "]" => return Some(width + closing_bracket_and_comma),
                 "[" | "{" | ":" => return None,
                 "," => width += 2,
                 value => width += value.len(),
@@ -107,7 +108,7 @@ impl Tokens<'_> {
 
 struct Page {
     text: String,
-    line: usize,
+    line_start: usize,
     depth: usize,
 }
 
@@ -118,23 +119,24 @@ impl Page {
 
     fn new_line(&mut self) {
         self.text.push('\n');
-        self.line = self.text.len();
-        self.text.extend(std::iter::repeat_n("  ", self.depth.min(DEEPEST)));
+        self.line_start = self.text.len();
+        self.text.extend(std::iter::repeat_n("  ", self.depth.min(DEEPEST_INDENT)));
     }
 
     fn room_for(&self, width: usize) -> bool {
-        self.text.len() - self.line + width <= WIDTH
+        self.text.len() - self.line_start + width <= MAX_LINE_WIDTH
     }
 
     fn fill(&mut self, tokens: &mut Tokens, width: usize) {
         let one_line = self.room_for(width);
+        let space_and_comma = 2;
         self.depth += 1;
         let mut first = true;
         for token in tokens {
             match token {
                 "]" => break,
                 "," => self.push(","),
-                value if one_line || !first && self.room_for(value.len() + 2) => {
+                value if one_line || !first && self.room_for(value.len() + space_and_comma) => {
                     if !first {
                         self.push(" ");
                     }
@@ -200,7 +202,8 @@ mod tests {
             for line in indented.lines() {
                 let values = format!("[{}]", line.trim_end_matches(','));
                 let values = serde_json::from_str::<Vec<IgnoredAny>>(&values).map_or(1, |values| values.len());
-                prop_assert!(line.len() <= WIDTH || values == 1, "{}", line);
+                let is_single_value = values == 1;
+                prop_assert!(line.len() <= MAX_LINE_WIDTH || is_single_value, "{}", line);
             }
         }
     }

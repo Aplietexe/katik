@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 import trustme
-from server import NAMES, SILENT, Site
+from server import ADDRESSES_BY_NAME, NEVER_ANSWERS, Site
 
-from web import furnish
+from web import set_up_network_and_etc
 
 type Send = Callable[..., list[dict]]
 type Render = Callable[..., list[dict]]
@@ -20,9 +20,12 @@ BROWSER = "/usr/local/bin/lightpanda"
 @pytest.fixture(scope="session")
 def site() -> Site:
     authority = trustme.CA()
-    furnish(authority, "".join(f"{address} {name}\n" for name, addresses in NAMES.items() for address in addresses))
-    subprocess.run(["ip", "route", "add", SILENT, "dev", "lo"], check=True)
-    return Site(authority.issue_cert(*NAMES), trustme.CA().issue_cert("untrusted.example"))
+    set_up_network_and_etc(
+        authority,
+        "".join(f"{address} {name}\n" for name, addresses in ADDRESSES_BY_NAME.items() for address in addresses),
+    )
+    subprocess.run(["ip", "route", "add", NEVER_ANSWERS, "dev", "lo"], check=True)
+    return Site(authority.issue_cert(*ADDRESSES_BY_NAME), trustme.CA().issue_cert("untrusted.example"))
 
 
 @pytest.fixture(scope="session")

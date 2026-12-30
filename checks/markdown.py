@@ -7,20 +7,24 @@ from itertools import chain, pairwise
 
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
-SILENT = set(
+TAGS_WITHOUT_TEXT = set(
     "audio canvas datalist desc head iframe input math metadata noframes object rp script select style "
     "svg template textarea title video".split()
 )
-INSIDE_A_WORD = set("b big del em font i ins mark nobr rb rt ruby s small strike strong u wbr".split())
-UNDECIDED = set("a abbr acronym bdi bdo cite code data dfn kbd label q samp span sub sup time tt var".split())
-EDGE = "\0"
-IGNORED = dict.fromkeys([*b"*~`", *range(0x80, 0xA0), 0xAD, *range(0x200B, 0x2010), 0x2060, 0xFEFF])
+TAGS_INSIDE_A_WORD = set("b big del em font i ins mark nobr rb rt ruby s small strike strong u wbr".split())
+TAGS_THAT_MAY_SPLIT_WORDS = set(
+    "a abbr acronym bdi bdo cite code data dfn kbd label q samp span sub sup time tt var".split()
+)
+MAY_SPLIT_HERE = "\0"
+INVISIBLE_OR_SYNTAX = dict.fromkeys([*b"*~`", *range(0x80, 0xA0), 0xAD, *range(0x200B, 0x2010), 0x2060, 0xFEFF])
 ADDRESS = r"\((?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))*\)"
 PICTURE = re.compile(rf"!\[(?:[^\]\\]|\\.)*\]{ADDRESS}")
 LINK = re.compile(rf"\]{ADDRESS}")
 
-
-LOST, MISSING, GLUED, MOVED = 8, 0.08, 3, 0.05
+MIN_LOST_RUN = 8
+TOLERATED_MISSING_WORDS, TOLERATED_MISSING_SHARE = 32, 0.08
+MIN_GLUED_PAIRS = 3
+TOLERATED_MOVED_VALUES, TOLERATED_MOVED_SHARE = 2, 0.05
 
 
 @dataclass(frozen=True)
@@ -38,36 +42,36 @@ def compare(source: str, markdown: str) -> Comparison:
     made = _words(_plain(markdown))
     known = set(made)
     page: list[str] = []
-    for chunk in _words("".join(_text(body))):
-        whole = chunk.replace(EDGE, "")
-        page += [whole] if whole in known else filter(None, chunk.split(EDGE))
+    for chunk in _words("".join(_visible_text(body))):
+        whole = chunk.replace(MAY_SPLIT_HERE, "")
+        page += [whole] if whole in known else filter(None, chunk.split(MAY_SPLIT_HERE))
     missing = Counter(page) - Counter(made)
-    problems = [f"lost: {' '.join(run)}" for run in _lost(page, made, missing) if len(run) >= LOST]
-    if missing.total() > max(4 * LOST, MISSING * len(page)):
-        some = ", ".join(word for word, _ in missing.most_common(LOST))
+    problems = [f"lost: {' '.join(run)}" for run in _lost_runs(page, made, missing) if len(run) >= MIN_LOST_RUN]
+    if missing.total() > max(TOLERATED_MISSING_WORDS, TOLERATED_MISSING_SHARE * len(page)):
+        some = ", ".join(word for word, _ in missing.most_common(8))
         problems.append(f"lost: {missing.total()} of {len(page)} words, such as {some}")
     glued = {a + b: f"{a} {b}" for a, b in pairwise(page) if len(a) > 2 and len(b) > 2}
-    if len(found := glued.keys() & known - set(page)) >= GLUED:
+    if len(found := glued.keys() & known - set(page)) >= MIN_GLUED_PAIRS:
         problems.append(f"glued: {', '.join(sorted(glued[word] for word in found))}")
-    return Comparison(len(page), missing.total(), [*problems, *_moved(body, markdown)])
+    return Comparison(len(page), missing.total(), [*problems, *_tables_with_moved_values(body, markdown)])
 
 
 def _words(text: str) -> list[str]:
     # Some pages show Markdown as their text.
     text = LINK.sub("] ", text)
-    text = unicodedata.normalize("NFKC", text.translate(IGNORED)).lower()
-    return re.findall(rf"[^\W_]+(?:{EDGE}+[^\W_]+)*", text)
+    text = unicodedata.normalize("NFKC", text.translate(INVISIBLE_OR_SYNTAX)).lower()
+    return re.findall(rf"[^\W_]+(?:{MAY_SPLIT_HERE}+[^\W_]+)*", text)
 
 
-def _text(node: LexborNode) -> Iterator[str]:
+def _visible_text(node: LexborNode) -> Iterator[str]:
     for child in node.iter(include_text=True):
         tag = child.tag or "-"
         if tag == "-text":
             yield child.text(deep=False)
-        elif not tag.startswith("-") and tag not in SILENT and not _hidden(child):
-            edge = "" if tag in INSIDE_A_WORD else EDGE if tag in UNDECIDED else "\n"
+        elif not tag.startswith("-") and tag not in TAGS_WITHOUT_TEXT and not _hidden(child):
+            edge = "" if tag in TAGS_INSIDE_A_WORD else MAY_SPLIT_HERE if tag in TAGS_THAT_MAY_SPLIT_WORDS else "\n"
             yield edge
-            yield from _text(child)
+            yield from _visible_text(child)
             yield edge
 
 
@@ -83,7 +87,7 @@ def _plain(markdown: str) -> str:
     return re.sub(r"\\(?=[^\w\s])", "", text).replace("^", " ")
 
 
-def _lost(page: list[str], made: list[str], missing: Counter[str]) -> list[list[str]]:
+def _lost_runs(page: list[str], made: list[str], missing: Counter[str]) -> list[list[str]]:
     together = set(zip(made, made[1:], made[2:], strict=False))
     runs: list[list[str]] = [[]]
     kept = 0
@@ -100,7 +104,7 @@ def _lost(page: list[str], made: list[str], missing: Counter[str]) -> list[list[
 type Rows = list[list[str]]
 
 
-def _moved(body: LexborNode, markdown: str) -> Iterator[str]:
+def _tables_with_moved_values(body: LexborNode, markdown: str) -> Iterator[str]:
     made = list(_pipe_tables(markdown))
     for table in body.css("table"):
         if table.css("table table, script, style, pre, select, [hidden], [style*=display]"):
@@ -110,10 +114,11 @@ def _moved(body: LexborNode, markdown: str) -> Iterator[str]:
         # A page can repeat a table with more in it.
         same = max(made, key=lambda other: (len(values & set(chain(*other))), -len(set(chain(*other)))), default=[])
         shared = values & set(chain(*same))
-        if len(shared) < 0.8 * len(values):
+        is_written_as_a_table = len(shared) >= 0.8 * len(values)
+        if not is_written_as_a_table:
             continue
-        want, got = _cells(rows, shared), _cells(same, shared)
-        if (wrong := want - got).total() > max(2, MOVED * want.total()):
+        want, got = _values_with_titles_and_labels(rows, shared), _values_with_titles_and_labels(same, shared)
+        if (wrong := want - got).total() > max(TOLERATED_MOVED_VALUES, TOLERATED_MOVED_SHARE * want.total()):
             title, label, value = next(iter(wrong))
             yield f"moved: {wrong.total()} of {want.total()} values, such as {value} ({label}, {title})"
 
@@ -129,7 +134,7 @@ def _grid(table: LexborNode) -> Rows:
             while x in grid[y]:
                 x += 1
             down, across = (_span(cell, name) for name in ("rowspan", "colspan"))
-            text = "".join(_words("".join(_text(cell)))).replace(EDGE, "")
+            text = "".join(_words("".join(_visible_text(cell)))).replace(MAY_SPLIT_HERE, "")
             for place in ((y + dy, x + dx) for dy in range(min(down, len(rows) - y)) for dx in range(across)):
                 grid[place[0]].setdefault(place[1], text)
             x += across
@@ -153,7 +158,7 @@ def _pipe_tables(markdown: str) -> Iterator[Rows]:
             table = []
 
 
-def _cells(rows: Rows, shared: set[str]) -> Counter[tuple[str, str, str]]:
+def _values_with_titles_and_labels(rows: Rows, shared: set[str]) -> Counter[tuple[str, str, str]]:
     rows = [[value if value in shared else "" for value in row] for row in rows]
     rows = [row for row in rows if len(set(filter(None, row))) > 1]
     width = max(map(len, rows), default=0)

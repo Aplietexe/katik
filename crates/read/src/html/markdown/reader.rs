@@ -1,4 +1,4 @@
-use super::outline::{Kind, Node, Outline, Region};
+use super::outline::{Kind, Mark, Node, Outline, Region};
 use super::{inline, math, values};
 use dom_query::{Element, NodeData, NodeRef};
 use html5ever::tendril::StrTendril;
@@ -31,11 +31,11 @@ pub enum Step<'a> {
 #[derive(Default)]
 pub struct Close {
     node: Option<usize>,
-    start: usize,
+    content_start: usize,
     datetime: Option<StrTendril>,
     title: Option<StrTendril>,
     abbreviation: bool,
-    label: Option<StrTendril>,
+    fallback_text: Option<StrTendril>,
     link: Option<Target>,
     list: bool,
 }
@@ -43,8 +43,8 @@ pub struct Close {
 #[derive(PartialEq)]
 enum Target {
     Page(String),
-    Here,
-    Nowhere,
+    SamePage,
+    Unopenable,
 }
 
 struct Numbers {
@@ -64,7 +64,7 @@ struct Reader<'a> {
 impl<'a> Reader<'a> {
     fn open(&mut self, kind: Kind, region: Option<Region>) -> usize {
         let at = self.nodes.len();
-        self.nodes.push(Node { kind, end: at + 1, region, hidden: false });
+        self.nodes.push(Node { kind, subtree_end: at + 1, region, hidden: false });
         at
     }
 
@@ -106,8 +106,8 @@ impl<'a> Reader<'a> {
             self.say(&address);
             return;
         }
-        let (role, region) = role(name, element);
-        match role {
+        let (treated_as, region) = treatment(name, element);
+        match treated_as {
             "math" => return math::read(node, element, &mut self.steps),
             "msup" | "msub" | "msubsup" | "mover" | "munder" | "munderover" | "mfrac" | "msqrt" | "mroot" | "mtr"
             | "mtd" => return math::parts(name, node, &mut self.steps),
@@ -118,18 +118,18 @@ impl<'a> Reader<'a> {
             "q" => return self.between("“", node, "”"),
             "rt" => return self.between("(", node, ")"),
             "pre" | "xmp" | "listing" | "plaintext" => return self.preformatted(node, element),
-            "code" | "kbd" | "samp" | "tt" if has_lines(node) => return self.preformatted(node, element),
+            "code" | "kbd" | "samp" | "tt" if has_several_lines(node) => return self.preformatted(node, element),
             "textarea" if node.text().trim().contains('\n') => return self.preformatted(node, element),
-            "textarea" => return self.label(&node.text()),
+            "textarea" => return self.say_separately(&node.text()),
             "input" => return self.input(node, element),
             "select" => return self.select(node, element),
             "img" => return self.picture(node, element),
             "iframe" | "frame" | "embed" | "object" | "video" | "audio" => return self.player(name, node, element),
             _ => {}
         }
-        let link = (role == "a").then(|| attribute("href").map_or(Target::Nowhere, |href| self.target(&href)));
+        let link = (treated_as == "a").then(|| attribute("href").map_or(Target::Unopenable, |href| self.target(&href)));
         let is_transparent = matches!(
-            role,
+            treated_as,
             "u" | "ins"
                 | "mark"
                 | "big"
@@ -147,18 +147,18 @@ impl<'a> Reader<'a> {
                 | "semantics"
                 | "mpadded"
         );
-        let kind = (!is_transparent).then(|| match role {
+        let kind = (!is_transparent).then(|| match treated_as {
             "br" => Kind::LineBreak,
             "hr" => Kind::Rule,
-            "b" | "strong" => Kind::Mark("**"),
-            "i" | "em" => Kind::Mark("*"),
-            "s" | "del" | "strike" => Kind::Mark("~~"),
+            "b" | "strong" => Kind::Mark(Mark::Bold),
+            "i" | "em" => Kind::Mark(Mark::Italic),
+            "s" | "del" | "strike" => Kind::Mark(Mark::Strikethrough),
             "sup" => Kind::Script { raised: true },
             "sub" => Kind::Script { raised: false },
             "code" | "kbd" | "samp" | "tt" => Kind::Code,
             "a" => match &link {
                 Some(Target::Page(address)) => Kind::Link(address.clone()),
-                _ => Kind::Label,
+                _ => Kind::Separate,
             },
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "heading" => Kind::Heading(level(name, element)),
             "p" | "figure" | "article" | "section" | "nav" | "header" | "footer" | "aside" | "main" | "form"
@@ -189,23 +189,23 @@ impl<'a> Reader<'a> {
             | "optgroup" | "frameset" => Kind::Block,
             "text" => {
                 self.say(" ");
-                Kind::Label
+                Kind::Separate
             }
-            _ => Kind::Label,
+            _ => Kind::Separate,
         });
-        let label = match role {
+        let fallback_text = match treated_as {
             "a" => attribute("aria-label").or_else(|| attribute("title")).or_else(|| icon_name(node)),
             _ => attribute("aria-label").filter(|_| element.attr("role").is_some_and(|role| &*role == "img")),
         };
         let close = Close {
             node: kind.map(|kind| self.open(kind, region)),
-            start: self.nodes.len(),
+            content_start: self.nodes.len(),
             datetime: attribute("datetime").filter(|_| !matches!(name, "ins" | "del")),
             title: attribute("title").filter(|_| name != "svg"),
             abbreviation: matches!(name, "abbr" | "acronym"),
-            label,
+            fallback_text,
             link,
-            list: matches!(role, "ul" | "ol" | "menu" | "dir"),
+            list: matches!(treated_as, "ul" | "ol" | "menu" | "dir"),
         };
         self.steps.push(Step::Close(close));
         self.push_children(node);
@@ -221,50 +221,65 @@ impl<'a> Reader<'a> {
         if close.list {
             self.lists.pop();
         }
-        if close.link.is_some() || close.title.is_some() || close.datetime.is_some() || close.label.is_some() {
+        if close.link.is_some() || close.title.is_some() || close.datetime.is_some() || close.fallback_text.is_some() {
             self.complete(&close);
         }
         if let Some(node) = close.node
             && node < self.nodes.len()
         {
-            self.nodes[node].end = self.nodes.len();
+            self.nodes[node].subtree_end = self.nodes.len();
         }
     }
 
     fn complete(&mut self, close: &Close) {
-        let (mut text, mut pictures) = (String::new(), false);
-        for node in &self.nodes[close.start..] {
+        let (mut text, mut has_pictures) = (String::new(), false);
+        for node in &self.nodes[close.content_start..] {
             match &node.kind {
                 Kind::Text(piece) => text.push_str(piece),
-                Kind::Solid(_) | Kind::Preformatted { .. } => pictures = true,
+                Kind::FinishedMarkdown(_) | Kind::Preformatted { .. } => has_pictures = true,
                 _ => {}
             }
         }
-        if close.link == Some(Target::Here) && !text.contains(char::is_alphanumeric) && !pictures {
-            self.nodes.truncate(close.node.unwrap_or(close.start));
-        } else if text.trim().is_empty() && !pictures {
-            match (&close.label, &close.link) {
-                (Some(label), None | Some(Target::Page(_))) => {
-                    self.nodes.truncate(close.start);
-                    self.say(label);
-                }
-                (_, Some(_)) => {
-                    self.nodes.truncate(close.node.unwrap_or(close.start));
-                    self.say(" ");
-                }
+        let is_sign = !text.contains(char::is_alphanumeric) && !has_pictures;
+        let marks_its_own_heading = close.link == Some(Target::SamePage) && is_sign;
+        let shows_nothing = text.trim().is_empty() && !has_pictures;
+        if marks_its_own_heading {
+            self.remove_element(close);
+        } else if shows_nothing {
+            match (&close.fallback_text, &close.link) {
+                (Some(fallback_text), None | Some(Target::Page(_))) => self.replace_content(close, fallback_text),
+                (_, Some(_)) => self.replace_element_with_space(close),
                 _ => {}
             }
         } else {
-            let added = match &close.title {
-                Some(title) if close.abbreviation => {
-                    let new = !text.contains(&**title) && self.explained.insert(title.clone());
-                    new.then(|| values::flat(title))
-                }
-                title => values::exact(&text, close.datetime.as_deref(), title.as_deref()),
-            };
-            if let Some(added) = added {
-                self.say(&format!(" ({added})"));
+            self.add_exact_value(close, &text);
+        }
+    }
+
+    fn remove_element(&mut self, close: &Close) {
+        self.nodes.truncate(close.node.unwrap_or(close.content_start));
+    }
+
+    fn replace_element_with_space(&mut self, close: &Close) {
+        self.remove_element(close);
+        self.say(" ");
+    }
+
+    fn replace_content(&mut self, close: &Close, text: &str) {
+        self.nodes.truncate(close.content_start);
+        self.say(text);
+    }
+
+    fn add_exact_value(&mut self, close: &Close, text: &str) {
+        let added = match &close.title {
+            Some(title) if close.abbreviation => {
+                let is_new = !text.contains(&**title) && self.explained.insert(title.clone());
+                is_new.then(|| values::flat(title))
             }
+            title => values::exact(text, close.datetime.as_deref(), title.as_deref()),
+        };
+        if let Some(added) = added {
+            self.say(&format!(" ({added})"));
         }
     }
 
@@ -294,28 +309,28 @@ impl<'a> Reader<'a> {
         let is_route = |fragment: &str| fragment.starts_with(['/', '!']);
         let href = href.trim();
         if href.strip_prefix('#').is_some_and(|fragment| !is_route(fragment)) {
-            return Target::Here;
+            return Target::SamePage;
         }
-        let Ok(url) = self.base.join(href) else { return Target::Nowhere };
+        let Ok(url) = self.base.join(href) else { return Target::Unopenable };
         if matches!(url.scheme(), "javascript" | "vbscript" | "data" | "blob" | "about") {
-            return Target::Nowhere;
+            return Target::Unopenable;
         }
         if url[..Position::AfterQuery] == self.address[..Position::AfterQuery] && !url.fragment().is_some_and(is_route)
         {
-            return Target::Here;
+            return Target::SamePage;
         }
-        Target::Page(destination(&url))
+        Target::Page(link_safe(&url))
     }
 
     fn address(&self, reference: &str) -> Option<String> {
         match self.target(reference) {
             Target::Page(address) => Some(address),
-            Target::Here | Target::Nowhere => None,
+            Target::SamePage | Target::Unopenable => None,
         }
     }
 
     fn preformatted(&mut self, node: NodeRef<'_>, element: &Element) {
-        let (text, links) = lines(node);
+        let (text, links) = text_and_links(node);
         let text = text.trim_end().trim_start_matches('\n');
         if text.is_empty() {
             return;
@@ -339,7 +354,7 @@ impl<'a> Reader<'a> {
         }
         let address = picture_address(element).and_then(|source| self.address(&source));
         let alt = values::flat(&alt).replace('[', "\\[").replace(']', "\\]");
-        self.open(Kind::Solid(address.map_or(format!("![{alt}]"), |url| format!("![{alt}]({url})"))), None);
+        self.open(Kind::FinishedMarkdown(address.map_or(format!("![{alt}]"), |url| format!("![{alt}]({url})"))), None);
     }
 
     fn player(&mut self, name: &str, node: NodeRef<'a>, element: &Element) {
@@ -353,7 +368,7 @@ impl<'a> Reader<'a> {
         {
             let title = attribute(element, "title").or_else(|| attribute(element, "aria-label"));
             let title = title.map_or_else(|| address.clone(), |title| values::flat(&title));
-            self.open_with(Kind::Block, Kind::Solid(inline::link(&title, &address)));
+            self.open_with(Kind::Block, Kind::FinishedMarkdown(inline::link(&title, &address)));
         } else if name == "object" {
             self.push_children(node);
         }
@@ -368,14 +383,14 @@ impl<'a> Reader<'a> {
         if shown.is_empty() {
             shown.extend(options.first().map(text));
         }
-        self.label(&shown.join(", "));
+        self.say_separately(&shown.join(", "));
     }
 
     fn input(&mut self, node: NodeRef<'_>, element: &Element) {
         let kind = element.attr("type").map(|kind| kind.to_ascii_lowercase()).unwrap_or_default();
         match kind.as_str() {
             "hidden" | "password" | "file" | "color" | "range" => {}
-            "image" => self.label(&element.attr("alt").unwrap_or_default()),
+            "image" => self.say_separately(&element.attr("alt").unwrap_or_default()),
             "checkbox" | "radio" => {
                 // Elsewhere it's often a switch that styles use, without anything to see.
                 let labelled = node
@@ -383,23 +398,23 @@ impl<'a> Reader<'a> {
                     .and_then(|parent| parent.node_name())
                     .is_some_and(|name| matches!(&*name, "li" | "label" | "p" | "td" | "th"));
                 if labelled {
-                    self.label(if element.has_attr("checked") { "[x]" } else { "[ ]" });
+                    self.say_separately(if element.has_attr("checked") { "[x]" } else { "[ ]" });
                 }
             }
-            _ => self.label(&element.attr("value").unwrap_or_default()),
+            _ => self.say_separately(&element.attr("value").unwrap_or_default()),
         }
     }
 
-    fn label(&mut self, text: &str) {
+    fn say_separately(&mut self, text: &str) {
         if !text.trim().is_empty() {
-            self.open_with(Kind::Label, Kind::Text(format!(" {text} ").into()));
+            self.open_with(Kind::Separate, Kind::Text(format!(" {text} ").into()));
         }
     }
 
     fn open_with(&mut self, kind: Kind, content: Kind) {
         let node = self.open(kind, None);
         self.open(content, None);
-        self.nodes[node].end = self.nodes.len();
+        self.nodes[node].subtree_end = self.nodes.len();
     }
 }
 
@@ -483,7 +498,7 @@ fn is_popup(element: &Element) -> bool {
     role || named || element.attr("popover").is_some()
 }
 
-fn role<'n>(name: &'n str, element: &Element) -> (&'n str, Option<Region>) {
+fn treatment<'n>(name: &'n str, element: &Element) -> (&'n str, Option<Region>) {
     let role = element.attr("role");
     let role = role.as_deref().unwrap_or("");
     let region = match (role, name) {
@@ -504,7 +519,7 @@ fn level(name: &str, element: &Element) -> usize {
     level.unwrap_or(2).clamp(1, 6)
 }
 
-fn destination(url: &Url) -> String {
+fn link_safe(url: &Url) -> String {
     let text = url.as_str().replace(' ', "%20").replace('<', "%3C").replace('>', "%3E");
     if inline::is_balanced(&text, '(', ')') { text } else { text.replace('(', "%28").replace(')', "%29") }
 }
@@ -533,11 +548,11 @@ fn starts_line(name: &str) -> bool {
     )
 }
 
-fn has_lines(code: NodeRef<'_>) -> bool {
+fn has_several_lines(code: NodeRef<'_>) -> bool {
     code.descendants_it().any(|node| node.node_name().is_some_and(|name| &*name == "br" || starts_line(&name)))
 }
 
-fn lines(node: NodeRef<'_>) -> (String, Vec<(String, String)>) {
+fn text_and_links(node: NodeRef<'_>) -> (String, Vec<(String, String)>) {
     enum Part<'a> {
         Visit(NodeRef<'a>),
         EndLine,

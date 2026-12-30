@@ -44,7 +44,7 @@ def survey_pdf() -> bytes:
     return file.getvalue()
 
 
-def picture(kind: str, width: int, height: int) -> bytes:
+def red_left_blue_right(kind: str, width: int, height: int) -> bytes:
     image = Image.new("RGB", (width, height), (220, 20, 20))
     image.paste((20, 20, 220), (width // 2, 0, width, height))
     file = io.BytesIO()

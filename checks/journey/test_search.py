@@ -21,7 +21,7 @@ def days_ago(days: int) -> str:
 def test_two_providers_in_one_list(web: Web, providers: Providers, katik: Katik) -> None:
     web[MILL] = answer(article("Visit the mill", "The mill opens at ten."))
     openai, brave = Gate(), Gate()
-    providers.held = {"OpenAI": openai, "Brave": brave}
+    providers.gates_by_provider = {"OpenAI": openai, "Brave": brave}
     providers.openai[QUERY] = [
         Hit(MILL, "Visit the mill", "The mill opens at ten on weekdays.", "3 days ago"),
         Hit("https://lock.example.org/", "The lock", "Boats are lifted by hand."),
@@ -85,7 +85,7 @@ def test_a_long_list_continues(web: Web, providers: Providers, katik: Katik) -> 
     assert (first, total) == (1, 20)
     assert last == len(result.hits)
     visits = len(web.requests)
-    lines = katik.whole(result.reference).values()
+    lines = katik.all_lines(result.reference).values()
     assert result.saved
     assert {f"|{line}" for line in lines} <= set(result.saved.read_text().splitlines())
     for name in (f"{letter}{n}" for letter in "ab" for n in range(10)):

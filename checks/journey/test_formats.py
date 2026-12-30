@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 from PIL import Image
-from samples import PROSE, archive, article, notebook, office_file, picture, survey_pdf
+from samples import PROSE, archive, article, notebook, office_file, red_left_blue_right, survey_pdf
 
 from client import Katik
 from web import Web, answer, redirect
@@ -140,10 +140,12 @@ def test_pdf(web: Web, katik: Katik) -> None:
         (image,) = shown.images
         assert shown.saved
         for drawn in (image, Image.open(shown.saved)):
-            part = drawn.convert("RGB").crop(
+            below_text_or_in_rectangle = drawn.convert("RGB").crop(
                 (drawn.width // 4, drawn.height // 2, drawn.width // 2, drawn.height * 3 // 4)
             )
-            assert part.getextrema() == (((255, 255),) * 3 if is_white else ((255, 255), (0, 0), (0, 0)))
+            assert below_text_or_in_rectangle.getextrema() == (
+                ((255, 255),) * 3 if is_white else ((255, 255), (0, 0), (0, 0))
+            )
     for nowhere in ("p4", "L999"):
         assert katik.open(f"{page.reference}:{nowhere}", format="image").error
     raw = katik.open(page.reference, format="raw")
@@ -154,7 +156,7 @@ def test_pdf(web: Web, katik: Katik) -> None:
 def test_pictures(web: Web, katik: Katik) -> None:
     sizes = {"png": (4000, 3000), "jpeg": (640, 480), "gif": (64, 32), "webp": (300, 200)}
     for kind, size in sizes.items():
-        web[f"https://{kind}.example.org/map"] = answer(picture(kind, *size), kind=f"image/{kind}")
+        web[f"https://{kind}.example.org/map"] = answer(red_left_blue_right(kind, *size), kind=f"image/{kind}")
     pages = katik.open_all(*(f"https://{kind}.example.org/map" for kind in sizes))
     for (kind, (width, height)), page in zip(sizes.items(), pages, strict=True):
         (image,) = page.images
@@ -166,7 +168,7 @@ def test_pictures(web: Web, katik: Katik) -> None:
         assert f"{width} x {height}" in "".join(page.notes)
         assert (shown.size == (width, height)) == ("shown at" not in "".join(page.notes))
         assert page.saved
-        assert page.saved.read_bytes() == picture(kind, width, height)
+        assert page.saved.read_bytes() == red_left_blue_right(kind, width, height)
         assert len(katik.open(page.reference, format="image").images) == 1
 
 
@@ -174,7 +176,7 @@ def test_large_pictures(web: Web, katik: Katik) -> None:
     file = io.BytesIO()
     Image.effect_noise((2000, 1800), 90).convert("RGB").save(file, "png")
     web["https://noise.example.org/map.png"] = answer(file.getvalue(), kind="image/png")
-    web["https://huge.example.org/map.png"] = answer(picture("png", 12_000, 9_000), kind="image/png")
+    web["https://huge.example.org/map.png"] = answer(red_left_blue_right("png", 12_000, 9_000), kind="image/png")
     noise, huge = katik.open_all("https://noise.example.org/map.png", "https://huge.example.org/map.png")
     assert len(noise.images) == len(huge.images) == 1, "The client checks the limit of 3 MiB."
     assert "12000 x 9000, shown at" in "".join(huge.notes)
@@ -183,7 +185,7 @@ def test_large_pictures(web: Web, katik: Katik) -> None:
 def test_damaged_files(web: Web, katik: Katik) -> None:
     files = {
         "survey.pdf": ("application/pdf", survey_pdf()[:900]),
-        "map.png": ("image/png", picture("png", 300, 200)[:200]),
+        "map.png": ("image/png", red_left_blue_right("png", 300, 200)[:200]),
         "data.json": ("application/json", b'{"flow": 3200,, "depth": }'),
     }
     for name, (kind, body) in files.items():
@@ -200,7 +202,7 @@ def test_raw_to_the_end(web: Web, katik: Katik) -> None:
     source = article("Log", *(f'<a href="/{n}">Day {n}</a>' for n in range(1, 401)))
     web["https://river.example.org/log"] = answer(source)
     page = katik.open("https://river.example.org/log", format="raw")
-    assert "raw" in page.next_words, "Line numbers differ between formats, so the caller has to keep this one."
+    assert page.next_format == "raw", "Line numbers differ between formats, so the caller has to keep this one."
     lines = dict(page.lines)
     while page.next:
         page = katik.open(page.next, format="raw", max_lines=1000)
@@ -263,7 +265,7 @@ def test_paging_to_the_end(web: Web, katik: Katik) -> None:
     assert first.range == (1, 200, 2500)
     second = katik.open(first.next, max_lines=1000)
     assert second.range == (201, max(second.lines), 2500)
-    assert first.lines | second.lines | katik.whole(second.next) == dict(enumerate(source, 1))
+    assert first.lines | second.lines | katik.all_lines(second.next) == dict(enumerate(source, 1))
     assert len(web.requests) == 1
 
 
