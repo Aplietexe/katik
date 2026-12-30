@@ -472,37 +472,44 @@ fn hides(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
 }
 
 fn is_popup(element: &Element) -> bool {
-    const WORDS: [&str; 22] = [
-        "cookie",
+    const NAMES: [&str; 17] = [
         "consent",
         "cmplz",
         "gdpr",
-        "privacy",
         "modal",
         "dialog",
         "popup",
         "popover",
         "overlay",
-        "lightbox",
         "tooltip",
-        "toast",
         "warning",
         "error",
         "alert",
         "browser",
         "newsletter",
         "subscribe",
-        "login",
         "signin",
         "banner",
     ];
     let role =
         element.attr("role").is_some_and(|role| matches!(&*role, "dialog" | "alertdialog" | "alert" | "tooltip"));
-    let named = [element.id(), element.class()].into_iter().flatten().any(|name| {
-        let name = name.to_ascii_lowercase();
-        WORDS.iter().any(|word| name.contains(word))
+    let named = [element.id(), element.class()].into_iter().flatten().any(|names| {
+        let names = with_words_apart(&names);
+        let mut words = names.split(|c: char| !c.is_alphabetic());
+        words.any(|word| word.starts_with("cookie") || NAMES.contains(&word))
     });
     role || named || element.attr("popover").is_some()
+}
+
+fn with_words_apart(names: &str) -> String {
+    let mut apart = String::new();
+    for c in names.chars() {
+        if c.is_uppercase() && apart.ends_with(char::is_lowercase) {
+            apart.push(' ');
+        }
+        apart.push(c);
+    }
+    apart.to_lowercase()
 }
 
 fn treatment<'n>(name: &'n str, element: &Element) -> (&'n str, Option<Region>) {

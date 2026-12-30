@@ -185,12 +185,11 @@ fn menus_go_to_the_end() {
 #[test]
 fn hidden_articles_stay_and_hidden_controls_go() {
     let article = "The first paragraph of an article that a script shows as soon as the page has loaded.";
-    check(&format!("Now<div hidden>{article}</div>"), &format!("Now\n\n{article}"));
+    for names in ["", "class='subscriber-only terrorism'"] {
+        check(&format!("Now<div hidden {names}>{article}</div>"), &format!("Now\n\n{article}"));
+    }
     check("Now<div style='display: none'>Copied!</div>", "Now");
-    check(
-        &format!("Now<div hidden class=cookie-notice>{article}</div><dialog id=login-dialog>{article}</dialog>"),
-        "Now",
-    );
+    check(&format!("Now<div hidden class=cookies>{article}</div><dialog id=loginDialog>{article}</dialog>"), "Now");
     check("Now<script>a</script><style>b</style><template>c</template><noscript>d</noscript>", "Now");
 }
 
