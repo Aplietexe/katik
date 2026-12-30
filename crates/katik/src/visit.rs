@@ -16,7 +16,7 @@ use katik_core::{
 };
 use katik_net::{
     browser::Browser,
-    cookies::Cookies,
+    cookies::{Cookie, Cookies},
     document::{self, Document},
     http::{Http, NoResponse},
 };
@@ -44,20 +44,10 @@ pub struct Visitor {
     browser: Browser,
     /// None if they can't be opened, which costs only speed.
     notes: Option<Arc<Notes>>,
-    hosts: Mutex<HashMap<String, Host>>,
-}
-
-#[derive(Debug)]
-struct Host {
-    turns: Arc<Semaphore>,
-    /// The cookies of a check that the browser passed as Chrome.
-    pass: Option<Cookies>,
-}
-
-impl Default for Host {
-    fn default() -> Self {
-        Self { turns: Arc::new(Semaphore::new(TURNS)), pass: None }
-    }
+    /// By host.
+    turns: Mutex<HashMap<String, Arc<Semaphore>>>,
+    /// By host, the cookies of a check that the browser passed as Chrome.
+    passes: Mutex<HashMap<String, Cookies>>,
 }
 
 pub enum Visited {
@@ -111,7 +101,16 @@ impl Visitor {
         browser: Browser,
         notes: Option<Notes>,
     ) -> Self {
-        Self { session, directory, shown, http, browser, notes: notes.map(Arc::new), hosts: Mutex::default() }
+        Self {
+            session,
+            directory,
+            shown,
+            http,
+            browser,
+            notes: notes.map(Arc::new),
+            turns: Mutex::default(),
+            passes: Mutex::default(),
+        }
     }
 
     pub fn files(&self, copy: CopyId) -> Files {
@@ -139,19 +138,19 @@ impl Visitor {
     /// Tries one method after another and returns the attempt to report, or the destination that isn't public.
     async fn reach(&self, request: &Request<'_>, until: Instant) -> (Result<Attempt, Remote>, Lesson) {
         let mut lesson = Lesson::default();
-        let host = request.url.host_str().unwrap_or_default();
-        let turns = self.host(host, |host| host.turns.clone());
+        let turns = self.turns(request.url);
         let Ok(Ok(_turn)) = tokio::time::timeout_at(until, turns.acquire()).await else {
             let failure = timeout(Stage::Connection, "Other visits to this host took all the time.");
             let finding = Finding::Failed(failure, Hope::default());
             return (Ok(Attempt { method: USUAL, address: request.url.clone(), finding, arrived: None }), lesson);
         };
-        let pass = self.host(host, |host| host.pass.clone());
+        let passes = lock(&self.passes).clone();
+        let passed = |url: &Url| url.host_str().is_some_and(|host| passes.contains_key(host));
+        let mut cookies = Cookies::default();
+        passes.values().flat_map(Cookies::all).for_each(|cookie| cookies.put(cookie.clone()));
+        let mut guests = HashMap::from([(Identity::Chrome, Guest { cookies, fetched: None })]);
         let known = self.notes.as_ref().and_then(|notes| notes.known(request.url, SystemTime::now()));
-        let (mut route, mut method) = Route::start(known, pass.is_some());
-        let passed = pass.is_some();
-        let mut guests =
-            HashMap::from([(Identity::Chrome, Guest { cookies: pass.unwrap_or_default(), fetched: None })]);
+        let (mut route, mut method) = Route::start(known, passed(request.url));
         let mut attempts: Vec<Attempt> = Vec::new();
         let reported = loop {
             let guest = guests.entry(method.identity).or_default();
@@ -159,8 +158,8 @@ impl Visitor {
                 Ok(attempt) => attempt,
                 Err(destination) => return (Err(destination), lesson),
             };
-            if passed && method == USUAL && reason(&attempt.finding) == Some(Reason::Check) {
-                self.host(host, |host| host.pass = None);
+            if method == USUAL && reason(&attempt.finding) == Some(Reason::Check) {
+                lock(&self.passes).remove(attempt.address.host_str().unwrap_or_default());
             }
             let step = match &attempt.finding {
                 // Nothing that starts now can still arrive.
@@ -192,12 +191,13 @@ impl Visitor {
             && attempt.arrived.as_ref().is_some_and(|arrived| arrived.document.response.end == End::Complete)
         {
             // With the cookies of a passed check, a plain visit says nothing about the next session.
-            if (known.is_some() || reported != USUAL) && !passed {
+            if (known.is_some() || reported != USUAL) && !passed(&attempt.address) {
                 lesson.worked = Some((request.url.clone(), reported));
             }
             if checked && reported.identity == Identity::Chrome {
-                let cookies = guests.remove(&Identity::Chrome).map(|guest| guest.cookies);
-                self.host(host, |host| host.pass = cookies);
+                let host = attempt.address.host_str().unwrap_or_default();
+                let cookies = guests.remove(&Identity::Chrome).unwrap_or_default().cookies;
+                lock(&self.passes).insert(host.to_owned(), only_for(host, &cookies));
             }
         }
         (Ok(attempt), lesson)
@@ -367,10 +367,26 @@ impl Visitor {
         }
     }
 
-    fn host<T>(&self, name: &str, act: impl FnOnce(&mut Host) -> T) -> T {
-        let mut hosts: MutexGuard<'_, _> = self.hosts.lock().unwrap_or_else(PoisonError::into_inner);
-        act(hosts.entry(name.to_owned()).or_default())
+    fn turns(&self, url: &Url) -> Arc<Semaphore> {
+        let host = url.host_str().unwrap_or_default().to_owned();
+        lock(&self.turns).entry(host).or_insert_with(|| Arc::new(Semaphore::new(TURNS))).clone()
     }
+}
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The cookies that a host gets, changed so that no other host gets them.
+fn only_for(host: &str, cookies: &Cookies) -> Cookies {
+    let mut own = Cookies::default();
+    for cookie in cookies.all() {
+        let above = || host.strip_suffix(&cookie.domain).is_some_and(|rest| rest.ends_with('.'));
+        if cookie.domain == host || cookie.subdomains && above() {
+            own.put(Cookie { domain: host.to_owned(), subdomains: false, ..cookie.clone() });
+        }
+    }
+    own
 }
 
 async fn read_pdf(saved: &mut Saved, until: Instant) {
