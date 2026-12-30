@@ -42,9 +42,9 @@ chrome)
     inside --dist loadgroup checks/chrome "$@"
     ;;
 reach)
-    # The user whose requests go through the owner's connection can't build. `./check journey` leaves the program ready.
+    # Runs on the owner's computers, which don't build the program for this.
     shift
-    checks/.venv/bin/python checks/reach.py "$@"
+    python python checks/reach.py "$@"
     ;;
 *)
     sed -n 's/^# //p' "$0" >&2

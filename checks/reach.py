@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 from client import Katik, stranger
 
 INSTALLED = Path(__file__).parent.parent / "target/installed/versions"
-PAGES = Path("/work/katik-checks/reach.txt")
+PAGES = Path.home() / ".local/share/katik-checks/reach.txt"
 # Shows the address that a site sees.
 TRACE = "https://www.cloudflare.com/cdn-cgi/trace"
 
@@ -123,7 +123,7 @@ def main() -> None:
     route = visit(INSTALLED, "new", TRACE)
     address = next((line[3:] for line in route.text.splitlines() if line.startswith("ip=")), "")
     if not address:
-        sys.exit(f"Nothing can be concluded, because {TRACE} doesn't open: {route}. Is the tunnel up?")
+        sys.exit(f"Nothing can be concluded, because {TRACE} doesn't open: {route}. Is this computer online?")
     print(f"Sites see this computer as {address}.", flush=True)
 
     out = Path(tempfile.gettempdir()) / f"reach-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.jsonl"

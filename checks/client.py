@@ -14,6 +14,7 @@ import time
 from collections.abc import Generator
 from concurrent.futures import Future, wait
 from contextlib import contextmanager
+from functools import cached_property
 from itertools import count
 from pathlib import Path
 from typing import Any, Self
@@ -121,9 +122,6 @@ class Katik:
         ).reply.result(10)
         self.notify("notifications/initialized")
         self.tools = self.request("tools/list").reply.result(10)["result"]["tools"]
-        # The program holds a lock on the directory of its session.
-        held = {file.readlink() for file in Path(f"/proc/{self.process.pid}/fd").iterdir()}
-        (self.directory,) = [path for path in held if path.parent == SESSIONS]
 
     def __enter__(self) -> Self:
         return self
@@ -226,6 +224,13 @@ class Katik:
             msg = "The program has no browser running."
             raise Inconclusive(msg)
         return found
+
+    @cached_property
+    def directory(self) -> Path:
+        """Where the session keeps its files. Only a running program tells, by the lock it holds, and only on Linux."""
+        held = {file.readlink() for file in Path(f"/proc/{self.process.pid}/fd").iterdir()}
+        (directory,) = [path for path in held if path.parent == SESSIONS]
+        return directory
 
     def files(self) -> list[Path]:
         return sorted(self.directory.iterdir())

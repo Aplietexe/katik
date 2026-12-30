@@ -35,8 +35,10 @@ def start(web: Web, home: Path) -> Iterator[Callable[..., Katik]]:
     sessions: list[Katik] = []
 
     def start(*options: str, **environment: str) -> Katik:
-        sessions.append(Katik(home, *options, **environment))
-        return sessions[-1]
+        katik = Katik(home, *options, **environment)
+        assert katik.directory.exists()
+        sessions.append(katik)
+        return katik
 
     yield start
     for katik in sessions:

@@ -45,19 +45,21 @@ Run Linux builds, lint and the checks below on Heaven with `hvn`. Follow the glo
 
 Give each worker a fork of the stopped Medium sandbox `katik-linux` and reuse it across edits. Workers check the paths they change. One agent runs the slow suites on the combined changes.
 
-Keep saved pages and research URL lists outside Git. On Heaven they live in `/work/katik-checks`.
+Keep saved pages and research URL lists outside Git. They live in `/work/katik-checks` on Heaven and in `~/.local/share/katik-checks` on WSL.
 
-For `reach`, build on the fork first. From WSL, run the check as the sandbox's `reach` user so web requests go through the owner's connection.
+Run `reach` on one of the owner's computers while it isn't on a VPN. A tunnel from Heaven adds about a second to each new connection. Of 60 pages, 47 opened directly and only 32 through the tunnel. For WSL, build the program on the fork with `./release` and copy it.
 
 ```sh
-~/code/webgrab/scripts/from-home "$sandbox" 'cd /work/katik && runuser -u reach -- ./check reach'
+mkdir -p target/installed/versions/0.1.0
+scp -F ~/.config/heaven/ssh/config "$sandbox.hvn:/work/katik/target/{ubuntu-22.04/release/katik,installed/versions/0.1.0/lightpanda}" target/installed/versions/0.1.0/
+./check reach
 ```
 
-Verify that both HTTP and browser visits use the owner's public IP. Coordinate visits to the same site across forks because they share that IP.
+Compare the address it prints with the owner's public IP. Run one sweep at a time because they all share that address.
 
 ### Release platforms
 
-Try the installed tools in all four clients on the owner's computers. Measure latency there since the tunnel adds delay. Check native DNS and IPv6 there too because the tunnel carries IPv4 TCP traffic and uses the VM's resolver.
+Try the installed tools in all four clients on the owner's computers. Measure latency there, and check native DNS and IPv6 too.
 
 - Check Ubuntu 22.04 separately because builds from newer systems can fail to start there. Confirm that Windows can launch Katik in WSL and read the files it saves.
 - On Linux and native macOS, verify that neither HTTP nor the browser can reach private destinations, including through redirects and requests a page starts. Confirm that the same listener records a known connection before trusting an empty log.
