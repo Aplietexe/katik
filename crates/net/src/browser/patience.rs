@@ -7,6 +7,8 @@ use std::time::Duration;
 pub const MOMENT: Duration = Duration::from_millis(100);
 /// How often a page that stays busy gets read.
 const READ_AGAIN: Duration = Duration::from_secs(1);
+/// When time is about to run out, so that a busy page gets read once more.
+const LAST_READ: Duration = Duration::from_millis(500);
 /// How long an accepted page may stay busy without growing. Real pages that did so were complete.
 const STILL: Duration = Duration::from_secs(2);
 
@@ -57,6 +59,11 @@ impl Reading {
         self.last.as_ref().is_some_and(|last| last.changes == look.changes)
     }
 
+    /// Whether what was read last is good enough.
+    pub fn is_good(&self) -> bool {
+        self.last.as_ref().is_some_and(|last| last.good)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.last.is_none()
     }
@@ -67,9 +74,11 @@ impl Reading {
         let working = wait.is_some_and(|wait| wait < MOMENT);
         let (read, good, grown) = self.last.as_ref().map_or_default(|last| (last.at, last.good, last.grown));
         if loading || working {
+            let last = end.saturating_sub(LAST_READ);
+            let due = if read < last { last.min(read + READ_AGAIN) } else { read + READ_AGAIN };
             return match self.shows(look) {
                 true if good && now - grown >= STILL => Next::End,
-                false if now - read >= READ_AGAIN => Next::Read,
+                false if now >= due => Next::Read,
                 _ => Next::Wait(if loading { MOMENT } else { MOMENT / 4 }),
             };
         }
@@ -119,6 +128,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_busy_page_is_read_every_second_and_shortly_before_time_runs_out() {
+        let mut reading = Reading::default();
+        let reads = (0..34).filter(|tick| {
+            let look = Look { changes: *tick, waits: vec![] };
+            let next = reading.next(&look, true, seconds(*tick), seconds(34));
+            if next == Next::Read {
+                reading.read(&look, 1000, false, seconds(*tick));
+            }
+            next == Next::Read
+        });
+        assert_eq!(reads.collect::<Vec<_>>(), [10, 20, 29]);
     }
 
     #[test]
