@@ -368,17 +368,21 @@ fn searches_that_only_scripts_can_run() {
     let manual = format!("{}<script src=/search.js></script>", article(8));
     let found = format!("{manual}<input name=search value=Ice>");
     for (search, browser, html, expected) in [
-        ("ice", None, &manual, "Empty Page, scripts"),
-        ("ice9", None, &manual, "Empty Page, scripts"),
-        ("ice", None, &found, "readable"),
+        ("search=ice", None, &manual, "Empty Page, scripts"),
+        ("q=C", None, &manual, "Empty Page, scripts"),
+        ("q=ice9", None, &manual, "Empty Page, scripts"),
+        ("search=ice", None, &found, "readable"),
+        ("s=eels", None, &manual, "Empty Page, scripts"),
         // Where a visitor comes from, and a session.
-        ("20", None, &manual, "readable"),
-        ("r", None, &manual, "readable"),
-        ("823889b656928620d2e9aa37eb4e0940", None, &manual, "readable"),
-        ("ice", Some(&RENDERED), &manual, "readable"),
-        ("eel", Some(&RENDERED), &manual, "Empty Page, scripts"),
+        ("s=r", None, &manual, "readable"),
+        ("s=20", None, &manual, "readable"),
+        ("s=823889b656928620d2e9aa37eb4e0940", None, &manual, "readable"),
+        ("q=ice", Some(&RENDERED), &manual, "readable"),
+        ("q=C", Some(&RENDERED), &manual, "readable"),
+        ("q=the+eels", Some(&RENDERED), &manual, "Empty Page, scripts"),
+        ("q=ice9", Some(&RENDERED), &manual, "Empty Page, scripts"),
     ] {
-        let address = &format!("https://ferry.example/manual/?search={search}");
+        let address = &format!("https://ferry.example/manual/?{search}");
         Visit { requested: address, address, browser, html, ..VISIT }.check(expected);
     }
 }

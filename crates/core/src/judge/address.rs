@@ -122,7 +122,7 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
     let (from, to) = (segments(requested), segments(address));
     let last = from.last().map_or("", String::as_str);
     let mut asked: Vec<String> = named(last, requested).into_iter().chain(codes(last)).collect();
-    asked.extend(searched(requested).into_iter().filter(|word| is_word(word)));
+    asked.extend(telling(searched(requested)));
     if asked.is_empty() {
         // Some names are as short as `fmt`.
         asked.extend(runs(last).filter(|run| !is_in_host(run, requested)));
@@ -181,10 +181,7 @@ pub(super) fn ignores_search(address: &Url, page: &Page) -> bool {
 
 /// Does the page miss most of what was searched for, or everything that its own address names?
 pub(super) fn is_unrelated(requested: &Url, page: &Page) -> bool {
-    let mut searched = searched(requested);
-    // Short words such as "the" are everywhere, so they count only by themselves, as in a search for `zip`.
-    let has_words = searched.iter().any(|run| is_word(run));
-    searched.retain(|run| is_word(run) || !has_words && run.is_ascii() && run.len() == 3);
+    let searched = telling(searched(requested));
     if !searched.is_empty() {
         // The title and the search field repeat every search.
         let results = Text::new([&page.text]);
@@ -201,13 +198,24 @@ pub(super) fn is_unrelated(requested: &Url, page: &Page) -> bool {
         && !codes(&segments(requested).join(" ")).any(|code| all.mentions(&code))
 }
 
-/// What a person typed into the search form of the site. The same fields can say where a visitor comes from, as in
-/// Substack's `?s=r`, or hold a session, as in `?s=823889b656928620d2e9aa37eb4e0940` on old forums.
+/// What a person typed into the search form of the site.
 fn searched(url: &Url) -> Vec<String> {
-    const FIELDS: [&str; 8] = ["q", "s", "query", "search", "keyword", "keywords", "term", "terms"];
-    let typed = url.query_pairs().filter(|(name, _)| FIELDS.contains(&&*name.to_ascii_lowercase()));
+    const FIELDS: [&str; 7] = ["q", "query", "search", "keyword", "keywords", "term", "terms"];
+    let typed = url.query_pairs().filter(|(name, value)| {
+        let name = name.to_ascii_lowercase();
+        // WordPress searches with it. On other sites it says where a visitor comes from, as in Substack's `?s=r`, or
+        // holds a session, as in `?s=823889b656928620d2e9aa37eb4e0940`.
+        FIELDS.contains(&&*name) || name == "s" && runs(value).any(|run| is_word(&run))
+    });
     let typed = typed.flat_map(|(_, value)| runs(&value).collect::<Vec<_>>());
-    typed.filter(|run| (2..32).contains(&run.chars().count()) && run.contains(char::is_alphabetic)).collect()
+    typed.filter(|run| run.contains(char::is_alphabetic)).collect()
+}
+
+/// The words of a search that a page about it uses. Short ones such as "the" are everywhere, so they count only by
+/// themselves, as in a search for `zip`, and those of one or two letters never do.
+fn telling(searched: Vec<String>) -> Vec<String> {
+    let (long, short): (Vec<_>, Vec<_>) = searched.into_iter().partition(|run| run.chars().count() >= 4);
+    if long.is_empty() { short.into_iter().filter(|run| run.is_ascii() && run.len() == 3).collect() } else { long }
 }
 
 /// Does the page give its own address as another item of the same site, with another number and another name? Or as the
@@ -327,9 +335,9 @@ impl Text {
         Self(words)
     }
 
-    /// Finds the plural of a singular and the other way round, but only the same number.
+    /// Finds the plural of a singular and the other way round, but only the same number or letter.
     fn mentions(&self, word: &str) -> bool {
-        if word.contains(|c: char| c.is_ascii_digit()) {
+        if word.len() < 3 || word.contains(|c: char| c.is_ascii_digit()) {
             return self.0.contains(&format!(" {word} "));
         }
         let length = word.chars().count().saturating_sub(2).max(4);
