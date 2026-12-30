@@ -33,6 +33,21 @@ fn labels_side_by_side_stay_apart() {
     check("<span>Ada, London</span>I agree", "Ada, London I agree");
     check("<b>un</b>likely L<span>a</span>T<span>e</span>X", "**un**likely LaTeX");
     check("<span>长</span><span>城</span>", "长城");
+    check("<span>By:</span><span>Ada K.</span><span>Lovelace</span>", "By: Ada K. Lovelace");
+}
+
+#[test]
+fn names_in_several_elements_stay_whole() {
+    let link = |name: &str| format!("<a href=/a>{name}</a>");
+    for (html, expected) in [
+        ("<i>class</i> <span>asyncio.</span><span>Task</span>", "*class* asyncio.Task"),
+        (&format!("from java.util.{}", link("Map")), "from java.util.[Map](https://example.org/a)"),
+        (&format!("Self::{}", link("Item")), "Self::[Item](https://example.org/a)"),
+        ("<code><span>google.maps</span>.<span>Map</span></code>", "`google.maps.Map`"),
+        (&format!("See this.{}", link("Next")), "See this. [Next](https://example.org/a)"),
+    ] {
+        check(html, expected);
+    }
 }
 
 #[test]

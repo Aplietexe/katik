@@ -76,6 +76,10 @@ impl Inline {
                 self.word(piece);
             }
         }
+        let no_sentence_ended = starts_name(text) || self.code_depth > 0 && text.ends_with('.');
+        if no_sentence_ended {
+            self.last_character = None;
+        }
     }
 
     pub fn attach(&mut self, text: &str) {
@@ -278,6 +282,16 @@ pub fn is_balanced(text: &str, open: char, close: char) -> bool {
         depth >= 0
     });
     closes_only_open_ones && depth == 0
+}
+
+/// Does the text end with the first part of a name, as in `asyncio.Task`, `java.util.Map` or `Self::Item`? A sentence
+/// ends after several words, an initial or a number.
+fn starts_name(text: &str) -> bool {
+    let word = text.rsplit(char::is_whitespace).next().unwrap_or_default();
+    let is_alone = word.len() == text.trim_start().len();
+    let is_part = |part: &str| part.len() > 1 && part.starts_with(|c: char| c.is_ascii_lowercase());
+    let is_name = |name: &str| (is_alone || name.contains('.')) && name.split('.').all(is_part);
+    word.ends_with("::") || word.strip_suffix('.').is_some_and(is_name)
 }
 
 fn code(text: &str) -> String {

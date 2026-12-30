@@ -28,6 +28,7 @@ EXPLAINED_NAMES = (
 # In names such as "token-line" and "CodeLines".
 LINE_CLASS = re.compile(r"\s*\S*(?:(?<![a-zA-Z])l|L)ine")
 MAY_SPLIT_HERE = "\0"
+NAME_WITH_COLONS = re.compile(rf"\b\w++(?:{MAY_SPLIT_HERE}*::{MAY_SPLIT_HERE}*\w++)+")
 INVISIBLE = dict.fromkeys([*range(0x80, 0xA0), 0xAD, *range(0x200B, 0x2010), 0x2060, 0xFEFF])
 INVISIBLE_OR_SYNTAX = INVISIBLE | dict.fromkeys(b"*~`")
 INVISIBLE_IN_CODE = INVISIBLE | dict.fromkeys([*range(9), *range(11, 32)]) | dict.fromkeys([0x0C, 0xA0], " ")
@@ -35,6 +36,8 @@ ADDRESS = r"\((?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))*\)"
 PICTURE = re.compile(rf"!\[(?:[^\]\\]|\\.)*\]{ADDRESS}")
 LINK = re.compile(rf"\]{ADDRESS}")
 INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)")
+# Such as `asyncio.Task`, which entries of a reference often have as their id.
+DOTTED_NAME = re.compile(r"[A-Za-z_]\w*(?:\.\w+)+")
 FENCED = re.compile(r"(?ms)^[ >]*(?:(?:[-+*]|\d+\.) +)*(`{3,})[^\n`]*\n(.*?)^([ >]*)\1$")
 
 MIN_LOST_RUN = 8
@@ -59,7 +62,8 @@ def compare(source: str, markdown: str) -> Comparison:
     made = _words(_plain(markdown))
     known = set(made)
     page: list[str] = []
-    for chunk in _words("".join(_visible_text(body, _between_words))):
+    text = "".join(_visible_text(body, _between_words))
+    for chunk in _words(text):
         whole = chunk.replace(MAY_SPLIT_HERE, "")
         page += [whole] if whole in known else filter(None, chunk.split(MAY_SPLIT_HERE))
     missing = Counter(page) - Counter(made)
@@ -71,6 +75,8 @@ def compare(source: str, markdown: str) -> Comparison:
     if len(found := glued.keys() & known - set(page)) >= MIN_GLUED_PAIRS:
         problems.append(f"glued: {', '.join(sorted(glued[word] for word in found))}")
     problems += _tables_with_moved_values(body, markdown)
+    if split := _split_names(body, text, markdown):
+        problems.append(f"split: {len(split)} names, such as {split[0]}")
     if lost := _lost_lines_of_code(body, markdown):
         problems.append(f"lost code: {len(lost)} lines, such as {lost[0]}")
     return Comparison(len(page), missing.total(), problems)
@@ -138,6 +144,15 @@ def _lost_runs(page: list[str], made: list[str], missing: Counter[str]) -> list[
         else:
             runs[-1].append(word)
     return runs
+
+
+def _split_names(body: LexborNode, text: str, markdown: str) -> list[str]:
+    entries = ((node.attributes.get("id") or "", node) for node in body.css("[id]"))
+    names = {name for name, entry in entries if DOTTED_NAME.fullmatch(name) and name in entry.text()}
+    names.update(name.replace(MAY_SPLIT_HERE, "") for name in NAME_WITH_COLONS.findall(text))
+    made = _plain(LINK.sub("", markdown).replace("[", "")).translate(INVISIBLE_OR_SYNTAX)
+    spaced = {name: re.sub(r"(\.|::)", r"\\\1\\s*", name) for name in names if name not in made}
+    return [name for name, pattern in spaced.items() if re.search(pattern, made)]
 
 
 def _lost_lines_of_code(body: LexborNode, markdown: str) -> list[str]:
