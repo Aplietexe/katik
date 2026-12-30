@@ -29,7 +29,12 @@ chrome)
     cargo build --quiet --package katik-net --example send
     python checks/chrome/world.py
     ;;
-pages | reach)
+reach)
+    # The user whose requests go through the owner's connection can't build. `./check journey` leaves the program ready.
+    shift
+    checks/.venv/bin/python checks/reach.py "$@"
+    ;;
+pages)
     echo "Not built yet: $1" >&2
     exit 1
     ;;
