@@ -45,12 +45,11 @@ To update, pull the repository and repeat the two install commands. Open session
 | Place | Contents |
 |---|---|
 | `~/.local/bin/katik` | A link to the installed version |
-| `~/.local/share/katik/versions` | Katik and Lightpanda |
-| `~/.local/share/katik/notes.db` | What worked for sites you visited |
+| `~/.local/share/katik` | Katik, Lightpanda and notes on what worked for sites you visited |
 | `~/.config/katik/keys.env` | Your API keys |
 | `/tmp/katik-UID` | Pages and searches of open sessions, deleted when each session ends |
 
-Only your user can read these files. The notes hold keyed hashes in place of addresses, so they don't show which sites you visited. There is an exception for pages that Katik may have judged wrongly. It keeps their URLs for up to 30 days, and you can list them.
+Only your user can read these files. The notes hold keyed hashes in place of addresses, so they don't show which sites you visited. There is an exception for pages that Katik may have judged wrongly. It keeps their URLs for 30 days and deletes them the next time it runs. You can list them.
 
 ```sh
 sqlite3 ~/.local/share/katik/notes.db 'SELECT url, why FROM suspects'
