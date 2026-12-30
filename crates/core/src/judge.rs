@@ -389,6 +389,9 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
     }
 
     let is_missing = says_missing(page, requested);
+    if is_missing && is_absent(status) {
+        return None;
+    }
     let is_short = page.unlinked_letters < MAX_NOTICE_LETTERS && page.links < MAX_NOTICE_LINKS;
     // The title of a notice doesn't name what was asked for.
     if is_short && !address::is_named_by(requested, title) {
@@ -423,9 +426,8 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         let finding = "The page only sends visitors on to another address.";
         return Some(Obstacle::new(Reason::Empty, Cause::Page, Stage::Document, finding).scripts(true));
     }
-    // Scripts can still replace a short text, unless the status says the same or they have run.
-    let says_so =
-        is_missing && is_absent(status) || arrival.browser.is_some() && page.text.lines().any(wording::says_missing);
+    // Scripts can still replace a short text, unless they have run and it says that something is missing.
+    let says_so = arrival.browser.is_some() && page.text.lines().any(wording::says_missing);
     let is_shell = page.unlinked_letters <= 15 && page.can_still_change() && !says_so;
     if (is_missing || is_absent(status)) && !is_shell {
         return None;

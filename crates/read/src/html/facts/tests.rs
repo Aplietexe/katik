@@ -444,6 +444,10 @@ fn pages_that_only_look_like_failures() {
     let akamai = [("server", "AkamaiGHost"), ("set-cookie", "_abck=A1B2C3~-1~YAAQ; Domain=.ferry.example")];
     Visit { status: 404, headers: &akamai, html: missing, ..VISIT }.check("readable");
     Visit { address: HOME, html: missing, ..VISIT }.check("readable");
+    let typed =
+        "<title>Ferry Museum</title><p>We can't find that page. If you typed its address into your browser, check
+        that it's right.</p>";
+    Visit { status: 404, html: typed, ..VISIT }.check("readable");
     check(&format!("<html style='display: none'>{}", article(14)), "readable");
     let guarded = format!("{missing}<script>window._cf_chl_opt = {{}}</script>");
     Visit { status: 404, html: &guarded, ..VISIT }.check("readable");
