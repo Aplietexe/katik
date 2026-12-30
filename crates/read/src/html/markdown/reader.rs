@@ -251,11 +251,6 @@ impl<'a> Reader<'a> {
 
     /// Adds what an element's attributes say beyond its content.
     fn complete(&mut self, close: &Close) {
-        // Longer text is neither relative nor cut, and an icon is alone.
-        const LOOK_AT: usize = 40;
-        if self.nodes.len() - close.start > LOOK_AT {
-            return;
-        }
         let (mut text, mut pictures) = (String::new(), false);
         for node in &self.nodes[close.start..] {
             match &node.kind {
@@ -563,8 +558,7 @@ fn picture_address(element: &Element) -> Option<StrTendril> {
 
 /// What an icon in a link is called.
 fn icon_name(link: NodeRef<'_>) -> Option<StrTendril> {
-    const LOOK_AT: usize = 20;
-    link.descendants_it().take(LOOK_AT).find_map(|node| {
+    link.descendants_it().find_map(|node| {
         let name = if node.has_name("title") { node.text() } else { node.attr("aria-label")? };
         (!name.trim().is_empty()).then_some(name)
     })

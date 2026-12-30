@@ -74,7 +74,8 @@ fn links_are_complete() {
     check("a<a href=/x></a> b <a href='/w_(x'>[1</a>", "a b [\\[1](https://example.org/w_%28x)");
     check("<a href=/x><h2>Title</h2><p>Text</p></a>", "## [Title](https://example.org/x)\nText");
     check("<a href=/x><p>New</p><h2>Title</h2></a>", "New\n\n## [Title](https://example.org/x)");
-    check("<a href=/x aria-label=Search><svg></svg></a>", "[Search](https://example.org/x)");
+    let icon = format!("<svg>{}<title>Search</title></svg>", "<path></path>".repeat(100));
+    check(&format!("<a href=/x>{icon}</a>"), "[Search](https://example.org/x)");
     check(
         "<img src=a.png alt='A cat'><img src=b.png><img src=data:x alt=dot>",
         "![A cat](https://example.org/dir/a.png)![dot]",
