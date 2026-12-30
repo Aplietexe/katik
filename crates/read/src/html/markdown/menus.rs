@@ -14,6 +14,7 @@ pub fn find(outline: &Outline) -> Vec<usize> {
     while at < outline.nodes.len() {
         let node = &outline.nodes[at];
         let movable = match node.region {
+            // A list inside another stays below its title.
             None if at < header_end && at >= list_end && matches!(node.kind, Kind::List) => {
                 list_end = node.end;
                 is_long_menu(outline, at)
@@ -32,7 +33,7 @@ pub fn find(outline: &Outline) -> Vec<usize> {
             Some(Region::Aside | Region::Footer) => at >= article_end,
             Some(Region::Header) => {
                 header_end = header_end.max(node.end);
-                at >= article_end.max(main_end) && !outline.has_title(at)
+                at >= article_end.max(main_end) && !outline.headings(at).any(|level| level == 1)
             }
         };
         let text = outline.text(at);
@@ -50,18 +51,8 @@ pub fn find(outline: &Outline) -> Vec<usize> {
     menus
 }
 
+/// Many links with nothing else between them.
 fn is_long_menu(outline: &Outline, list: usize) -> bool {
-    let (mut links, mut at) = (0, list + 1);
-    while at < outline.nodes[list].end {
-        match &outline.nodes[at].kind {
-            Kind::Link(_) => {
-                links += 1;
-                at = outline.nodes[at].end;
-                continue;
-            }
-            Kind::Text(text) if !text.trim().is_empty() => return false,
-            _ => at += 1,
-        }
-    }
-    links >= LONG_LIST
+    let links: Vec<usize> = outline.find(list, |kind| matches!(kind, Kind::Link(_))).collect();
+    links.len() >= LONG_LIST && links.iter().map(|link| outline.text(*link)).sum::<usize>() == outline.text(list)
 }

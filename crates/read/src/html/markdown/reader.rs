@@ -234,7 +234,12 @@ impl<'a> Reader<'a> {
             }
             "td" | "th" => {
                 let span = |name: &str| attribute(name).and_then(|value| value.trim().parse().ok()).unwrap_or(1);
-                Some(Kind::Cell { header: name == "th", columns: span("colspan"), rows: span("rowspan") })
+                let to_the_end = |rows: usize| if rows == 0 { usize::MAX } else { rows };
+                Some(Kind::Cell {
+                    header: name == "th",
+                    columns: span("colspan").max(1),
+                    rows: to_the_end(span("rowspan")),
+                })
             }
             "body" | "html" | "div" | "center" | "summary" | "legend" | "figcaption" | "hgroup" | "search"
             | "optgroup" | "frameset" => Some(Kind::Block),

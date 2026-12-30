@@ -43,7 +43,7 @@ pub enum Kind {
     },
     Caption,
     Row {
-        /// Merged cells don't reach into another group.
+        /// The part of the table it's in, such as its `tbody`.
         group: Option<NodeId>,
         header: bool,
     },
@@ -92,34 +92,11 @@ pub struct Node {
     pub hidden: bool,
 }
 
-/// Counts of everything before each node, so that the count for any subtree is one subtraction.
-#[derive(Default)]
-struct Counts(Vec<usize>);
-
-impl Counts {
-    fn new(mut each: Vec<usize>) -> Self {
-        let mut sum = 0;
-        for count in &mut each {
-            sum += std::mem::replace(count, sum);
-        }
-        each.push(sum);
-        Self(each)
-    }
-
-    fn within(&self, from: usize, to: usize) -> usize {
-        self.0[to] - self.0[from]
-    }
-}
-
 pub struct Outline {
     pub nodes: Vec<Node>,
-    text: Counts,
-    running: Counts,
-    code: Counts,
-    heavy: Counts,
-    data: Counts,
-    headings: Counts,
-    titles: Counts,
+    /// Characters of text and of running text before each node.
+    text: Vec<usize>,
+    running: Vec<usize>,
 }
 
 impl Outline {
@@ -135,48 +112,51 @@ impl Outline {
 
     /// Characters a reader sees. An image counts as one.
     pub fn text(&self, node: usize) -> usize {
-        self.text.within(node, self.nodes[node].end)
+        self.text[self.nodes[node].end] - self.text[node]
     }
 
     /// Characters of running text.
     pub fn running(&self, node: usize) -> usize {
-        self.running.within(node, self.nodes[node].end)
+        self.running[self.nodes[node].end] - self.running[node]
     }
 
     /// Holds a table with data or a block of code.
     pub fn has_data(&self, node: usize) -> bool {
-        let end = self.nodes[node].end;
-        self.data.within(node, end) + self.code.within(node, end) > 0
+        (node..self.nodes[node].end)
+            .any(|at| matches!(self.nodes[at].kind, Kind::Preformatted { .. }) || table::is_data(self, at))
     }
 
-    /// Holds a heading with text.
-    pub fn has_heading(&self, node: usize) -> bool {
-        self.headings.within(node, self.nodes[node].end) > 0
-    }
-
-    /// Holds a first-level heading with text.
-    pub fn has_title(&self, node: usize) -> bool {
-        self.titles.within(node, self.nodes[node].end) > 0
+    /// The levels of the headings with text in a node.
+    pub fn headings(&self, node: usize) -> impl Iterator<Item = usize> {
+        (node..self.nodes[node].end).filter_map(|at| match self.nodes[at].kind {
+            Kind::Heading(level) if self.text(at) > 0 => Some(level),
+            _ => None,
+        })
     }
 
     /// Holds blocks that don't fit in a table cell.
     pub fn is_heavy(&self, node: usize) -> bool {
-        self.heavy.within(node, self.nodes[node].end) > 0
+        self.nodes[node..self.nodes[node].end].iter().any(|node| {
+            matches!(node.kind, Kind::Preformatted { .. } | Kind::Table { .. } | Kind::Quote | Kind::Heading(1 | 2))
+        })
     }
 
-    pub fn is_data_table(&self, node: usize) -> bool {
-        self.data.within(node, node + 1) > 0
+    /// The outermost nodes of some kind inside a node.
+    pub fn find(&self, node: usize, wanted: fn(&Kind) -> bool) -> impl Iterator<Item = usize> {
+        let mut next = node + 1;
+        (next..self.nodes[node].end).filter(move |at| {
+            let found = *at >= next && wanted(&self.nodes[*at].kind);
+            if found {
+                next = self.nodes[*at].end;
+            }
+            found
+        })
     }
 
     /// The text of a node without any formatting inside.
     pub fn plain(&self, node: usize) -> Option<String> {
-        const MOST_PIECES: usize = 64;
-        let inside = &self.nodes[node + 1..self.nodes[node].end];
-        if inside.len() > MOST_PIECES {
-            return None;
-        }
         let mut plain = String::new();
-        for node in inside {
+        for node in &self.nodes[node + 1..self.nodes[node].end] {
             match &node.kind {
                 Kind::Text(text) => plain.push_str(text),
                 Kind::Label => {}
@@ -187,99 +167,62 @@ impl Outline {
     }
 
     fn count(nodes: Vec<Node>) -> Self {
-        struct Open {
-            node: usize,
-            end: usize,
-            own: usize,
-        }
-        let zeros = || vec![0; nodes.len()];
-        let (mut text, mut running, mut code, mut heavy) = (zeros(), zeros(), zeros(), zeros());
-        let mut open: Vec<Open> = Vec::new();
+        let (mut text, mut running) = (vec![0; nodes.len()], vec![0; nodes.len()]);
+        let mut blocks: Vec<usize> = Vec::new();
         let mut link_end = 0;
-        let mut close = |block: Open| {
-            if block.own >= RUNNING {
-                running[block.node] = block.own;
-            }
-        };
         for (at, node) in nodes.iter().enumerate() {
-            while let Some(block) = open.pop_if(|block| block.end <= at) {
-                close(block);
-            }
+            while blocks.pop_if(|block| nodes[*block].end <= at).is_some() {}
             match &node.kind {
                 Kind::Text(piece) => {
                     text[at] = length(piece);
                     if at >= link_end
-                        && let Some(block) = open.last_mut()
+                        && let Some(block) = blocks.last()
                     {
-                        block.own += text[at];
+                        running[*block] += text[at];
                     }
                 }
                 Kind::Solid(_) => text[at] = 1,
+                Kind::Preformatted { text: lines, .. } => text[at] = length(lines),
                 Kind::Link(_) | Kind::LinkedBlocks(_) => link_end = link_end.max(node.end),
-                Kind::Preformatted { text: lines, .. } => {
-                    text[at] = length(lines);
-                    code[at] = 1;
-                    heavy[at] = 1;
-                }
-                Kind::Table { .. } | Kind::Quote | Kind::Heading(1 | 2) => heavy[at] = 1,
                 _ => {}
             }
             if !node.kind.is_inline() {
-                open.push(Open { node: at, end: node.end, own: 0 });
+                blocks.push(at);
             }
         }
-        open.into_iter().for_each(close);
-        let mut outline = Self {
-            text: Counts::new(text),
-            running: Counts::new(running),
-            code: Counts::new(code),
-            heavy: Counts::new(heavy),
-            data: Counts::default(),
-            headings: Counts::default(),
-            titles: Counts::default(),
-            nodes,
-        };
-        let count = |found: &dyn Fn(usize) -> bool| {
-            Counts::new((0..outline.nodes.len()).map(|at| usize::from(found(at))).collect())
-        };
-        let level = |at: usize| match outline.nodes[at].kind {
-            Kind::Heading(level) if outline.text(at) > 0 => Some(level),
-            _ => None,
-        };
-        let data = count(&|at| table::is_data(&outline, at));
-        let headings = count(&|at| level(at).is_some());
-        let titles = count(&|at| level(at) == Some(1));
-        (outline.data, outline.headings, outline.titles) = (data, headings, titles);
-        outline
+        for own in running.iter_mut().filter(|own| **own < RUNNING) {
+            *own = 0;
+        }
+        Self { nodes, text: sums(text), running: sums(running) }
     }
 
     /// Hidden running text and tables can be the article itself. Shorter hidden text is about the page's own controls.
     fn without_hidden_scraps(self) -> Vec<Node> {
-        let scraps: Vec<bool> = (0..self.nodes.len())
-            .map(|at| self.nodes[at].hidden && self.running(at) == 0 && !self.has_data(at))
-            .collect();
-        let mut kept: Vec<Node> = Vec::with_capacity(self.nodes.len());
-        let mut open: Vec<(usize, usize)> = Vec::new();
-        let mut scrap_end = 0;
-        for (at, node) in self.nodes.into_iter().enumerate() {
-            while let Some((_, new)) = open.pop_if(|(old_end, _)| *old_end <= at) {
-                kept[new].end = kept.len();
+        let mut dropped = vec![0; self.nodes.len()];
+        let mut at = 0;
+        while at < self.nodes.len() {
+            let node = &self.nodes[at];
+            if node.hidden && self.running(at) == 0 && !self.has_data(at) {
+                dropped[at..node.end].fill(1);
+                at = node.end;
+            } else {
+                at += 1;
             }
-            if at < scrap_end {
-                continue;
-            }
-            if scraps[at] {
-                scrap_end = node.end;
-                continue;
-            }
-            open.push((node.end, kept.len()));
-            kept.push(node);
         }
-        for (_, new) in open {
-            kept[new].end = kept.len();
-        }
-        kept
+        let dropped = sums(dropped);
+        let kept = self.nodes.into_iter().enumerate().filter(|(at, _)| dropped[*at] == dropped[at + 1]);
+        kept.map(|(_, node)| Node { end: node.end - dropped[node.end], ..node }).collect()
     }
+}
+
+/// The sum of everything before each place, so that the sum of any range is one subtraction.
+fn sums(mut counts: Vec<usize>) -> Vec<usize> {
+    let mut sum = 0;
+    for count in &mut counts {
+        sum += std::mem::replace(count, sum);
+    }
+    counts.push(sum);
+    counts
 }
 
 /// Gives a line of its own to everything inline that holds a block.
