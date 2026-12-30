@@ -146,8 +146,11 @@ def test_pdf(web: Web, katik: Katik) -> None:
             assert below_text_or_in_rectangle.getextrema() == (
                 ((255, 255),) * 3 if is_white else ((255, 255), (0, 0), (0, 0))
             )
-    for nowhere in ("p4", "L999"):
-        assert katik.open(f"{page.reference}:{nowhere}", format="image").error
+    for form in ("auto", "image"):
+        for nowhere, part in (("p4", "page 4"), ("L999", "line 999")):
+            past = katik.open(f"{page.reference}:{nowhere}", format=form)
+            assert (past.reference, past.saved, past.lines, past.images) == (page.reference, page.saved, {}, [])
+            assert f"There is no {part}." in " ".join(past.notes)
     raw = katik.open(page.reference, format="raw")
     assert not raw.lines
     assert f"{len(survey_pdf()):,} bytes." in "".join(raw.notes)
@@ -248,6 +251,9 @@ def test_github_file(web: Web, katik: Katik) -> None:
     web[link] = answer(article("gauge.rs at main", "This is the page around the file."))
     page = katik.open(f"{link}#L120", max_lines=2)
     assert page.lines == {120: "let flow_120 = 120;", 121: "let flow_121 = 121;"}
+    past = katik.open(f"{link}#L900")
+    assert past.reference == page.reference
+    assert past.notes == ["There is no line 900. The text has 300."]
     assert page.url == raw
     assert not web.seen(link)
 

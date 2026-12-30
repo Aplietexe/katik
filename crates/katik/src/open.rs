@@ -80,9 +80,9 @@ async fn prepare(
     let Opened { saved, place, reused } = session.open(source, args.refresh, until).await?;
     let (words, shown_file) = (Vec::new(), saved.auto_file.clone());
     let view = View { saved: saved.clone(), reused, words, raw: None, first_line: None, image: None, shown_file };
-    match (args.format, &saved.original) {
+    Ok(match (args.format, &saved.original) {
         (Format::Auto, _) => view.auto(place).await,
-        (_, None) => Err(mistake("A saved search opens only with format auto.")),
+        (_, None) => return Err(mistake("A saved search opens only with format auto.")),
         (Format::Raw, Some(original)) => {
             if let Some(Failure::Site { reason, .. }) = &saved.failure
                 && denies(*reason)
@@ -91,13 +91,22 @@ async fn prepare(
             }
             view.raw(original, place)
         }
-        (Format::Image, Some(original)) if original.kind.kind == Kind::Image => view.auto(place).await,
-        (Format::Image, Some(original)) => view.drawn(original, session, place, until).await,
-    }
+        (Format::Image, Some(_)) if saved.failure.is_some() => view,
+        (Format::Image, Some(original)) => match original.kind.kind {
+            Kind::Image => view.auto(place).await,
+            Kind::Pdf => view.drawn(original, session, place, until).await,
+            _ => {
+                let copy = saved.at(Place::Start);
+                return Err(mistake(format_args!(
+                    "Format image draws PDF pages, and {copy} isn't a PDF. Use format auto."
+                )));
+            }
+        },
+    })
 }
 
 impl View {
-    async fn auto(mut self, place: Place) -> Result<Self, Reply> {
+    async fn auto(mut self, place: Place) -> Self {
         let saved = self.saved.clone();
         self.words.clone_from(&saved.notes);
         let problem = match &saved.text {
@@ -105,7 +114,7 @@ impl View {
             Err(problem) => problem,
         };
         let Some(original) = saved.original.as_ref().filter(|_| saved.failure.is_none()) else {
-            return Ok(self);
+            return self;
         };
         match original.kind.kind {
             Kind::Image => match async { shrink(read(original)?, "read this image").await }.await {
@@ -121,17 +130,17 @@ impl View {
             Kind::Other => self.words.push(details(original)),
             _ => self.words.extend([details(original), problem.clone()]),
         }
-        Ok(self)
+        self
     }
 
-    fn raw(mut self, original: &Original, place: Place) -> Result<Self, Reply> {
+    fn raw(mut self, original: &Original, place: Place) -> Self {
         self.shown_file.clone_from(&original.file);
         let html = match original.kind.kind {
             Kind::Html => true,
             Kind::Json | Kind::Notebook | Kind::Text => false,
             Kind::Pdf | Kind::Image | Kind::Other => {
                 self.words.push(details(original));
-                return Ok(self);
+                return self;
             }
         };
         if original.ended_early {
@@ -148,41 +157,26 @@ impl View {
             }
             Err(problem) => {
                 self.words.push(problem);
-                Ok(self)
+                self
             }
         }
     }
 
-    async fn drawn(
-        mut self,
-        original: &Original,
-        session: &Session,
-        place: Place,
-        until: Instant,
-    ) -> Result<Self, Reply> {
+    async fn drawn(mut self, original: &Original, session: &Session, place: Place, until: Instant) -> Self {
         let saved = self.saved.clone();
-        if saved.failure.is_some() {
-            return Ok(self);
-        }
-        if original.kind.kind != Kind::Pdf {
-            let copy = saved.at(Place::Start);
-            return Err(mistake(format_args!(
-                "Format image draws PDF pages, and {copy} isn't a PDF. Use format auto."
-            )));
-        }
         let text = saved.text.as_ref().ok();
-        let page = match (place, text) {
-            (Place::PdfPage(page), _) => page.get(),
-            (Place::Line(line), Some(text)) => text.part_of(line.get()).ok_or_else(|| no_line(line, text))?,
-            (Place::Line(_), None) | (Place::Start | Place::Result(_), _) => 1,
-        };
         let count = text.and_then(|text| text.part_of(text.total()));
-        if let Some(count) = count.filter(|count| page > *count) {
-            return Err(no_page(page, count));
-        }
-        let ending = format!("p{page}.png");
-        let file = saved.files.path(&ending);
         let drawing = async {
+            let page = match (place, text) {
+                (Place::PdfPage(page), _) => page.get(),
+                (Place::Line(line), Some(text)) => text.part_of(line.get()).ok_or_else(|| no_line(line, text))?,
+                (Place::Line(_), None) | (Place::Start | Place::Result(_), _) => 1,
+            };
+            if let Some(count) = count.filter(|count| page > *count) {
+                return Err(no_page(page, count));
+            }
+            let ending = format!("p{page}.png");
+            let file = saved.files.path(&ending);
             let png = match block_in_place(|| fs::read(&file)) {
                 Ok(png) => png,
                 Err(_) => {
@@ -192,11 +186,11 @@ impl View {
                     png
                 }
             };
-            shrink(png, "drew this page").await
+            Ok((page, file, shrink(png, "drew this page").await?))
         };
         let time_out = |_| Err("Time ran out while Katik was drawing this page. Try again.".into());
         match tokio::time::timeout_at(until, drawing).await.unwrap_or_else(time_out) {
-            Ok(image) => {
+            Ok((page, file, image)) => {
                 session.grow(saved.copy);
                 self.words.push(match count {
                     Some(count) => format!("Page {page} of {count}."),
@@ -206,27 +200,27 @@ impl View {
             }
             Err(problem) => self.words.push(problem),
         }
-        Ok(self)
+        self
     }
 
-    fn start(mut self, place: Place) -> Result<Self, Reply> {
-        let Some(text) = self.text() else { return Ok(self) };
+    fn start(mut self, place: Place) -> Self {
+        let Some(text) = self.text() else { return self };
         let total = text.total();
         let first_line = match place {
-            Place::Start | Place::Result(_) => 1,
-            Place::Line(line) if line.get() > total => return Err(no_line(line, text)),
-            Place::Line(line) => line.get(),
+            _ if total == 0 => Err("There is no text.".into()),
+            Place::Start | Place::Result(_) => Ok(1),
+            Place::Line(line) if line.get() > total => Err(no_line(line, text)),
+            Place::Line(line) => Ok(line.get()),
             Place::PdfPage(page) => text.part_start(page.get()).ok_or_else(|| match text.part_of(total) {
                 Some(count) => no_page(page.get(), count),
-                None => mistake("Only PDFs have pages. Name a line instead, such as :L21."),
-            })?,
+                None => "Only PDFs have pages. Name a line instead, such as :L21.".into(),
+            }),
         };
-        if total == 0 {
-            self.words.push("There is no text.".into());
-        } else {
-            self.first_line = Some(first_line);
+        match first_line {
+            Ok(line) => self.first_line = Some(line),
+            Err(problem) => self.words.push(problem),
         }
-        Ok(self)
+        self
     }
 
     fn text(&self) -> Option<&Listing> {
@@ -269,12 +263,12 @@ impl View {
     }
 }
 
-fn no_page(page: usize, count: usize) -> Reply {
-    mistake(format_args!("There is no page {page}. This PDF has {count}."))
+fn no_page(page: usize, count: usize) -> String {
+    format!("There is no page {page}. This PDF has {count}.")
 }
 
-fn no_line(line: NonZeroUsize, text: &Listing) -> Reply {
-    mistake(format_args!("There is no line {line}. The text has {}.", text.total()))
+fn no_line(line: NonZeroUsize, text: &Listing) -> String {
+    format!("There is no line {line}. The text has {}.", text.total())
 }
 
 const RANGE_AND_ENDING_BYTES: usize = 200;
