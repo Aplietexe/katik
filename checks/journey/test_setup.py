@@ -117,9 +117,11 @@ def test_setup_and_an_update(web: Web, computer: Computer, start: Callable[..., 
         assert servers(agent) == {"other": ["other-server"], "katik": [str(computer.command)]}
 
     old.leave()
+    (computer.versions / ".DS_Store").touch()  # Finder leaves one in every folder that it shows.
     code, said = computer.run(computer.command, "setup")
     assert code == 0, said
-    assert [version / "katik" for version in computer.versions.iterdir()] == [runs(new)], "Old versions go."
+    left = [version / "katik" for version in computer.versions.iterdir() if version.is_dir()]
+    assert left == [runs(new)], "Old versions go."
 
 
 HALF = len(BROWSER) // 2

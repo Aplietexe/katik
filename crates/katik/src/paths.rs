@@ -25,7 +25,7 @@ pub fn command() -> Result<PathBuf, String> {
     Ok(home()?.join(".local/bin/katik"))
 }
 
-fn home() -> Result<PathBuf, String> {
+pub fn home() -> Result<PathBuf, String> {
     env::home_dir().filter(|home| home.is_absolute()).ok_or_else(|| "Katik can't find your home folder.".into())
 }
 

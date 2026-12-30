@@ -132,6 +132,10 @@ impl Client {
                 path.push(paths::programs());
                 let mut command = Command::new(folder.join(self.kind.program));
                 command.env("PATH", path);
+                // Setup may run in a project with settings of its own, which don't count elsewhere.
+                if let Ok(home) = paths::home() {
+                    command.current_dir(home);
+                }
                 command
             }
             Side::Windows(_) => windows_command(&[self.kind.program]),

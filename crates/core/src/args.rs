@@ -25,6 +25,16 @@ impl Address {
     pub fn url(&self) -> &Url {
         &self.0
     }
+
+    /// The page it leads to. Servers never see a fragment, and most only name a place on the page. Some sites name
+    /// their pages in one, such as `#/a`.
+    pub fn page(&self) -> Url {
+        let mut url = self.0.clone();
+        if url.fragment().is_some_and(|fragment| !fragment.starts_with(['/', '!'])) {
+            url.set_fragment(None);
+        }
+        url
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,11 +187,9 @@ fn parse_query(query: &str) -> Result<String, String> {
 
 fn parse_domain(domain: &str) -> Result<String, String> {
     let host = domain.trim().trim_start_matches("*.").trim_end_matches('.');
-    Url::parse(&format!("https://{host}/"))
-        .ok()
-        .filter(|url| url.path() == "/" && url.port().is_none() && url.username().is_empty())
-        .and_then(|url| url.domain().map(str::to_owned))
-        .ok_or_else(|| "Write each domain as a host name, such as example.org.".to_owned())
+    let name = |url: Url| url.domain().filter(|name| url.as_str() == format!("https://{name}/")).map(str::to_owned);
+    let found = Url::parse(&format!("https://{host}/")).ok().and_then(name);
+    found.ok_or_else(|| "Write each domain as a host name, such as example.org.".to_owned())
 }
 
 #[cfg(test)]

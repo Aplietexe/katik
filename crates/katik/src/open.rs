@@ -86,21 +86,22 @@ async fn prepare(
 ) -> Result<View, Reply> {
     let source = source.as_ref().map_err(mistake)?;
     let Opened { saved, place, reused } = session.open(source, args.refresh, until).await?;
-    let view = View { file: saved.file.clone(), reused, words: Vec::new(), lines: None, image: None, saved };
-    match (args.format, &view.saved.original) {
+    let (words, file) = (Vec::new(), saved.file.clone());
+    let view = View { saved: saved.clone(), reused, words, lines: None, image: None, file };
+    match (args.format, &saved.original) {
         (Format::Auto, _) => view.auto(place).await,
         (_, None) => Err(mistake("A saved search opens only with format auto.")),
-        (Format::Raw, Some(_)) => {
-            if let Outcome::Failed(failed) = &view.saved.outcome
+        (Format::Raw, Some(original)) => {
+            if let Outcome::Failed(failed) = &saved.outcome
                 && let Failure::Site { reason, .. } = &failed.failure
                 && denies(*reason)
-                && let Some(address) = &view.saved.address
+                && let Some(address) = &saved.address
             {
                 session.suspect(address);
             }
-            view.raw(place).await
+            view.raw(original, place).await
         }
-        (Format::Image, Some(_)) => view.drawn(session, place, until).await,
+        (Format::Image, Some(original)) => view.drawn(original, session, place, until).await,
     }
 }
 
@@ -132,9 +133,7 @@ impl View {
         Ok(self)
     }
 
-    async fn raw(mut self, place: Place) -> Result<Self, Reply> {
-        let saved = self.saved.clone();
-        let Some(original) = &saved.original else { return Ok(self) };
+    async fn raw(mut self, original: &Original, place: Place) -> Result<Self, Reply> {
         self.file.clone_from(&original.file);
         let html = match original.kind.kind {
             Kind::Html => true,
@@ -164,9 +163,14 @@ impl View {
         }
     }
 
-    async fn drawn(mut self, session: &Session, place: Place, until: Instant) -> Result<Self, Reply> {
+    async fn drawn(
+        mut self,
+        original: &Original,
+        session: &Session,
+        place: Place,
+        until: Instant,
+    ) -> Result<Self, Reply> {
         let saved = self.saved.clone();
-        let Some(original) = &saved.original else { return Ok(self) };
         if matches!(saved.outcome, Outcome::Failed(_)) {
             return Ok(self);
         }
@@ -177,10 +181,10 @@ impl View {
             )));
         }
         let text = saved.text.as_ref().ok();
-        let page = match place {
-            Place::PdfPage(page) => page.get(),
-            Place::Line(line) => text.and_then(|text| text.part_of(line.get())).unwrap_or(1),
-            Place::Start | Place::Result(_) => 1,
+        let page = match (place, text) {
+            (Place::PdfPage(page), _) => page.get(),
+            (Place::Line(line), Some(text)) => text.part_of(line.get()).ok_or_else(|| no_line(line, text))?,
+            (Place::Line(_), None) | (Place::Start | Place::Result(_), _) => 1,
         };
         let count = text.and_then(|text| text.part_of(text.total()));
         if let Some(count) = count.filter(|count| page > *count) {
@@ -229,9 +233,7 @@ impl View {
         let total = text.total();
         let from = match place {
             Place::Start | Place::Result(_) => 1,
-            Place::Line(line) if line.get() > total => {
-                return Err(mistake(format_args!("There is no line {line}. The text has {total}.")));
-            }
+            Place::Line(line) if line.get() > total => return Err(no_line(line, text)),
             Place::Line(line) => line.get(),
             Place::PdfPage(page) => text.part_start(page.get()).ok_or_else(|| match text.part_of(total) {
                 Some(count) => mistake(format_args!("There is no page {page}. This PDF has {count}.")),
@@ -298,6 +300,10 @@ impl View {
         let auto = self.lines.as_ref().is_some_and(|lines| lines.raw.is_none());
         auto && matches!(failed.failure, Failure::Site { reason: Reason::Payment, .. })
     }
+}
+
+fn no_line(line: NonZeroUsize, text: &Listing) -> Reply {
+    mistake(format_args!("There is no line {line}. The text has {}.", text.total()))
 }
 
 /// Room for the range of lines and for what follows the last one.

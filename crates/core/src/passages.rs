@@ -4,7 +4,10 @@ use crate::{
     listing::{Line, Listing},
     matching::Match,
 };
-use std::{collections::BTreeMap, ops::RangeInclusive};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::RangeInclusive,
+};
 
 /// How many lines to show on each side of a match.
 const CONTEXT: usize = 2;
@@ -14,14 +17,14 @@ const MOST: usize = 20;
 /// Bytes for the reference to a passage on a line of its own.
 const LOCATION: usize = 28;
 
-/// Lines to show. Neighboring lines form a passage.
+/// Lines to show. Matches whose contexts overlap or touch belong to one passage, and so do neighboring chosen lines.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Passages {
     /// In order.
     pub lines: Vec<Excerpt>,
-    /// How many passages there are with a match or a chosen line.
+    /// How many passages show at least one of their matches or chosen lines.
     pub shown: usize,
-    /// How many there would be with enough room.
+    /// How many there are in all. If one ends early for lack of room, its rest counts as another.
     pub total: usize,
 }
 
@@ -45,17 +48,23 @@ pub fn of_matches(
     for matches in &patterns {
         matches.clone().for_each(|m| wanted[m.first..=m.last].fill(true));
     }
+    let starts: Vec<usize> = separate(&numbers(&wanted), CONTEXT).map(|passage| passage[0]).collect();
+    let mut begun = BTreeSet::new();
+    let mut admits = |m: &Match| {
+        let passage = starts.partition_point(|start| *start <= m.first);
+        begun.contains(&passage) || begun.len() < MOST && begun.insert(passage)
+    };
     // The first matches of eight patterns then need only half of the room.
     let mut choice = Choice::new(listing, room, room / 16);
     for m in patterns.iter().filter_map(|matches| matches.clone().next()) {
-        if choice.admits(&around(&m)) {
+        if admits(&m) {
             choice.add(m.first..=m.last, m.byte);
         }
     }
     while !choice.full && !patterns.is_empty() {
         patterns.retain_mut(|matches| {
             let Some(m) = matches.next() else { return false };
-            if choice.admits(&around(&m)) {
+            if admits(&m) {
                 choice.full |= !choice.has_room_for(&around(&m));
                 choice.add(m.first..=m.last, m.byte);
                 choice.add(around(&m), 0);
@@ -71,14 +80,23 @@ fn around(m: &Match) -> RangeInclusive<usize> {
     m.first.saturating_sub(CONTEXT)..=m.last + CONTEXT
 }
 
+fn numbers(wanted: &[bool]) -> Vec<usize> {
+    (1..wanted.len()).filter(|line| wanted[*line]).collect()
+}
+
+/// Splits lines where their contexts neither overlap nor touch.
+fn separate(lines: &[usize], context: usize) -> impl Iterator<Item = &[usize]> {
+    lines.chunk_by(move |a, b| b - a <= 2 * context + 1)
+}
+
 /// Chosen lines without context. The first ranges matter most.
 pub fn of_lines(listing: &Listing, ranges: &[RangeInclusive<usize>], heading: usize, room: usize) -> Passages {
     let mut wanted = vec![false; listing.total() + 1];
     let mut choice = Choice::new(listing, room, room / 2);
     for range in ranges {
         wanted[range.clone()].fill(true);
-        choice.add_heading(*range.start(), heading);
         choice.add(range.clone(), 0);
+        choice.add_heading(*range.start(), heading);
     }
     choice.finish(&wanted, 0)
 }
@@ -88,18 +106,12 @@ struct Choice<'a> {
     left: usize,
     most_per_line: usize,
     lines: BTreeMap<usize, Excerpt>,
-    passages: usize,
     full: bool,
 }
 
 impl<'a> Choice<'a> {
     fn new(listing: &'a Listing, room: usize, most_per_line: usize) -> Self {
-        Self { listing, left: room, most_per_line, lines: BTreeMap::new(), passages: 0, full: false }
-    }
-
-    /// Whether these lines overlap or border on lines chosen before.
-    fn touches(&self, lines: &RangeInclusive<usize>) -> bool {
-        self.lines.range(lines.start().saturating_sub(1)..=lines.end() + 1).next().is_some()
+        Self { listing, left: room, most_per_line, lines: BTreeMap::new(), full: false }
     }
 
     fn add_heading(&mut self, line: usize, lines: usize) {
@@ -108,21 +120,13 @@ impl<'a> Choice<'a> {
         }
     }
 
-    /// False if these lines would start one passage too many.
-    fn admits(&mut self, lines: &RangeInclusive<usize>) -> bool {
-        if self.touches(lines) {
-            return true;
-        }
-        self.passages += 1;
-        self.passages <= MOST
-    }
-
     /// Adds lines until the room runs out. `byte` is what must be seen of the first one.
     fn add(&mut self, lines: RangeInclusive<usize>, byte: usize) {
         let first = *lines.start();
         for line in lines {
             let Some((excerpt, cost)) = self.cost(line, if line == first { byte } else { 0 }) else { continue };
-            let location = if self.touches(&(line..=line)) { 0 } else { LOCATION };
+            let is_near = self.lines.range(line - 1..=line + 1).next().is_some();
+            let location = if is_near { 0 } else { LOCATION };
             self.full |= cost + location > self.left;
             if self.full {
                 return;
@@ -146,13 +150,12 @@ impl<'a> Choice<'a> {
     }
 
     fn finish(self, wanted: &[bool], context: usize) -> Passages {
-        let lines: Vec<_> = self.lines.into_values().collect();
-        let shown =
-            lines.chunk_by(|a, b| a.line + 1 == b.line).filter(|run| run.iter().any(|e| wanted[e.line])).count();
-        let mut missing: Vec<_> = (1..wanted.len()).filter(|line| wanted[*line]).collect();
-        missing.retain(|line| lines.binary_search_by_key(line, |excerpt| excerpt.line).is_err());
-        let total = shown + missing.chunk_by(|a, b| b - a <= 2 * context + 1).count();
-        Passages { lines, shown, total }
+        let is_shown = |line: &usize| self.lines.contains_key(line);
+        let mut missing = numbers(wanted);
+        let shown = separate(&missing, context).filter(|passage| passage.iter().any(is_shown)).count();
+        missing.retain(|line| !is_shown(line));
+        let total = shown + separate(&missing, context).count();
+        Passages { lines: self.lines.into_values().collect(), shown, total }
     }
 }
 
@@ -220,10 +223,11 @@ mod tests {
         #[test]
         fn passages_keep_to_their_limits_and_say_what_is_missing(
             lengths in prop_oneof![
+                prop::collection::vec(0..20usize, 1..400),
                 prop::collection::vec(0..300usize, 1..400),
                 prop::collection::vec(0..3_000usize, 1..400),
             ],
-            patterns in prop::collection::vec(prop::collection::btree_set(1..400usize, 0..120), 1..=8),
+            patterns in prop::collection::vec(prop::collection::btree_set(1..400usize, 0..60), 1..=8),
             room in 4_000..40_000usize,
         ) {
             let text: String = lengths.iter().map(|length| "x".repeat(*length) + "\n").collect();
@@ -251,9 +255,10 @@ mod tests {
             prop_assert!(shown.iter().all(|line| windows.contains(line)));
             prop_assert_eq!(found.total - found.shown, count(&around(&matched.difference(&shown).copied().collect())));
             let separate = count(&windows);
-            if separate <= 20 && lengths.iter().sum::<usize>() + 200 * lengths.len() < room {
-                prop_assert_eq!(numbers(&found), windows);
-                prop_assert_eq!(found.total, separate);
+            // No line is long enough to be cut, and with its number and a location for each there's still room for all.
+            if lengths.iter().all(|length| *length <= room / 16) && lengths.iter().sum::<usize>() + 60 * lengths.len() < room {
+                prop_assert_eq!((found.shown, found.total), (separate.min(20), separate));
+                prop_assert!(separate > 20 || numbers(&found) == windows);
             }
         }
     }

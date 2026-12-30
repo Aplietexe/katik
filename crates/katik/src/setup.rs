@@ -211,8 +211,12 @@ fn remove_unused(versions: &Path, command: &Path) -> io::Result<()> {
     let current = command.canonicalize()?;
     for version in fs::read_dir(versions.canonicalize()?)? {
         let version = version?.path();
+        // Finder leaves a file in every folder that it shows.
+        if !version.is_dir() || current.starts_with(&version) {
+            continue;
+        }
         let lock = File::open(&version)?;
-        if !current.starts_with(&version) && lock.try_lock().is_ok() {
+        if lock.try_lock().is_ok() {
             fs::remove_dir_all(&version)?;
         }
     }

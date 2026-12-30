@@ -117,6 +117,11 @@ impl Notes {
         });
     }
 
+    /// Deletes what has expired. Can wait, like `learn`.
+    pub fn forget(&self, now: SystemTime) {
+        self.write(now, |_| Ok(()));
+    }
+
     fn write(&self, now: SystemTime, change: impl FnOnce(&Transaction) -> rusqlite::Result<()>) {
         let mut db = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
         let write = || {

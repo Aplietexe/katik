@@ -33,6 +33,9 @@ pub enum Ending {
 pub struct Library<T> {
     limit: u64,
     copies: HashMap<CopyId, Entry<T>>,
+    /// The copy that answers opens by URL, by that URL. It stays here after its files are gone, so that no older copy
+    /// takes its place.
+    current: HashMap<String, Current>,
     /// Downloads in progress and their URLs.
     running: HashMap<CopyId, String>,
     numbers: u32,
@@ -45,13 +48,12 @@ struct Entry<T> {
     bytes: u64,
     /// Higher means used more recently.
     used: u64,
-    /// Only for a complete response.
-    reuse: Option<Reuse>,
 }
 
+/// A complete response.
 #[derive(Debug)]
-struct Reuse {
-    url: String,
+struct Current {
+    copy: CopyId,
     readable: bool,
     /// Its last open by URL.
     opened: Now,
@@ -60,21 +62,16 @@ struct Reuse {
 impl<T> Library<T> {
     /// `limit` is how many bytes of saved files to keep.
     pub fn new(limit: u64) -> Self {
-        Self { limit, copies: HashMap::new(), running: HashMap::new(), numbers: 0, uses: 0 }
+        let (copies, current, running) = (HashMap::new(), HashMap::new(), HashMap::new());
+        Self { limit, copies, current, running, numbers: 0, uses: 0 }
     }
 
     /// Opens by URL. A refresh always starts its own download.
     pub fn open(&mut self, url: &str, refresh: bool, now: Now) -> Answer {
         if !refresh {
-            // The newest readable copy, or else the newest failure. The order in which they arrived doesn't matter.
-            let reusable = self
-                .copies
-                .iter_mut()
-                .filter_map(|(copy, entry)| Some((*copy, entry.reuse.as_mut()?)))
-                .filter(|(_, reuse)| reuse.url == url && now < reuse.opened + WINDOW)
-                .max_by_key(|(copy, reuse)| (reuse.readable, copy.number));
-            if let Some((copy, reuse)) = reusable {
-                reuse.opened = now;
+            if let Some(current) = self.current.get_mut(url).filter(|current| current.answers(&self.copies, now)) {
+                current.opened = now;
+                let copy = current.copy;
                 self.touch(copy);
                 return Answer::Reuse(copy);
             }
@@ -90,9 +87,15 @@ impl<T> Library<T> {
 
     /// Saves what a download brought.
     pub fn finish(&mut self, copy: CopyId, ending: Ending, content: T, bytes: u64, now: Now) {
-        let url = self.running.remove(&copy).filter(|_| ending != Ending::Partial);
-        let reuse = url.map(|url| Reuse { url, readable: ending == Ending::Readable, opened: now });
-        self.add(copy, Entry { content, bytes, used: 0, reuse });
+        if let Some(url) = self.running.remove(&copy).filter(|_| ending != Ending::Partial) {
+            let readable = ending == Ending::Readable;
+            // A download that started earlier can end later.
+            let is_better = |old: &Current| old.readable && (!readable || old.copy.number > copy.number);
+            if !self.current.get(&url).is_some_and(|old| is_better(old) && old.answers(&self.copies, now)) {
+                self.current.insert(url, Current { copy, readable, opened: now });
+            }
+        }
+        self.add(copy, Entry { content, bytes, used: 0 });
     }
 
     /// Ends a download that saved nothing.
@@ -106,7 +109,7 @@ impl<T> Library<T> {
     }
 
     pub fn save_search(&mut self, copy: CopyId, content: T, bytes: u64) {
-        self.add(copy, Entry { content, bytes, used: 0, reuse: None });
+        self.add(copy, Entry { content, bytes, used: 0 });
     }
 
     /// Opens a copy by reference, which counts as a use.
@@ -151,6 +154,12 @@ impl<T> Library<T> {
     }
 }
 
+impl Current {
+    fn answers<T>(&self, copies: &HashMap<CopyId, Entry<T>>, now: Now) -> bool {
+        now < self.opened + WINDOW && copies.contains_key(&self.copy)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,6 +201,13 @@ mod tests {
             let reused = self.reused.iter().filter(|(c, _)| *c == copy).map(|(_, at)| *at);
             finished.chain(reused).max().is_some_and(|last| now - last < Duration::from_secs(900))
         }
+
+        /// The newest readable copy of a URL, or the last failure if no visit ever succeeded.
+        fn best(&self, url: usize) -> Option<CopyId> {
+            let of_url = |ending| self.finished.iter().filter(move |(u, _, e, _)| *u == url && *e == ending);
+            let readable = of_url(Ending::Readable).max_by_key(|(_, copy, ..)| copy.number);
+            readable.or_else(|| of_url(Ending::Failed).next_back()).map(|(_, copy, ..)| *copy)
+        }
     }
 
     proptest! {
@@ -206,44 +222,35 @@ mod tests {
             let mut started = 0;
             for act in acts {
                 match act {
-                    Act::Open { url, refresh } => match library.open(&url.to_string(), refresh, now) {
-                        Answer::Join(_) | Answer::Start(_)
-                            if !refresh
-                                && history.finished.iter().any(|(u, copy, ending, _)| {
-                                    let kept = library.copies.contains_key(copy) && history.unexpired(*copy, now);
-                                    *u == url && *ending != Ending::Partial && kept
-                                }) =>
-                        {
-                            prop_assert!(false, "downloads again although an unexpired complete copy exists");
-                        }
-                        Answer::Reuse(copy) => {
-                            prop_assert!(!refresh);
-                            let of_url = || history.finished.iter().filter(|(u, ..)| *u == url);
-                            let (_, _, ending, _) = of_url().find(|(_, c, ..)| *c == copy).expect("a copy of this URL");
-                            prop_assert_ne!(*ending, Ending::Partial);
-                            prop_assert!(history.unexpired(copy, now));
-                            prop_assert!(!gone.contains(&copy));
-                            // Nothing better was available: no later readable copy, nor any later copy after a failure.
-                            let better = of_url().filter(|(_, c, ..)| {
-                                c.number > copy.number && library.copies.contains_key(c) && history.unexpired(*c, now)
-                            });
-                            for (_, later, other, _) in better {
-                                prop_assert_ne!(*other, Ending::Readable, "{} is newer than {}", later, copy);
-                                prop_assert!(*other == Ending::Partial || *ending == Ending::Readable);
+                    Act::Open { url, refresh } => {
+                        let is_here = |copy: &CopyId| library.copies.contains_key(copy);
+                        let best = history.best(url).filter(|copy| is_here(copy) && history.unexpired(*copy, now));
+                        match library.open(&url.to_string(), refresh, now) {
+                            Answer::Reuse(copy) => {
+                                prop_assert!(!refresh && best.is_none_or(|best| best == copy));
+                                prop_assert!(history.unexpired(copy, now) && !gone.contains(&copy));
+                                let mut finished = history.finished.iter().skip_while(|(_, c, ..)| *c != copy);
+                                let (u, _, ending, _) = finished.next().expect("a finished download");
+                                prop_assert!(*u == url && *ending != Ending::Partial);
+                                // A copy that a newer one replaced doesn't come back, even if the newer one is gone.
+                                let is_replaced = finished.any(|(u, later, ending, _)| {
+                                    *u == url && *ending == Ending::Readable && later.number > copy.number
+                                });
+                                prop_assert!(!is_replaced);
+                                history.reused.push((copy, now));
                             }
-                            history.reused.push((copy, now));
+                            Answer::Join(copy) => {
+                                prop_assert!(!refresh && best.is_none());
+                                prop_assert!(running.contains(&(url, copy)));
+                            }
+                            Answer::Start(copy) => {
+                                prop_assert!(copy.number > started, "numbers are never reused");
+                                started = copy.number;
+                                prop_assert!(refresh || best.is_none() && running.iter().all(|(u, _)| *u != url));
+                                running.push((url, copy));
+                            }
                         }
-                        Answer::Join(copy) => {
-                            prop_assert!(!refresh);
-                            prop_assert!(running.contains(&(url, copy)));
-                        }
-                        Answer::Start(copy) => {
-                            prop_assert!(copy.number > started, "numbers are never reused");
-                            started = copy.number;
-                            prop_assert!(refresh || running.iter().all(|(u, _)| *u != url));
-                            running.push((url, copy));
-                        }
-                    },
+                    }
                     Act::Finish { which, ending, bytes } if !running.is_empty() => {
                         let (url, copy) = running.remove(which % running.len());
                         let fact = format!("what {copy} brought");

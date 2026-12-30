@@ -34,7 +34,7 @@ pub fn merge(first: Vec<Hit>, second: Vec<Hit>, sites: &Sites, oldest: Option<Da
     let mut hits: Vec<Hit> = Vec::new();
     let mut known: HashMap<String, usize> = HashMap::new();
     for hit in alternate(first, second).filter(|hit| allows(sites, &hit.address)) {
-        let at = *known.entry(page(hit.address.url())).or_insert(hits.len());
+        let at = *known.entry(page(&hit.address.page())).or_insert(hits.len());
         match hits.get_mut(at) {
             Some(same) => same.absorb(hit),
             None => hits.push(hit),
@@ -112,9 +112,7 @@ fn page(url: &Url) -> String {
             || name == "source" && value.starts_with("post_page-")
     };
     let query: Vec<_> = url.query_pairs().filter(|(name, value)| !tracking(name, value)).collect();
-    // Some sites keep the page in a fragment such as `#/a`.
-    let fragment = url.fragment().filter(|fragment| fragment.starts_with(['/', '!']));
-    format!("{host} {:?} {path} {query:?} {fragment:?}", url.port())
+    format!("{host} {:?} {path} {query:?} {:?}", url.port(), url.fragment())
 }
 
 /// Drops excerpts that another one repeats.

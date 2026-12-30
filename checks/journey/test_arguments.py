@@ -20,7 +20,13 @@ WRONG = {
     "no queries": ("web_search", {"queries": []}),
     "five queries": ("web_search", {"queries": ["a", "b", "c", "d", "e"]}),
     "both kinds of domains": ("web_search", {"queries": ["a"], "domains": ["a.org"], "exclude_domains": ["b.org"]}),
-    "a URL as domain": ("web_search", {"queries": ["a"], "domains": ["https://a.org/path"]}),
+    **{
+        f"{domain!r} as domain": ("web_search", {"queries": ["a"], "domains": [domain]})
+        for domain in (
+            *("https://a.org/path", "a.org/path", "a.org:8080", "a.org?b=c", "a.org#b", "user@a.org", ":secret@a.org"),
+            *("10.0.0.1", ""),
+        )
+    },
     "zero days": ("web_search", {"queries": ["a"], "max_age_days": 0}),
     "neither patterns nor question": ("web_find", {"sources": [URL]}),
     "patterns and question": ("web_find", {"sources": [URL], "patterns": ["a"], "question": "b"}),
