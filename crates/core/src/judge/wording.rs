@@ -10,16 +10,6 @@ pub(super) struct Wording {
     phrases: &'static [&'static str],
 }
 
-impl Wording {
-    pub(super) fn is_in(&self, line: &str) -> bool {
-        self.occurs_in(&words(line))
-    }
-
-    fn occurs_in(&self, words: &[String]) -> bool {
-        self.phrases.iter().any(|phrase| says(words, phrase))
-    }
-}
-
 /// Only a person can answer such a check.
 pub(super) const CAPTCHA: &str = "The page asks for a CAPTCHA or a click.";
 
@@ -122,7 +112,7 @@ pub(super) const NOTICES: [Wording; 12] = [
         phrases: &[
             "domain .. expir*|sale|parked",
             "domain name is registered",
-            "under|en construction",
+            "site|website|page .. under|en construction",
             "домена .. истек",
             "no forwarding set for",
         ],
@@ -211,7 +201,8 @@ pub(super) fn notice<'a>(
 ) -> Option<(&'static Wording, &'a str)> {
     let lines: Vec<(&str, Vec<String>)> = lines.map(|line| (line, words(line))).collect();
     NOTICES.iter().find_map(|wording| {
-        let (line, _) = lines.iter().find(|(line, words)| wording.occurs_in(words) && fits(wording, line))?;
+        let occurs_in = |words: &[String]| wording.phrases.iter().any(|phrase| says(words, phrase));
+        let (line, _) = lines.iter().find(|(line, words)| occurs_in(words) && fits(wording, line))?;
         Some((wording, *line))
     })
 }

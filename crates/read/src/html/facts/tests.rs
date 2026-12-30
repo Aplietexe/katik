@@ -481,6 +481,15 @@ fn pages_that_only_look_like_failures() {
     let form = "<title>Log in</title><h1>Log in to continue</h1><p>Welcome back to the crew.</p><input type=password>";
     Visit { requested: login, address: login, html: form, ..VISIT }.check("readable");
 
+    let tower =
+        "<title>Marrow Island light</title><p>Under construction</p><p>The light on Marrow Island is a tower.</p>";
+    let number = "https://ferry.example/buildings/1936";
+    Visit { requested: number, address: number, html: tower, ..VISIT }.check("readable");
+    // The title of a notice doesn't name what was asked for.
+    let berth = "https://ferry.example/help/change-your-berth";
+    let help = "<title>Change your berth</title><p>Log in to continue, then pick another berth on the map.</p>";
+    Visit { requested: berth, address: berth, html: help, ..VISIT }.check("readable");
+
     // The address names the same error, or the same way to sign in.
     let report =
         "<title>The export stops: database error 41 · Issue #1936</title><h1>The export stops: database error 41</h1>

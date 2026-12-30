@@ -373,12 +373,12 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
     }
 
     let is_missing = says_missing(page, requested);
-    if page.unlinked_letters < MAX_NOTICE_LETTERS && page.links < MAX_NOTICE_LINKS {
-        let topic = topic(page, requested);
+    let is_short = page.unlinked_letters < MAX_NOTICE_LETTERS && page.links < MAX_NOTICE_LINKS;
+    // The title of a notice doesn't name what was asked for.
+    if is_short && !address::is_named_by(requested, title) {
         let asks_for_login = address::mentions_login(requested);
         let is_among = |line: &str, lines: &str| lines.lines().any(|other| other == line);
         let fits = |wording: &Wording, line: &str| match wording.reason {
-            _ if wording.is_in(topic) => false,
             Reason::Login => !asks_for_login,
             Reason::Check | Reason::Country => true,
             Reason::Empty => !is_missing,
@@ -392,7 +392,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
             let scripts = found.scripts || may_pass && page.can_still_change();
             return Some(found.scripts(scripts));
         }
-        if !asks_for_login && topic.is_empty() && wording::names_login(title) {
+        if !asks_for_login && wording::names_login(title) {
             let found = Obstacle::new(Reason::Login, Cause::Page, Stage::Document, "The page is a sign-in form.");
             return Some(found.quote(title));
         }
@@ -463,18 +463,13 @@ fn opening(page: &Page, within: usize) -> Vec<&str> {
     std::iter::once(page.title.trim()).chain(first).collect()
 }
 
-/// The title if it names what was asked for. An error in it is what the page is about, as in the report of a bug.
-fn topic<'a>(page: &'a Page, requested: &Url) -> &'a str {
-    let title = page.title.trim();
-    if address::is_named_by(requested, title) { title } else { "" }
-}
-
 /// Does the site say that what was asked for isn't there? It doesn't sell what's missing.
 fn says_missing(page: &Page, requested: &Url) -> bool {
     let within = if page.unlinked_letters < MAX_NOTICE_LETTERS { MAX_LETTERS_BEFORE_A_NOTICE } else { 0 };
-    opening(page, within).into_iter().any(wording::says_missing)
-        && !wording::says_missing(topic(page, requested))
-        && !is_sold(page)
+    let title = page.title.trim();
+    // As in the report of a bug.
+    let is_the_topic = wording::says_missing(title) && address::is_named_by(requested, title);
+    opening(page, within).into_iter().any(wording::says_missing) && !is_the_topic && !is_sold(page)
 }
 
 /// A page without text whose few scripts do one thing, such as a check.
