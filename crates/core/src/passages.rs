@@ -14,7 +14,7 @@ const CUT_LINE_NOTE_BYTES: usize = 120;
 
 /// Lines to show. Matches whose contexts overlap or touch belong to one passage, and so do neighboring chosen lines. In a
 /// long line, a passage ends with the context of its first match, so that a minified file doesn't fill the reply.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Passages {
     pub lines: Vec<Excerpt>,
     /// How many passages show at least one of their matches or chosen lines.
