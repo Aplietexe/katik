@@ -189,6 +189,7 @@ fn refusals() {
     let countries =
         "<title>Ferry Museum: Select your Country</title><h1>Choose a country.</h1><p>Canada</p><p>Peru</p>";
     check(countries, "Country Place");
+    check(&format!("{countries}<script src=/main.js></script>"), "Country Place, scripts");
     Visit { requested: HOME, address: HOME, html: countries, ..VISIT }.check("readable");
 }
 

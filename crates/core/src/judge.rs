@@ -431,7 +431,8 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
             && let Some(line) = lines.iter().find(|line| wording::asks_for_country(line))
         {
             let finding = "The site first asks for a country.";
-            return Some(Obstacle::new(Reason::Country, Cause::Place, Stage::Document, finding).quote(line));
+            let found = Obstacle::new(Reason::Country, Cause::Place, Stage::Document, finding);
+            return Some(found.quote(line).scripts(arrival.browser.is_none() && page.can_still_change()));
         }
     }
     if page.is_doubtful()
