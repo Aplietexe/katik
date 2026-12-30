@@ -89,10 +89,14 @@ impl Matches {
         self.patterns.iter().map(|pattern| pattern.count)
     }
 
-    /// The matches of each pattern in order. Those in addresses of links come last.
+    /// The matches of each pattern in order. Those in addresses of links come last. For words without their marks, one
+    /// is enough. Half the sentences of a page can hold the "or" of `__or__`.
     pub fn by_pattern(&self) -> Vec<impl Iterator<Item = Match> + Clone> {
-        let texts = self.patterns.iter().map(|Pattern { text, folded, .. }| (self.texts[*text].as_ref(), folded));
-        texts.map(|(text, folded)| text.into_iter().flat_map(move |text| text.matches(folded))).collect()
+        let patterns = self.patterns.iter().map(|Pattern { text, folded, count }| {
+            let matches = self.texts[*text].as_ref().map(|text| text.matches(folded));
+            matches.into_iter().flatten().take(if count.without_marks { 1 } else { count.matches })
+        });
+        patterns.collect()
     }
 }
 
@@ -490,6 +494,9 @@ mod tests {
         ] {
             assert_eq!(count(&page, pattern), expected, "{pattern}");
         }
+        let twice = Matches::new(&page, &["__on__".into()]);
+        assert_eq!(twice.counts().next(), Some(Count { matches: 2, without_marks: true }));
+        assert_eq!(twice.by_pattern().remove(0).count(), 1, "one place is enough");
         let source = Listing::code(&text);
         for pattern in ["the __init__ method", "a\\[0\\]", "--force", "sign off"] {
             assert_eq!(count(&source, pattern), (0, false), "everything counts in a source file: {pattern}");

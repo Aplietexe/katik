@@ -148,8 +148,9 @@ impl View {
 
 fn counts(matches: &Matches) -> String {
     let count = |(number, count)| match count {
+        Count { matches: 1, without_marks: true } => format!("Pattern {number}: 0 matches, but 1 without its marks."),
         Count { matches, without_marks: true } => {
-            format!("Pattern {number}: 0 matches, but {matches} without its marks.")
+            format!("Pattern {number}: 0 matches, but {matches} without its marks. Only the first is shown.")
         }
         Count { matches: 1, .. } => format!("Pattern {number}: 1 match."),
         Count { matches, .. } => format!("Pattern {number}: {matches} matches."),
