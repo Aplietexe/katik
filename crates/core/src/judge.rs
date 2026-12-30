@@ -1,5 +1,3 @@
-//! Did the requested page arrive?
-
 mod address;
 mod provider;
 mod wording;
@@ -21,37 +19,60 @@ impl Headers {
     }
 }
 
-/// What the HTML reader learned about a document.
+/// What the HTML reader learned about a document. Letters include digits.
 #[derive(Clone, Default, PartialEq)]
 pub struct Page {
     pub title: String,
     pub headings: String,
-    pub summary: String,
+    /// The headings and the rest of the main part, one line for each block.
     pub text: String,
-    pub rest: String,
+    /// Menus, footers, dialogs, hidden parts and what stands in text fields.
+    pub text_elsewhere: String,
+    /// Scripts, their addresses, and the ids of elements.
     pub code: String,
-    pub ids: String,
-    pub own: usize,
-    pub prose: usize,
-    pub hidden: usize,
-    pub data: usize,
+    /// The part of `text` outside links and buttons.
+    pub unlinked_letters: usize,
+    pub paragraph_letters: usize,
+    pub hidden_paragraph_letters: usize,
+    /// The article as the site gives it to search engines.
+    pub article_data_letters: usize,
     pub links: usize,
-    pub media: usize,
     pub frames: usize,
     pub scripts: usize,
     /// The document sends visitors on to another address within seconds.
-    pub refresh: bool,
+    pub moves_on: bool,
     /// The site says that readers pay for this page, or for a part of it.
-    pub paid: bool,
-    /// The weight of that part, if the site names it. 0 if it didn't send it.
-    pub sold: Option<usize>,
+    pub is_paid: bool,
+    /// The length of that part, if the site names it and sent it.
+    pub paid_part_letters: usize,
+    /// How many words the whole article has, if the site says so.
+    pub stated_words: Option<usize>,
     pub canonical: Option<Url>,
 }
 
-/// Roughly how much a text says, counted in Latin letters. Chinese and Japanese say more in fewer characters.
-pub fn weight(text: &str) -> usize {
-    let one = |c: char| if ('\u{2e80}'..='\u{d7ff}').contains(&c) { 2 } else { 1 };
-    text.chars().filter(|c| c.is_alphanumeric()).map(one).sum()
+impl Page {
+    fn can_still_change(&self) -> bool {
+        self.scripts > 0 || self.moves_on
+    }
+
+    fn letters_not_shown(&self) -> usize {
+        self.hidden_paragraph_letters + self.article_data_letters
+    }
+}
+
+/// A shorter line is a caption, a label or the entry of a menu.
+pub const MIN_PARAGRAPH_LETTERS: usize = 80;
+/// With less, there's nothing to read unless a page is short by nature.
+const MIN_CONTENT_LETTERS: usize = 200;
+const MIN_ARTICLE_LETTERS: usize = 1500;
+/// A page that only tells why the content is missing has less than this.
+const MAX_NOTICE_LETTERS: usize = 600;
+const MAX_NOTICE_LINKS: usize = 100;
+/// A longer page holds something to read, whatever its title and its address say.
+const MAX_DOUBTFUL_LETTERS: usize = 1000;
+
+pub fn letters(text: &str) -> usize {
+    text.chars().filter(|c| c.is_alphanumeric()).count()
 }
 
 pub enum Body<'a> {
@@ -139,7 +160,7 @@ impl Obstacle {
     /// From a notice in one of the page's lines.
     fn noticed((wording, line): (&Wording, &str), lines: &[&str]) -> Self {
         let found = Self::new(wording.reason, wording.cause, Stage::Document, wording.finding).quote(line);
-        let served = || lines.iter().find_map(|line| wording::served(line));
+        let served = || lines.iter().find_map(|line| wording::countries_served(line));
         let open_from = if wording.reason == Reason::Country { served() } else { None };
         let scripts = wording.reason == Reason::Check && wording.finding != wording::CAPTCHA;
         Self { open_from, scripts, ..found }
@@ -159,8 +180,8 @@ impl Obstacle {
 pub fn judge(arrival: &Arrival<'_>) -> Finding {
     let obstacle = match &arrival.body {
         // An archive keeps pages as they were, checks and refusals included.
-        Body::Html(page) if arrival.headers.get("memento-datetime").is_some() && page.own > 0 => None,
-        body => announced(arrival).or_else(|| match body {
+        Body::Html(page) if arrival.headers.get("memento-datetime").is_some() && page.unlinked_letters > 0 => None,
+        body => announced_by_a_header(arrival).or_else(|| match body {
             Body::Html(page) => obstacle(arrival, page),
             Body::Text(text) => text_obstacle(arrival, text),
             Body::Binary => by_status(arrival.status),
@@ -168,7 +189,7 @@ pub fn judge(arrival: &Arrival<'_>) -> Finding {
     };
     match (obstacle, &arrival.body) {
         (Some(found), _) => fail(found, arrival),
-        (None, Body::Html(page)) => Finding::Readable { paywall: page.paid || Offer::find(page).is_some() },
+        (None, Body::Html(page)) => Finding::Readable { paywall: page.is_paid || Offer::find(page).is_some() },
         (None, _) => Finding::Readable { paywall: false },
     }
 }
@@ -199,8 +220,7 @@ fn fail(found: Obstacle, arrival: &Arrival<'_>) -> Finding {
     Finding::Failed(failure, hope)
 }
 
-/// A header that announces a check or a refusal.
-fn announced(arrival: &Arrival<'_>) -> Option<Obstacle> {
+fn announced_by_a_header(arrival: &Arrival<'_>) -> Option<Obstacle> {
     const CHECK: (Reason, Cause, &str) = (Reason::Check, Cause::Client, "A response header announces a check.");
     const REFUSAL: (Reason, Cause, &str) =
         (Reason::Refused, Cause::Client, "A response header says that the site blocked this visitor.");
@@ -245,33 +265,25 @@ fn text_obstacle(arrival: &Arrival<'_>, text: &str) -> Option<Obstacle> {
         let lines: Vec<&str> =
             short.split(if short.trim_start().starts_with(['{', '[']) { '"' } else { '\n' }).collect();
         let told = lines.iter().filter(|line| line.trim().contains(' ')).max_by_key(|line| line.len());
-        return Some(explained(refusal, arrival, lines.iter().copied(), told.unwrap_or(&"")));
+        return Some(explained(refusal, arrival, &lines, told.unwrap_or(&"")));
     }
     let empty = text.trim().is_empty() && !is_absent(status);
     empty.then(|| Obstacle::new(Reason::Empty, Cause::Unclear, Stage::Document, "The response is empty."))
 }
 
 /// What a site says can explain more than the status it sent. Otherwise `told` goes with the status.
-fn explained<'a>(
-    refusal: Obstacle,
-    arrival: &Arrival<'_>,
-    lines: impl Iterator<Item = &'a str>,
-    told: &str,
-) -> Obstacle {
+fn explained(refusal: Obstacle, arrival: &Arrival<'_>, lines: &[&str], told: &str) -> Obstacle {
     let status = arrival.status;
-    let lines: Vec<&str> = lines.collect();
     let outweighs = |reason| match reason {
-        Reason::Check | Reason::Country | Reason::Login => true,
-        Reason::RateLimit => status != 401,
+        Reason::Check | Reason::Country | Reason::Login | Reason::RateLimit => true,
         Reason::Refused => !matches!(status, 401 | 429),
         Reason::SiteError => !matches!(status, 401 | 403 | 429),
         _ => false,
     };
     if let Some(found) = wording::notice(lines.iter().copied(), |wording| outweighs(wording.reason)) {
-        return Obstacle::noticed(found, &lines);
+        return Obstacle::noticed(found, lines);
     }
-    let turned_away = matches!(refusal.reason, Reason::Login | Reason::Refused | Reason::RateLimit);
-    if turned_away && provider::find(arrival).is_some_and(|provider| provider.checks) {
+    if provider::find(arrival).is_some_and(|provider| provider.surely_checks) {
         let finding = "The page holds the code of a check.";
         return Obstacle::new(Reason::Check, Cause::Client, Stage::Document, finding).quote(told).scripts(true);
     }
@@ -285,121 +297,118 @@ fn is_absent(status: u16) -> bool {
 
 fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
     let Arrival { requested, address, status, .. } = *arrival;
-    let moved = !address::same(requested, address);
     let title = page.title.trim();
-    let scripted = page.scripts > 0 || page.refresh;
 
-    if moved && address::is_login(address) && !address::is_login(requested) {
+    if address::is_login(address) && !address::is_login(requested) {
         let finding = "The site sent the visit to a sign-in page.";
         return Some(Obstacle::new(Reason::Login, Cause::Page, Stage::Redirect, finding).quote(address.as_str()));
     }
-    if moved && page.own < 2000 && address::is_check(address) && !address::is_check(requested) {
+    let is_detour = address::is_detour(address, requested);
+    if address::is_check(address, requested, is_detour) {
         let found = Obstacle::new(Reason::Check, Cause::Client, Stage::Redirect, "The site sent the visit to a check.");
         return Some(found.quote(address.as_str()).scripts(true));
     }
-    if let Some(found) = bare(page).filter(|_| arrival.end == End::Complete) {
+    if let Some(found) = bare(page) {
         return Some(found);
     }
     if let Some(refusal) = by_status(status) {
-        let is_article = page.prose >= 1500 && address::is_named(requested, page);
+        let is_article = page.paragraph_letters >= MIN_ARTICLE_LETTERS && address::is_named(requested, page);
         let told = if title.is_empty() { page.text.lines().next().unwrap_or_default() } else { title };
-        return (!is_article).then(|| explained(refusal, arrival, opening(page, 1500), told));
+        let lines: Vec<&str> = std::iter::once(title).chain(page.text.lines()).collect();
+        return (!is_article).then(|| explained(refusal, arrival, &lines, told));
     }
 
     let offer = Offer::find(page);
     // An article can say that somebody wasn't found.
-    let missing = offer.is_none() && says_missing(page);
-    if page.own < 600 && page.links < 100 {
-        let fits = |wording: &Wording| match wording.reason {
-            Reason::Check | Reason::Country | Reason::Login => true,
-            Reason::Empty => !missing && page.own < 200 && page.links < 10,
-            _ => !missing && page.own < 450,
+    let is_missing = offer.is_none() && says_missing(page);
+    if page.unlinked_letters < MAX_NOTICE_LETTERS && page.links < MAX_NOTICE_LINKS {
+        let fits = |wording: &Wording| {
+            !is_missing || matches!(wording.reason, Reason::Check | Reason::Country | Reason::Login)
         };
-        // A notice opens the page.
-        let lines: Vec<&str> = opening(page, 200).collect();
+        let lines = opening(page);
         if let Some(found) = wording::notice(lines.iter().copied(), fits) {
             let found = Obstacle::noticed(found, &lines);
-            let scripts = found.scripts || found.reason == Reason::SiteError && scripted;
+            let scripts = found.scripts || found.reason == Reason::SiteError && page.can_still_change();
             return Some(found.scripts(scripts));
         }
-        if !address::is_login(requested) && (wording::names_login(title) || wording::names_login(&page.headings)) {
+        if !address::is_login(requested) && wording::names_login(title) {
             let found = Obstacle::new(Reason::Login, Cause::Page, Stage::Document, "The page is a sign-in form.");
             return Some(found.quote(title));
         }
     }
-    if page.refresh && page.own < 600 && arrival.browser.is_none() && !is_absent(status) {
+    if page.moves_on && arrival.browser.is_none() && !is_absent(status) {
         let finding = "The page only sends visitors on to another address.";
         return Some(Obstacle::new(Reason::Empty, Cause::Page, Stage::Document, finding).scripts(true));
     }
-    if missing || is_absent(status) && (page.own > 15 || arrival.browser.is_some() || !scripted) {
+    let is_shell = page.unlinked_letters <= 15 && arrival.browser.is_none() && page.can_still_change();
+    if is_missing || is_absent(status) && !is_shell {
         return None;
     }
 
     // The status is fine. Is it the page that was asked for, and all of it?
-    if moved && address::leads_elsewhere(requested, address, page) || address::names_another(requested, page) {
+    if is_detour
+        || address::leads_elsewhere(requested, address, page)
+        || address::names_another(requested, address, page)
+    {
         let finding = "The site answered with a page about something else.";
         let found = Obstacle::new(Reason::Empty, Cause::Page, Stage::Redirect, finding).quote(address.as_str());
-        // Only scripts can load what the part after the # names.
-        return Some(found.scripts(scripted && address.fragment().is_some()));
+        let names_a_part_for_scripts = address.fragment().is_some();
+        return Some(found.scripts(page.can_still_change() && names_a_part_for_scripts));
     }
-    if arrival.end != End::Complete {
-        return unfinished(page, arrival.end);
+    if let Some(found) = unfinished(page, arrival.end) {
+        return Some(found);
     }
-    if let Some(offer) = offer.as_ref().filter(|offer| !offer.stands_beside_everything(page)) {
-        let finding = "The site offers the rest of the page to readers who pay.";
-        return Some(Obstacle::new(Reason::Payment, Cause::Page, Stage::Document, finding).quote(offer.line));
+    let is_marked = page.is_paid || offer.is_some();
+    if (is_marked || is_excerpt(page)) && !is_whole(page, offer.as_ref()) {
+        let (finding, line) = match &offer {
+            Some(offer) => ("The site offers the rest of the page to readers who pay.", offer.line),
+            None if page.is_paid => ("The site marks the page as paid, and nothing shows that all of it arrived.", ""),
+            None => ("The site counts far more words than it sent.", ""),
+        };
+        let found = Obstacle::new(Reason::Payment, Cause::Page, Stage::Document, finding).quote(line);
+        // Scripts never add to the preview of a page that says it's paid.
+        let has_preview = is_marked && page.paragraph_letters >= MIN_CONTENT_LETTERS;
+        return Some(found.scripts(page.can_still_change() && !has_preview));
     }
     if let Some(found) = blank(page, arrival) {
         return Some(found);
     }
-    // The article stands in the part that the site names, or else in the page, or in the data for search engines.
-    let sent = page.sold.unwrap_or(page.prose + page.hidden).max(page.data);
-    if page.paid && offer.is_none() && sent < 1500 {
-        let finding = "The site marks the page as paid and shows only a part of it.";
-        let found = Obstacle::new(Reason::Payment, Cause::Page, Stage::Document, finding);
-        // Scripts never added to a preview.
-        return Some(found.scripts(scripted && page.prose < 200));
-    }
-    let is_pdf = requested.path().to_ascii_lowercase().ends_with(".pdf");
-    if is_pdf && !address::is_named(requested, page) {
-        let finding = "The address names a PDF, but the site sent a web page.";
-        return Some(Obstacle::new(Reason::Empty, Cause::Page, Stage::Document, finding).quote(title));
-    }
     if address::is_unrelated(requested, page) {
         let finding = "The page mentions none of the words in its address.";
         let found = Obstacle::new(Reason::Empty, Cause::Page, Stage::Document, finding);
-        return Some(found.quote(title).scripts(scripted));
+        return Some(found.quote(title).scripts(page.can_still_change()));
     }
     None
 }
 
-/// The title and the lines that start within the first letters of a page.
-fn opening(page: &Page, letters: usize) -> impl Iterator<Item = &str> {
-    let mut said = 0;
-    std::iter::once(page.title.trim()).chain(page.text.lines().take_while(move |line| {
-        let before = said;
-        said += weight(line);
-        before < letters
-    }))
+/// The title and the first lines, where a notice stands if it replaces the page.
+fn opening(page: &Page) -> Vec<&str> {
+    let mut before = 0;
+    let first = page.text.lines().take_while(|line| {
+        let is_early = before < 200;
+        before += letters(line);
+        is_early
+    });
+    std::iter::once(page.title.trim()).chain(first).collect()
 }
 
 fn says_missing(page: &Page) -> bool {
-    let text = if page.own < 600 { page.text.as_str() } else { "" };
-    wording::says_missing([&page.title, &page.headings, text].into_iter().flat_map(str::lines))
+    let text = if page.unlinked_letters < MAX_NOTICE_LETTERS { page.text.as_str() } else { "" };
+    wording::says_missing([&page.title, text].into_iter().flat_map(str::lines))
 }
 
 /// A page without text whose few scripts do one thing, such as a check.
 fn bare(page: &Page) -> Option<Obstacle> {
-    if page.own >= 30 || page.links >= 3 || page.scripts > 3 || page.code.len() > 20_000 {
+    if page.unlinked_letters >= 30 || page.links >= 3 || page.scripts > 3 || page.code.len() > 20_000 {
         return None;
     }
-    // Cloudflare adds this script to ordinary pages.
-    let code = page.code.to_lowercase().replace("challenge-platform", "");
+    let added_by_cloudflare_to_ordinary_pages = "challenge-platform";
+    let code = page.code.to_lowercase().replace(added_by_cloudflare_to_ordinary_pages, "");
     if code.contains("authwall") {
         let finding = "The page only leads to a sign-in form.";
         return Some(Obstacle::new(Reason::Login, Cause::Page, Stage::Document, finding).quote("authwall"));
     }
-    let signs = ["reload(", "submit(", "document.cookie", "challenge", "verif", "captcha", "incapsula", "/tspd/"];
+    let signs = ["reload(", "submit(", "challenge", "verif", "captcha", "incapsula", "/tspd/"];
     signs.iter().any(|sign| code.contains(sign)).then(|| {
         let finding = "The page holds only the code of a check.";
         Obstacle::new(Reason::Check, Cause::Client, Stage::Document, finding).quote(page.title.trim()).scripts(true)
@@ -409,29 +418,32 @@ fn bare(page: &Page) -> Option<Obstacle> {
 /// The start of a page counts if it holds a paragraph, mostly text without links, or more than a menu.
 fn unfinished(page: &Page, end: End) -> Option<Obstacle> {
     let (reason, finding) = match end {
+        End::Complete => return None,
         End::Late => (Reason::Timeout, "Time ran out before any requested content arrived."),
-        _ => (Reason::Cut, "The site closed the connection before any requested content arrived."),
+        End::Cut => (Reason::Cut, "The site closed the connection before any requested content arrived."),
     };
-    let all = weight(&page.text);
-    let is_start = page.prose + page.hidden + page.data >= 200 || page.own >= 150 && 2 * page.own > all || all >= 4000;
+    let all = letters(&page.text);
+    let paragraphs = page.paragraph_letters + page.letters_not_shown();
+    let is_mostly_unlinked = page.unlinked_letters >= MIN_CONTENT_LETTERS && 2 * page.unlinked_letters > all;
+    let is_start = paragraphs >= MIN_CONTENT_LETTERS || is_mostly_unlinked || all >= 4000;
     (!is_start).then(|| Obstacle::new(reason, Cause::Unclear, Stage::Document, finding))
 }
 
 /// Is there nothing to read, and why?
 fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
-    let scripted = page.scripts > 0 || page.refresh;
-    let is_named = !page.title.trim().is_empty() || !page.headings.is_empty();
-    let content = page.own.saturating_sub(weight(&page.headings)) + page.hidden + page.data;
-    // A list of links is content.
-    let is_list = page.links >= 15 && weight(&page.text) >= 100;
-    let is_short = content < 200 && !is_list;
+    let content = page.unlinked_letters.saturating_sub(letters(&page.headings)) + page.letters_not_shown();
+    let is_list_of_links = page.links >= 15 && letters(&page.text) >= 100;
+    let is_short = content < MIN_CONTENT_LETTERS && !is_list_of_links;
+    let repeats_title = address::repeats_title(arrival.address, page);
+    let is_short_by_nature = content >= 36 && repeats_title;
     let loading = page.text.lines().find(|line| wording::says_loading(line));
     let is_blank = match arrival.browser {
-        // A page that is short by nature still says something about its title, and more than a menu or a button.
-        Some(_) => is_short && (said(page) < 36 || !address::repeats_title(arrival.address, page)),
-        // Scripts can still fill the page.
-        None if scripted => is_short || content < 1000 && (!is_named || !is_list && loading.is_some()),
-        None => page.own + page.hidden + page.data + page.links == 0 && (page.media == 0 || !is_named),
+        Some(_) => is_short && !is_short_by_nature,
+        None if page.can_still_change() => {
+            let looks_unfilled = !repeats_title || !is_list_of_links && loading.is_some();
+            is_short || content < MAX_DOUBTFUL_LETTERS && looks_unfilled
+        }
+        None => page.unlinked_letters + page.letters_not_shown() + page.links == 0,
     };
     if !is_blank || page.frames > 0 {
         return None;
@@ -444,49 +456,62 @@ fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
         let finding = "The page stayed empty because the site refused its requests for data.";
         return Some(Obstacle::new(reason, cause, Stage::Rendered, finding).quote(format!("{status} {refused}")));
     }
-    let cause = if !scripted && page.title.trim().is_empty() { Cause::Unclear } else { Cause::Page };
+    let title = page.title.trim();
+    let cause = if title.is_empty() && !page.can_still_change() { Cause::Unclear } else { Cause::Page };
     let text = page.text.lines().collect::<Vec<_>>().join(" ");
     let (finding, told) = match loading {
         Some(line) => ("The page is still loading.", line),
-        None => ("The page holds no content.", if text.is_empty() { page.title.trim() } else { &text }),
+        None if !is_short => ("The text doesn't mention what the title says.", title),
+        None => ("The page holds no content.", if text.is_empty() { title } else { &text }),
     };
-    Some(Obstacle::new(Reason::Empty, cause, Stage::Document, finding).quote(told).scripts(scripted))
+    Some(Obstacle::new(Reason::Empty, cause, Stage::Document, finding).quote(told).scripts(page.can_still_change()))
 }
 
-/// How much a page says apart from its headings and from signs that it's still loading.
-fn said(page: &Page) -> usize {
-    let is_heading = |line: &str| page.headings.lines().any(|heading| heading == line);
-    page.text.lines().filter(|line| !is_heading(line) && !wording::says_loading(line)).map(weight).sum()
-}
-
-/// A line that offers the rest of the page to readers who pay, and how much stands above and below it.
+/// A line that offers the rest of the page to readers who pay.
 struct Offer<'a> {
     line: &'a str,
-    before: usize,
-    after: usize,
+    letters_before: usize,
+    paragraph_letters_after: usize,
 }
 
 impl<'a> Offer<'a> {
     fn find(page: &'a Page) -> Option<Self> {
-        let (mut before, mut last) = (0, "");
+        let (mut letters_before, mut last_paragraph) = (0, "");
         let mut lines = page.text.lines();
         while let Some(line) = lines.next() {
-            let breaks_off = last.ends_with('…') || last.ends_with("...");
+            let breaks_off = last_paragraph.ends_with('…') || last_paragraph.ends_with("...");
             if wording::sells(line) || breaks_off && wording::asks_subscribers(line) {
-                return Some(Self { line, before, after: lines.map(weight).filter(|own| *own >= 80).sum() });
+                let paragraph_letters_after = lines.map(letters).filter(|long| *long >= MIN_PARAGRAPH_LETTERS).sum();
+                return Some(Self { line, letters_before, paragraph_letters_after });
             }
-            before += weight(line);
-            if weight(line) >= 80 {
-                last = line;
+            letters_before += letters(line);
+            if letters(line) >= MIN_PARAGRAPH_LETTERS {
+                last_paragraph = line;
             }
         }
         None
     }
+}
 
-    /// Did the site send everything anyway? The article can stand below the offer, in hidden parts or in the data for
-    /// search engines.
-    fn stands_beside_everything(&self, page: &Page) -> bool {
-        self.after > 10_000 || page.hidden + page.data > 1000.max(self.before + self.before / 4)
+/// Is a page that doesn't say it's paid far shorter than the article it counts?
+fn is_excerpt(page: &Page) -> bool {
+    let arrived = (page.unlinked_letters + page.hidden_paragraph_letters).max(page.article_data_letters);
+    page.unlinked_letters < MAX_DOUBTFUL_LETTERS && page.stated_words.is_some_and(|words| 2 * arrived < 3 * words)
+}
+
+/// Did all of an article arrive although readers pay for it? In doubt it didn't.
+fn is_whole(page: &Page, offer: Option<&Offer<'_>>) -> bool {
+    match (page.stated_words, offer) {
+        // Words have more than four letters on average.
+        (Some(words), _) => {
+            page.article_data_letters.max(page.paragraph_letters + page.hidden_paragraph_letters) >= words * 7 / 2
+        }
+        // The article can stand below the offer, in hidden parts or in the data for search engines.
+        (None, Some(offer)) => {
+            offer.paragraph_letters_after > 10_000
+                || page.letters_not_shown() > MIN_ARTICLE_LETTERS.max(offer.letters_before + offer.letters_before / 4)
+        }
+        (None, None) => page.paid_part_letters.max(page.article_data_letters) >= MIN_ARTICLE_LETTERS,
     }
 }
 
@@ -554,6 +579,7 @@ mod tests {
             (401, r#"{"code": 7, "message": "An API key is required."}"#, "Login Page: An API key is required."),
             (403, "", "Refused Unclear, other identity: 403"),
             (403, r#"{"error": "Members only"}"#, "Login Page: Members only"),
+            (403, r#"{"error": "The request needs an API key."}"#, "Login Page: The request needs an API key."),
             (
                 403,
                 "Access denied.\nVerify that you are human.",

@@ -2,8 +2,7 @@
 
 use crate::verdict::{Cause, Reason};
 
-/// Lists of words stand for a phrase. `|` separates alternatives, `..` skips up to six words and `^` is the start of a
-/// line.
+/// In a phrase, `|` separates alternatives, `*` stands for any ending and `..` skips up to six words.
 pub(super) struct Wording {
     pub reason: Reason,
     pub cause: Cause,
@@ -20,49 +19,29 @@ pub(super) const NOTICES: [Wording; 11] = [
         cause: Cause::Place,
         finding: "The site says it doesn't serve this country.",
         phrases: &[
-            "not|isnt|arent|unavailable|block|blocks|blocked|restricted .. your country|region|location|area",
-            "not|isnt|arent|unavailable .. your current country|region|location",
-            "your country|region|location|area .. not|isnt|disabled|blocked|restricted|limited",
-            "from outside the",
-            "available to .. visitors|residents|users only",
+            "not|isnt|arent|unavailable|block*|restrict* .. your .. country|region|location|area",
+            "your country|region|location|area .. not|isnt|disabled|block*|restrict*|limited",
         ],
     },
     Wording {
         reason: Reason::Check,
         cause: Cause::Client,
         finding: CAPTCHA,
-        phrases: &[
-            "complete|solve|enter|following .. captcha|challenge",
-            "captcha .. required|below",
-            "prove .. humanity",
-            "press hold",
-            "click|button .. continue shopping",
-            "botão .. continuar comprando",
-            "unusual traffic",
-        ],
+        phrases: &["complete|solve .. captcha|challenge", "click .. continue shopping", "unusual traffic"],
     },
     Wording {
         reason: Reason::Check,
         cause: Cause::Client,
         finding: "The page checks the visitor.",
         phrases: &[
-            "verify|verifying|verification|confirm|confirming|prove|sure|show .. human|robot|robots|bot|bots|spambot|program",
-            "verify|verifying|checking|validating|reviewing|ensuring|confirming .. browser|connection|request",
+            "verif*|confirm|prove|sure|show .. human*|robot*|bot|bots|program",
+            "verify|verifying|checking|validating|ensuring .. browser|connection|request",
             "browser|connection|request .. being verified",
             "are you .. human|robot|bot",
-            "^ security|bot|robot|browser|human|client|site|captcha check|checkpoint|verification|challenge",
-            "quick browser check",
-            "verification required",
-            "aggressive bot activity",
+            "security|bot|robot|browser|human|client check*|verification|challenge",
             "just a moment",
-            "one moment please",
             "pardon our interruption",
-            "enable js|javascript .. ad blocker",
             "cookies .. must|not .. enabled",
-            "ensure|enable .. cookies .. enabled|continue",
-            "veiligheidscontrole",
-            "sicherheitsüberprüfung",
-            "vérification de la|sécurité",
         ],
     },
     Wording {
@@ -70,14 +49,10 @@ pub(super) const NOTICES: [Wording; 11] = [
         cause: Cause::Page,
         finding: "The site asks for an account.",
         phrases: &[
-            "must|need|required|please .. log|login|logged|sign|signed .. view|see|read|access|continue",
-            "view|see|read|access|continue .. must|need|please .. log|login|logged|sign|signed",
+            "must|need|please .. log|login|logged|sign|signed .. view|see|read|access|continue",
             "private site|page|profile|blog",
-            "only members|subscribers|users .. can",
             "members only",
-            "login|authentication|registration required",
-            "not authenticated",
-            "missing|invalid|valid|provide|need|requires .. api key|token",
+            "missing|invalid|valid|provide*|need*|requir* .. api key|token",
             "api key|token .. missing|invalid|required",
         ],
     },
@@ -85,26 +60,25 @@ pub(super) const NOTICES: [Wording; 11] = [
         reason: Reason::RateLimit,
         cause: Cause::Page,
         finding: "The site says that a quota is used up.",
-        phrases: &["quota .. exceeded|exhausted|reached|used", "exceeded|exhausted|reached .. quota"],
+        phrases: &["quota .. exceeded|exhausted|reached|used"],
     },
     Wording {
         reason: Reason::RateLimit,
         cause: Cause::Client,
         finding: "The site says there were too many requests.",
-        phrases: &["too many requests", "rate limit|limited|limits"],
+        phrases: &["too many requests", "rate limit*"],
     },
     Wording {
         reason: Reason::Refused,
         cause: Cause::Client,
         finding: "The site says it blocked this visitor.",
         phrases: &[
-            "you|your|ihre .. blocked|banned|rejected|blockiert",
-            "blocked|banned|restricted .. your ip|address|network|current",
+            "you|your .. blocked|banned|rejected",
+            "from your .. ip|network",
             "blocked .. automated|bot|robot",
-            "automated tool|tools|access|requests",
+            "automated tool*|access|request*",
             "unusual activity",
             "not acceptable",
-            "forbidden by administrative rules",
         ],
     },
     Wording {
@@ -120,15 +94,9 @@ pub(super) const NOTICES: [Wording; 11] = [
         phrases: &[
             "sqlstate",
             "fatal|application|internal|server|database|unexpected|critical error",
-            "error has occurred",
             "something went wrong",
-            "bad gateway",
-            "service|site|page|currently|temporarily|blogs unavailable",
-            "unavailable due to",
+            "service|currently|temporarily unavailable",
             "under|scheduled|for maintenance",
-            "high demand",
-            "cannot be displayed",
-            "could not load resource",
             "temporarily paused",
         ],
     },
@@ -136,39 +104,39 @@ pub(super) const NOTICES: [Wording; 11] = [
         reason: Reason::Refused,
         cause: Cause::Unclear,
         finding: "The site says it refused the request.",
-        phrases: &["request|url|access .. blocked|rejected|denied|forbidden|restricted", "request unsuccessful"],
+        phrases: &["request|url|access .. blocked|rejected|denied|forbidden|restricted"],
     },
     Wording {
         reason: Reason::Empty,
         cause: Cause::Page,
         finding: "The page is a placeholder.",
-        phrases: &["coming soon", "domain expired", "domain .. for sale", "buy this domain", "my hosting"],
+        phrases: &["domain .. expired|sale"],
     },
 ];
 
-const MISSING: [&str; 9] = [
-    "not found",
+const MISSING: [&str; 5] = [
     "404",
-    "no longer available|exists|active",
     "doesnt|not exist",
     "couldnt|cant|cannot|not .. find|found",
-    "has|been moved|removed|deleted|decommissioned",
-    "decommission",
-    "lot unavailable",
-    "nothing .. found|matched",
+    "has|been moved|removed|deleted",
+    "no|nothing .. found|matched",
 ];
 
-const SUBSCRIBING: &str = "subscribe|subscribing|subscriber|subscribers|subscription";
-const WHOLE_ARTICLE: &str = "read|view|see|access|unlock|finish .. rest|full|entire|whole|complete|this .. article|story|post|essay|interview|piece";
-const FOR_SUBSCRIBERS: [&str; 7] = [
-    "keep|continue reading .. subscribe|subscription",
-    "subscribe|subscription .. keep|continue reading",
-    "only available|for|to .. subscribers",
-    "exclusive|exclusively|reserved for|to .. subscribers",
-    "available|exclusive|reserved .. subscribers only",
-    "is for paid|paying subscribers",
-    "purchase a paid subscription",
+const REST: [&str; 2] = [
+    "keep|continue reading",
+    "read|view|see|access|unlock|finish .. rest|full|entire|whole|complete|this .. article|story|post|essay|interview|piece",
 ];
+const FOR_READERS_WHO_PAY: [&str; 7] = [
+    "only|exclusive*|reserved .. for|to .. subscribers",
+    "is .. for|to .. subscribers|members only",
+    "is for paid|paying|premium subscribers|members",
+    "end|viewing of|a preview",
+    "access to the full version|text|article",
+    "unlock the|this|all full|entire|whole|complete article|story|solution|document|report",
+    "unlock this|all article|story|solution|document|report|pages",
+];
+/// Every phrase above contains one of these. They spare long pages a comparison word by word.
+const HINTS: [&str; 5] = ["subscri", "members", "preview", "unlock", "access to the full"];
 /// "Only for members", which Japanese sites put on articles that they show in part.
 const FOR_MEMBERS: &str = "会員限定";
 
@@ -177,27 +145,24 @@ pub(super) fn sells(line: &str) -> bool {
     if line.len() > 300 {
         return false;
     }
-    if !names_subscribers(line) {
+    let plain = line.to_lowercase();
+    if !HINTS.iter().any(|hint| plain.contains(hint)) {
         return line.contains(FOR_MEMBERS);
     }
     let words = words(line);
-    let whole = || says(&words, SUBSCRIBING) && says(&words, WHOLE_ARTICLE);
-    // The popup of every blog on WordPress.com asks to "keep reading and get access to the full archive".
-    (whole() || FOR_SUBSCRIBERS.iter().any(|phrase| says(&words, phrase))) && !says(&words, "full archive")
+    let rest = || says(&words, "subscri*") && REST.iter().any(|phrase| says(&words, phrase));
+    // The popup of every blog on WordPress.com.
+    let popup = || says(&words, "keep reading and get access to the full archive");
+    (rest() || FOR_READERS_WHO_PAY.iter().any(|phrase| says(&words, phrase))) && !popup()
 }
 
 /// Does a line ask readers who already have a subscription to sign in?
 pub(super) fn asks_subscribers(line: &str) -> bool {
-    names_subscribers(line) && says(&words(line), "already a|an|have .. subscriber|subscription")
-}
-
-/// All phrases about payments contain this. It spares long pages a comparison word by word.
-fn names_subscribers(line: &str) -> bool {
-    line.to_ascii_lowercase().contains("subscri")
+    says(&words(line), "already .. subscri*")
 }
 
 /// The countries that a line names after "only in" or "outside".
-pub(super) fn served(line: &str) -> Option<String> {
+pub(super) fn countries_served(line: &str) -> Option<String> {
     let tokens: Vec<&str> = line.split_whitespace().collect();
     let plain =
         |at: usize| tokens.get(at).map(|token| token.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase());
@@ -240,18 +205,18 @@ pub(super) fn names_login(title: &str) -> bool {
 
 /// Is a line only a sign that something is still loading, such as "Opening the book…"?
 pub(super) fn says_loading(line: &str) -> bool {
-    let trails_off = line.ends_with('…') || line.ends_with("...");
-    let words = words(line);
-    let starts = matches!(words.first().map(String::as_str), Some("loading" | "opening" | "redirecting"));
-    words.len() < 15 && (words == ["loading"] || trails_off && starts || says(&words, "please wait"))
+    (line.ends_with('…') || line.ends_with("..."))
+        && matches!(words(line).first().map(String::as_str), Some("loading" | "opening"))
 }
 
-/// Does the site say that what was asked for isn't there?
-pub(super) fn says_missing<'a>(mut lines: impl Iterator<Item = &'a str>) -> bool {
-    lines.any(|line| {
-        let words = words(line);
-        MISSING.iter().any(|phrase| says(&words, phrase))
-    })
+/// Does the site say that what was asked for isn't there? A question such as "Can't find what you need?" doesn't.
+pub(super) fn says_missing<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
+    lines.flat_map(|line| line.split_inclusive(['.', '!', '?'])).filter(|sentence| !sentence.ends_with('?')).any(
+        |sentence| {
+            let words = words(sentence);
+            MISSING.iter().any(|phrase| says(&words, phrase))
+        },
+    )
 }
 
 fn words(line: &str) -> Vec<String> {
@@ -263,18 +228,18 @@ fn words(line: &str) -> Vec<String> {
 }
 
 fn says(words: &[String], phrase: &str) -> bool {
+    fn is(one: &str, word: &str) -> bool {
+        one.strip_suffix('*').map_or(one == word, |start| word.starts_with(start))
+    }
     fn follows(words: &[String], steps: &[&str]) -> bool {
         match steps {
             [] => true,
             ["..", rest @ ..] => (0..=words.len().min(6)).any(|skipped| follows(&words[skipped..], rest)),
             [step, rest @ ..] => words
                 .split_first()
-                .is_some_and(|(word, after)| step.split('|').any(|one| one == word) && follows(after, rest)),
+                .is_some_and(|(word, after)| step.split('|').any(|one| is(one, word)) && follows(after, rest)),
         }
     }
     let steps: Vec<&str> = phrase.split(' ').collect();
-    match &*steps {
-        ["^", steps @ ..] => follows(words, steps),
-        steps => (0..words.len()).any(|start| follows(&words[start..], steps)),
-    }
+    (0..words.len()).any(|start| follows(&words[start..], &steps))
 }

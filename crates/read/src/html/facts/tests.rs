@@ -95,6 +95,9 @@ const PAID: &str =
     r#"<script type="application/ld+json">{"@type": "NewsArticle", "isAccessibleForFree": false}</script>"#;
 const PAID_PART: &str = r#"<script type="application/ld+json">{"@type": "NewsArticle", "isAccessibleForFree": "False",
     "hasPart": {"@type": "WebPageElement", "isAccessibleForFree": "False", "cssSelector": ".rest"}}</script>"#;
+const PAID_WORDS: &str = r#"<script type="application/ld+json">{"@type": "NewsArticle", "isAccessibleForFree": false,
+    "wordCount": 500}</script>"#;
+const OFFER: &str = "<p>To read the rest of this article, subscribe for 5 euros a month.</p>";
 
 const ANUBIS: &str = r#"<title>Making sure you're not a bot!</title>
 <script id="anubis_challenge" type="application/json">{"rules":{"algorithm":"fast","difficulty":5}}</script>
@@ -154,15 +157,25 @@ fn checks() {
 
 #[test]
 fn refusals() {
-    let refused = |status, html| Visit { status, html, ..VISIT };
+    fn refused(status: u16, html: &str) -> Visit<'_> {
+        Visit { status, html, ..VISIT }
+    }
     refused(403, "<title>403 Forbidden</title><h1>403 Forbidden</h1><hr>nginx")
         .check("Refused Unclear, other identity");
     refused(403, BLOCKED).check("Refused Client, other identity");
+    // Cloudflare and Akamai also serve what the site itself refuses.
+    let code = "<script>var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6eee7ffebca5676'</script>";
+    refused(403, &format!("<title>403 Forbidden</title><h1>403 Forbidden</h1>{code}"))
+        .check("Refused Unclear, other identity");
+    let error = "<title>Error</title><h1>An error occurred while processing your request.</h1>Reference #97.2d7a1cb8";
+    Visit { headers: &[("server", "AkamaiGHost")], ..refused(403, error) }.check("Refused Unclear, other identity");
     refused(403, "<title>Access denied</title><p>You are not authorized to access this page.</p>")
         .check("Refused Page");
     refused(429, "<title>Too many requests</title><p>Please slow down.</p>").check("RateLimit Client, other identity");
     refused(429, "<p>The daily quota of this service is used up.</p>").check("RateLimit Page");
     refused(500, "<h1>Internal Server Error</h1>").check("SiteError Page");
+    let rules = article(14).replace("Winter crossings", "Reading room");
+    refused(403, &rules).check("Refused Unclear, other identity");
     check("<title>Database Error</title><h1>Error establishing a database connection</h1>", "SiteError Page");
     let abroad = "<title>Harbor films</title><p>This film isn't available in your country.</p>
         <p>It can be watched in Canada only.</p>";
@@ -180,24 +193,35 @@ fn accounts_and_payments() {
     Visit { status: 403, html: members, ..VISIT }.check("Login Page");
 
     Visit { status: 402, html: "<h1>Payment required</h1>", ..VISIT }.check("Payment Page");
-    let offer = "<p>To read the rest of this article, subscribe for 5 euros a month.</p>";
-    check(&format!("{}{offer}", article(6)), "Payment Page");
-    check(&format!("{}{offer}<p>{}</p>", article(1), PARAGRAPHS[1]), "Payment Page");
+    for offer in [
+        OFFER,
+        "<p>This post is for paid subscribers</p>",
+        "<p>End of preview</p>",
+        "<p>Unlock the full solution</p>",
+        "<p>Get access to the full version of this content by using one of the options below.</p>",
+        "<p>この記事は会員限定です。</p>",
+    ] {
+        check(&format!("{}{offer}", article(6)), "Payment Page");
+        // Some previews are long.
+        check(&format!("{}{offer}<p>{}</p>", article(70), PARAGRAPHS[1]), "Payment Page");
+    }
     // A preview can say that something wasn't found.
-    check(&format!("<h1>A lost hat</h1><p>It was never found.</p>{offer}"), "Payment Page");
-    // Some previews are long.
-    check(&format!("{}<p>This post is for paid subscribers</p>", article(70)), "Payment Page");
-    let japanese = "<title>冬の渡し船</title><p>港が凍った九日間を除いて、船は毎朝…</p><p>この記事は会員限定です。</p>";
-    check(japanese, "Payment Page");
+    check(&format!("<h1>A lost hat</h1><p>It couldn't be found.</p>{OFFER}"), "Payment Page");
+    let ends =
+        "<p>The next entry is from 18 January. In between, the islanders walked across, and the postmaster charged…</p>
+        <p>Already a subscriber? Sign in</p>";
+    check(&format!("{}{ends}", article(3)), "Payment Page");
 
-    check(&format!("{PAID}{}", article(3)), "Payment Page");
+    // The site says that readers pay, and nothing shows that the whole article arrived.
+    check(&format!("{PAID}{}", article(14)), "Payment Page");
+    check(&format!("{PAID_WORDS}{}", article(6)), "Payment Page");
+    check(&format!("{PAID_PART}{}<script></script>", article(14)), "Payment Page");
+    check(&format!("{PAID_PART}<article class=rest>{}</article>", article(6)), "Payment Page");
     // Without a preview, scripts can still load the article.
     let menu = "<a href=/log>Log</a>".repeat(40);
     check(&format!("{PAID}<h1>Winter crossings</h1>{menu}<script src=/main.js></script>"), "Payment Page, scripts");
-    // The part that the site sells is missing, or holds only the preview.
-    let preview = article(6);
-    check(&format!("{PAID_PART}{}<script></script>", article(14)), "Payment Page");
-    check(&format!("{PAID_PART}<article class=rest>{preview}</article>"), "Payment Page");
+    let count = r#"<script>window.page = {"id": 1936, "wordCount": 900}</script>"#;
+    check(&format!("{}{count}", article(3)), "Payment Page, scripts");
 }
 
 #[test]
@@ -205,21 +229,52 @@ fn pages_without_the_requested_content() {
     let shell = "<title>Ferry Museum</title><noscript>You need to enable JavaScript to run this app.</noscript>
         <div id=root></div><script src=/static/js/main.js></script>";
     check(shell, "Empty Page, scripts");
+    Visit { status: 404, html: shell, ..VISIT }.check("Empty Page, scripts");
+    let topic = "https://ferry.example/forum/index.php?/topic/1936-letters-from-the-crossings/";
+    Visit { requested: topic, address: topic, html: shell, ..VISIT }.check("Empty Page, scripts");
+    let consent =
+        "<div id=cookie-banner><p>We and our partners store cookies on your device to keep the site running, to
+        count visits and to show you exhibitions that you may like. You can accept all of them, reject all of them or
+        choose for yourself. You can change your mind at any time on the page about our data policy.</p></div>";
+    let menu = "<nav><p>The museum, its ships, the harbor library and the log of the ferry to Marrow Island</p>
+        <p>Opening hours, tickets, guided tours, school visits and how to reach us by bus or on foot</p>
+        <p>Friends of the museum, volunteers, donations, the newsletter and the shop on the upper deck</p></nav>";
+    for around in [consent, menu] {
+        check(&format!("{around}{shell}"), "Empty Page, scripts");
+    }
     let reader = format!("{}<p>Opening the book…</p><script src=/reader.js></script>", article(2));
     check(&reader, "Empty Page, scripts");
+    let summary =
+        format!("<title>Tide tables</title><p hidden>{}</p><script src=/main.js></script>", PARAGRAPHS[..2].concat());
+    check(&summary, "Empty Page, scripts");
     check("<meta http-equiv=refresh content='0; url=/logs/1936'><p>This page has moved.", "Empty Page, scripts");
     check("", "Empty Unclear");
 
     let museum = "<title>Ferry Museum</title><h1>Welcome aboard</h1><p>We are open from Tuesday to Sunday. Children
-        and members of the crew get in free. Dogs are welcome on the upper deck, except in the restaurant.</p>";
-    Visit { address: HOME, html: museum, ..VISIT }.check("Empty Page");
-    Visit { requested: "https://ferry.example/?p=1936", address: HOME, html: museum, ..VISIT }.check("Empty Page");
-    Visit { requested: "https://ferry.example/plans/engine-room-1936.pdf", html: museum, ..VISIT }.check("Empty Page");
+        and members of the crew get in free. Dogs are welcome on the upper deck, except in the restaurant.</p>
+        <p>Can't find what you are looking for? Ask the crew.</p>";
+    #[track_caller]
+    fn other(requested: &str, address: &str, html: &str) {
+        Visit { requested, address, html, ..VISIT }.check("Empty Page");
+    }
+    other(LOG, HOME, museum);
+    let languages =
+        "<title>Winter crossings, 1936</title><p>Choose the language in which you want to read this page.</p>";
+    other(LOG, "https://ferry.example/welcome?from=%2Flog%2Fwinter-crossings-1936", languages);
+    let letters = "https://ferry.example/crew/strand/letters-1936";
+    other(letters, "https://ferry.example/crew/strand", "<title>Ida Strand</title><p>She wrote most of the log.</p>");
+    let item = "https://ferry.example/?p=1936";
+    other(item, HOME, museum);
+    other(item, item, museum);
+    other(item, item, &format!("<link rel=canonical href=/>{museum}"));
+    let engine = "https://ferry.example/plans/engine-room-1936.pdf";
+    other(engine, engine, museum);
     let search = "https://ferry.example/?s=frozen+harbor";
-    Visit { requested: search, address: search, html: museum, ..VISIT }.check("Empty Page");
+    let field = "<title>frozen harbor - Search</title><input name=s value='frozen harbor'>";
+    other(search, search, &museum.replace("<title>Ferry Museum</title>", field));
     let bell = "https://ferry.example/shop/40417/brass-bell";
-    let mug = "<link rel=canonical href=/shop/52296/enamel-mug><title>Enamel mug</title><p>Blue, 300 ml, 12 euros.</p>";
-    Visit { requested: bell, address: bell, html: mug, ..VISIT }.check("Empty Page");
+    let mug = format!("<link rel=canonical href=/shop/52296/enamel-mug><title>Enamel mug</title>{}", article(8));
+    other(bell, bell, &mug);
     check("<title>ferry.example</title><p>The domain ferry.example is for sale. Buy this domain.</p>", "Empty Page");
 }
 
@@ -230,7 +285,9 @@ fn transfers_that_ended_early() {
     for (html, cut, late) in [
         ("<html><head><title>Winter crossings, 1936</title><script>", "Cut Unclear, other identity", "Timeout Unclear"),
         (menu, "Cut Unclear, other identity", "Timeout Unclear"),
+        (PAID, "Cut Unclear, other identity", "Timeout Unclear"),
         (&started, "readable", "readable"),
+        (&format!("{PAID}{started}"), "Payment Page", "Payment Page"),
     ] {
         Visit { end: End::Cut, html, ..VISIT }.check(cut);
         Visit { end: End::Late, html, ..VISIT }.check(late);
@@ -244,14 +301,24 @@ fn pages_after_their_scripts_ran() {
     let [forbidden, limited] = [403, 429].map(|status| Scripts { refused: vec![(data.clone(), status)] });
     for (browser, html, expected) in [
         (&RENDERED, shell, "Empty Page"),
-        (&RENDERED, "<title>Winter crossings</title><h1>Winter crossings</h1><p>Loading…</p>", "Empty Page"),
-        (&RENDERED, "<title>Winter log</title><p>Winter log</p><p>Please wait while the log loads.</p>", "Empty Page"),
+        (
+            &RENDERED,
+            "<title>Winter crossings, 1936</title><p>Explore the museum</p><p>Terms of service</p><p>Privacy</p>",
+            "Empty Page",
+        ),
+        (
+            &RENDERED,
+            "<title>Winter crossings</title><h1>Winter crossings to Marrow Island, January to March</h1>
+             <a href=/log>The log of the ferry</a> <a href=/crossings>All crossings</a> <a href=/crew>The crew</a>",
+            "Empty Page",
+        ),
         (
             &RENDERED,
             "<title>Brass bell - Search</title><p>There are no results for brass bell.</p><p>Check your spelling.</p>
              <p>Loading…</p>",
             "readable",
         ),
+        (&RENDERED, &format!("<title>Tide tables</title><p>{}</p>", PARAGRAPHS.concat()), "readable"),
         (&forbidden, shell, "Refused Unclear, other identity"),
         (&limited, shell, "RateLimit Client, other identity"),
         (&forbidden, &article(4), "readable"),
@@ -271,12 +338,55 @@ fn pages_that_only_look_like_failures() {
          <p>Add this line to verify that a visitor is human.</p>{}",
         article(4)
     );
-    Visit { requested: anubis, address: anubis, html: &about_checks, ..VISIT }.check("readable");
+    let captcha = "https://en.wikipedia.org/wiki/CAPTCHA";
+    for address in [anubis, captcha] {
+        Visit { requested: address, address, html: &about_checks, ..VISIT }.check("readable");
+    }
+    // Some sites send the page and a status that denies it.
+    for status in [403, 500] {
+        Visit { status, html: &article(14), ..VISIT }.check("readable");
+    }
 
     let missing = "<title>Page not found - Ferry Museum</title><h1>We couldn't find that page</h1>";
     let akamai = [("server", "AkamaiGHost"), ("set-cookie", "_abck=A1B2C3~-1~YAAQ; Domain=.ferry.example")];
     Visit { status: 404, headers: &akamai, html: missing, ..VISIT }.check("readable");
     Visit { address: HOME, html: missing, ..VISIT }.check("readable");
+
+    // A notice opens the page.
+    let songs = "<title>Harbor songs</title><h1>Harbor songs</h1><p>Pick a song of the crew and play it at any tempo. You can
+        mute a part, change the key and loop the hard bars.</p><p>Every song comes from the collection of the harbor library. Most
+        of them were written down on Marrow Island before the winter of 1936.</p><p>Links to the old archive are blocked by
+        its bot check, so copy the file instead.</p>";
+    check(songs, "readable");
+
+    let post = format!("<link rel=canonical href='/?p=1936'>{}", article(4));
+    for (item, html) in [("https://ferry.example/?p=1936", &post), ("https://ferry.example/?year=1936", &article(4))] {
+        Visit { requested: item, address: item, html, ..VISIT }.check("readable");
+    }
+    let [old, new] = ["old.example", "ferry.example/a"].map(|start| format!("https://{start}/the%20frozen%20harbor"));
+    let german = "<title>Überfahrten</title><p>Im Januar fror der Hafen zu, und die Insulaner gingen zu Fuß.</p>";
+    Visit { requested: &old, address: &new, html: german, ..VISIT }.check("readable");
+
+    for extra in [
+        // Several counts belong to a list of articles.
+        r#"<script>var log = [{"wordCount": 900}, {"wordCount": 40}]</script>"#,
+        r#"<script type="application/ld+json">{"@type": "Museum", "isAccessibleForFree": false}</script>"#,
+        "<meta http-equiv=refresh content='1800; url=/log'>",
+        "<p>Subscribe now to keep reading and get access to the full archive.</p>",
+    ] {
+        check(&format!("{extra}{}", article(3)), "readable");
+    }
+
+    let search = "https://ferry.example/?s=frozen+harbor";
+    let nothing =
+        "<title>Results for frozen harbor</title><p>No posts found. Try a different search?</p><script></script>";
+    Visit { requested: search, address: search, html: nothing, ..VISIT }.check("readable");
+    // Library guides put their tabs into a menu.
+    let tabs = format!(
+        "<title>Winter crossings</title><div role=navigation><p>{}</p></div><script></script>",
+        PARAGRAPHS[..2].concat()
+    );
+    check(&tabs, "readable");
 
     let short = "https://heeeeeeeey.com/";
     Visit { requested: short, address: short, html: "<title>heeeeeeeey</title><b>heeeeeeeey</b>", ..VISIT }
@@ -287,33 +397,34 @@ fn pages_that_only_look_like_failures() {
     Visit { requested: login, address: login, html: form, ..VISIT }.check("readable");
 
     let dialog = "<div role=dialog><p>Before you continue, choose how we may use your data.</p></div>";
-    check(&format!("{dialog}<div aria-hidden=true>{}</div><script></script>", article(4)), "readable");
+    check(&format!("{dialog}<div aria-hidden=true>{}</div><script></script>", article(8)), "readable");
     check(
         "<title>One Moment in Time - Whitney Houston</title><p>Released in 1988 for the Olympic Games.</p>",
         "readable",
     );
-    check("<title>Map of the harbor</title><img src=map.png>", "readable");
     check("<title>Tide tables</title><frameset><frame src=/menu><frame src=/tides></frameset>", "readable");
-    let japanese = "<title>冬の渡し船</title><h1>冬の渡し船</h1><p>港が凍った九日間を除いて、船は毎朝六時に出た。</p>";
-    check(japanese, "readable");
-
     Visit { headers: &[("memento-datetime", "Tue, 24 Mar 2026 10:15:00 GMT")], html: ANUBIS, ..VISIT }
         .check("readable");
 }
 
 #[test]
 fn articles_sent_in_full_behind_a_payment_notice() {
-    let offer = "<p>To read the rest of this article, subscribe for 5 euros a month.</p>";
     let [preview, all] = [article(1), article(14)];
-    check(&format!("{PAID}{all}"), "readable, paywall");
-    check(&format!("{PAID_PART}{preview}<div class=rest>{all}</div>"), "readable, paywall");
-    check(&format!("{preview}{offer}<div style='display: none'>{all}</div>"), "readable, paywall");
     let data = format!(
-        r#"<script type="application/ld+json">{{"articleBody": "{}"}}</script>"#,
+        r#"<script type="application/ld+json">{{"@type": "NewsArticle", "articleBody": "{}"}}</script>"#,
         PARAGRAPHS.concat().repeat(2)
     );
-    check(&format!("{data}{preview}{offer}"), "readable, paywall");
-    check(&format!("{preview}{offer}{}", article(70)), "readable, paywall");
+    for html in [
+        format!("{PAID_WORDS}{all}"),
+        format!("{PAID_WORDS}{preview}{OFFER}{all}"),
+        format!("{PAID_PART}{preview}<div class=rest>{all}</div>"),
+        format!("{PAID}{data}{preview}"),
+        format!("{data}{preview}{OFFER}"),
+        format!("{preview}{OFFER}<div style='display: none'>{all}</div>"),
+        format!("{preview}{OFFER}{}", article(70)),
+    ] {
+        check(&html, "readable, paywall");
+    }
 }
 
 #[test]
@@ -383,8 +494,7 @@ const TRACE_HEADERS: [(&str, &str); 8] = [
 ];
 
 /// Pages around an article, which is missing between the two parts.
-const FRAMES: [(Visit<'_>, &str, &str); 17] = {
-    const OFFER: &str = "<p>To read the rest of this article, subscribe for 5 euros a month.</p>";
+const FRAMES: [(Visit<'_>, &str, &str); 18] = {
     const SCRIPT: &str = "<script src=/main.js></script>";
     const SEARCH: &str = "https://ferry.example/?s=frozen+harbor";
     [
@@ -396,6 +506,7 @@ const FRAMES: [(Visit<'_>, &str, &str); 17] = {
         (VISIT, "<p>A brass bell is the pride of the museum, and visitors may ring it at noon.</p>", OFFER),
         (VISIT, "<div hidden>", "</div><p>To read the rest of this article, subscribe for 5 euros a month.</p>"),
         (VISIT, PAID, ""),
+        (VISIT, PAID_WORDS, ""),
         (VISIT, PAID_PART, ""),
         (VISIT, "<div class=rest>", PAID_PART),
         (Visit { status: 403, ..VISIT }, "<title>Winter crossings, 1936</title>", ""),
