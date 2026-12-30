@@ -171,7 +171,7 @@ fn hit<'a>(
 ) -> Option<Hit> {
     let without_blank_lines = |text: &str| {
         let text = Remote::new(&decode(text.trim()));
-        let lines: Vec<_> = text.unmarked().lines().filter(|line| !line.trim().is_empty()).collect();
+        let lines: Vec<_> = text.unmarked().lines().map(str::trim_end).filter(|line| !line.is_empty()).collect();
         Remote::new(&lines.join("\n"))
     };
     Some(Hit {

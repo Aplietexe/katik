@@ -108,10 +108,10 @@ fn shows_most_of(page: &Outline, article: &Outline) -> bool {
     let (page, article) = (letters(page), letters(article).chars().collect::<Vec<_>>());
     let step = (article.len() / SAMPLES).max(LENGTH);
     let samples: Vec<String> = article.chunks(step).map(|part| part.iter().take(LENGTH).collect()).collect();
-    let is_shown = |sample: &String| page.contains(sample.as_str());
-    // A preview can be most of an article.
-    let is_shown_to_the_end = samples.iter().rev().take(2).any(is_shown);
-    is_shown_to_the_end && samples.iter().filter(|sample| is_shown(sample)).count() * 5 >= samples.len() * 4
+    let shown = samples.iter().filter(|sample| page.contains(sample.as_str())).count();
+    // A preview can be most of an article. A last link or reference can look different on the page.
+    let mut ending = article[article.len().saturating_sub(3 * LENGTH)..].chunks(LENGTH);
+    shown * 5 >= samples.len() * 4 && ending.any(|part| page.contains(&part.iter().collect::<String>()))
 }
 
 fn letters(outline: &Outline) -> String {

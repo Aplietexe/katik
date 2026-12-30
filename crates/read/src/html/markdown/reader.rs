@@ -104,7 +104,7 @@ impl<'a> Reader<'a> {
             return;
         }
         let hidden = hides(name, &element, node);
-        if hidden && is_popup(&element) {
+        if hidden && (is_popup(&element) || name == "dialog" && is_form(node)) {
             return;
         }
         let is_answer = || element.id().is_some_and(|id| self.controlled.contains(&*id)) && holds_mostly_text(node);
@@ -496,6 +496,10 @@ fn holds_mostly_text(node: NodeRef<'_>) -> bool {
         }
     }
     letters_in_links * 2 < letters(node)
+}
+
+fn is_form(node: NodeRef<'_>) -> bool {
+    node.descendants_it().any(|inside| matches!(inside.node_name().as_deref(), Some("input" | "select" | "textarea")))
 }
 
 fn is_popup(element: &Element) -> bool {

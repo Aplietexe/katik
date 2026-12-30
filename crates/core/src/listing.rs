@@ -3,7 +3,8 @@
 pub struct Remote(String);
 
 impl Remote {
-    /// Lines end only with `\n`. Control characters that could hide a mark on a terminal are dropped.
+    /// Lines end where the ones of a source file do, so only `\n` is left. What else could break a line or hide a mark on a
+    /// terminal becomes a space or is dropped.
     pub fn new(text: &str) -> Self {
         let mut clean = String::with_capacity(text.len());
         let mut chars = text.chars().peekable();
@@ -13,7 +14,7 @@ impl Remote {
                     chars.next_if_eq(&'\n');
                     clean.push('\n');
                 }
-                '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}' => clean.push('\n'),
+                '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}' => clean.push(' '),
                 '\n' | '\t' => clean.push(c),
                 c if c.is_control() => {}
                 c => clean.push(c),
@@ -131,7 +132,7 @@ mod tests {
     #[test]
     fn remote_text_cannot_hide_a_line_break() {
         let remote = Remote::new("a\r\nb\rc\u{2028}d\u{85}e\x1b[2Kf\tg\0");
-        assert_eq!(remote.unmarked(), "a\nb\nc\nd\ne[2Kf\tg");
+        assert_eq!(remote.unmarked(), "a\nb\nc d e[2Kf\tg");
         assert_eq!(format!("{remote:?}"), "Remote(15 bytes)");
     }
 

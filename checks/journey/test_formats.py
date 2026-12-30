@@ -255,6 +255,7 @@ def test_files_without_text(web: Web, katik: Katik) -> None:
 
 def test_github_file(web: Web, katik: Katik) -> None:
     lines = [f"let flow_{n} = {n};" for n in range(1, 301)]
+    lines[99] = "\f"
     raw = "https://raw.githubusercontent.com/acme/river/main/src/gauge.rs"
     web[raw] = answer("\n".join(lines), kind="text/plain; charset=utf-8")
     link = "https://github.com/acme/river/blob/main/src/gauge.rs"
@@ -318,9 +319,12 @@ def test_answers_that_look_like_failures(web: Web, katik: Katik) -> None:
     web["https://river.example.org/gone"] = missing
     form = '<form action="/login" method="post"><input name="user"><input type="password" name="pass"></form>'
     web["https://river.example.org/login"] = answer(article("Sign in", f"Sign in to your account.{form}"))
-    story = json.dumps({"@type": "NewsArticle", "isAccessibleForFree": False, "articleBody": " ".join(PROSE * 5)})
+    ending = "Its last miller sold the wheel to a museum in the capital and moved in with a sister by the sea, "
+    ending += "and the swallows have had the gear room to themselves since then."
+    text = " ".join([*PROSE * 5, ending])
+    story = json.dumps({"@type": "NewsArticle", "isAccessibleForFree": False, "articleBody": text})
     web["https://news.example.org/story"] = answer(
-        article("The mill", *PROSE * 2, "Subscribe to keep reading. Already a subscriber? Sign in.").replace(
+        article("The mill", *PROSE * 4, "Subscribe to keep reading. Already a subscriber? Sign in.").replace(
             "</head>", f'<script type="application/ld+json">{story}</script></head>'
         )
     )
@@ -330,7 +334,7 @@ def test_answers_that_look_like_failures(web: Web, katik: Katik) -> None:
     assert gone.status == 404
     assert "this page is gone" in gone.text
     assert "Sign in to your account." in login.text
-    assert PROSE[-1] in paid.text
+    assert ending in paid.text
     assert "The site also shows a payment notice." in paid.notes
     assert not gone.failure and not login.failure and not paid.failure
 

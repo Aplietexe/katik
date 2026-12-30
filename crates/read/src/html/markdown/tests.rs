@@ -189,7 +189,8 @@ fn hidden_articles_stay_and_hidden_controls_go() {
         check(&format!("Now<div hidden {names}>{article}</div>"), &format!("Now\n\n{article}"));
     }
     check("Now<div style='display: none'>Copied!</div>", "Now");
-    check(&format!("Now<div hidden class=cookies>{article}</div><dialog id=loginDialog>{article}</dialog>"), "Now");
+    check(&format!("Now<div hidden class=cookies>{article}</div><dialog>{article}<input></dialog>"), "Now");
+    check(&format!("Now<dialog>{article}</dialog>"), &format!("Now\n\n{article}"));
     check("Now<script>a</script><style>b</style><template>c</template><noscript>d</noscript>", "Now");
 }
 
