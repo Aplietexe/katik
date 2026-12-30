@@ -99,11 +99,11 @@ pub fn wsl_name() -> Option<String> {
 }
 
 #[derive(Clone, Debug)]
-pub struct Shown {
+pub struct CallerPaths {
     windows_root: Option<String>,
 }
 
-impl Shown {
+impl CallerPaths {
     pub fn here() -> Self {
         Self { windows_root: None }
     }
@@ -115,7 +115,7 @@ impl Shown {
     }
 
     /// `file` is absolute.
-    pub fn path(&self, file: &Path) -> String {
+    pub fn of(&self, file: &Path) -> String {
         let file = file.display().to_string();
         match &self.windows_root {
             None => file,

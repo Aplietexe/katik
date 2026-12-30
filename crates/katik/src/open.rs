@@ -1,5 +1,5 @@
 use crate::{
-    saved::{Original, Saved, grouped},
+    saved::{Original, Saved, with_thousands_separators},
     session::{Opened, Session, mistake},
     visit::denies,
 };
@@ -23,7 +23,7 @@ use tokio::{
     time::Instant,
 };
 
-pub const ROOM: usize = 32 * 1024;
+pub const REPLY_BYTES: usize = 32 * 1024;
 
 pub struct Answer {
     pub text: Reply,
@@ -38,17 +38,17 @@ pub async fn open(session: &Session, args: &Open, until: Instant) -> Vec<Answer>
 }
 
 pub fn write_all<V>(views: &[Result<V, Reply>], write: impl Fn(&V, usize) -> Reply) -> Vec<Reply> {
-    let whole = |view: &Result<V, Reply>| view.as_ref().map_or_else(Reply::clone, |view| write(view, ROOM));
+    let whole = |view: &Result<V, Reply>| view.as_ref().map_or_else(Reply::clone, |view| write(view, REPLY_BYTES));
     let whole: Vec<Reply> = views.iter().map(whole).collect();
     let needs: Vec<usize> = whole.iter().map(Reply::len).collect();
     let fit = |((view, whole), room): ((&Result<V, Reply>, Reply), usize)| match view {
         Ok(view) if whole.len() > room => write(view, room),
         _ => whole,
     };
-    views.iter().zip(whole).zip(share(&needs, ROOM)).map(fit).collect()
+    views.iter().zip(whole).zip(fair_shares(&needs, REPLY_BYTES)).map(fit).collect()
 }
 
-fn share(needs: &[usize], room: usize) -> Vec<usize> {
+fn fair_shares(needs: &[usize], room: usize) -> Vec<usize> {
     let mut order: Vec<usize> = (0..needs.len()).collect();
     order.sort_by_key(|at| needs[*at]);
     let mut shares = vec![0; needs.len()];
@@ -65,9 +65,9 @@ struct View {
     reused: bool,
     words: Vec<String>,
     raw: Option<Listing>,
-    from: Option<usize>,
+    first_line: Option<usize>,
     image: Option<Image>,
-    file: PathBuf,
+    shown_file: PathBuf,
 }
 
 async fn prepare(
@@ -78,8 +78,8 @@ async fn prepare(
 ) -> Result<View, Reply> {
     let source = source.as_ref().map_err(mistake)?;
     let Opened { saved, place, reused } = session.open(source, args.refresh, until).await?;
-    let (words, file) = (Vec::new(), saved.file.clone());
-    let view = View { saved: saved.clone(), reused, words, raw: None, from: None, image: None, file };
+    let (words, shown_file) = (Vec::new(), saved.auto_file.clone());
+    let view = View { saved: saved.clone(), reused, words, raw: None, first_line: None, image: None, shown_file };
     match (args.format, &saved.original) {
         (Format::Auto, _) => view.auto(place).await,
         (_, None) => Err(mistake("A saved search opens only with format auto.")),
@@ -87,7 +87,7 @@ async fn prepare(
             if let Some(Failure::Site { reason, .. }) = &saved.failure
                 && denies(*reason)
             {
-                session.visitor.suspect(&original.address, "caller looked closer");
+                session.visitor.keep_for_review(&original.final_url, "caller looked closer");
             }
             view.raw(original, place)
         }
@@ -125,7 +125,7 @@ impl View {
     }
 
     fn raw(mut self, original: &Original, place: Place) -> Result<Self, Reply> {
-        self.file.clone_from(&original.file);
+        self.shown_file.clone_from(&original.file);
         let html = match original.kind.kind {
             Kind::Html => true,
             Kind::Json | Kind::Notebook | Kind::Text => false,
@@ -134,10 +134,10 @@ impl View {
                 return Ok(self);
             }
         };
-        if original.cut {
+        if original.ended_early {
             self.words.push("The connection ended early, so the text stops there.".into());
         }
-        if original.scripts {
+        if original.ran_scripts {
             self.words.push("Scripts changed this page after it loaded. auto shows the result.".into());
         }
         match read(original) {
@@ -202,7 +202,7 @@ impl View {
                     Some(count) => format!("Page {page} of {count}."),
                     None => format!("Page {page}."),
                 });
-                (self.image, self.file) = (Some(image), file);
+                (self.image, self.shown_file) = (Some(image), file);
             }
             Err(problem) => self.words.push(problem),
         }
@@ -212,7 +212,7 @@ impl View {
     fn start(mut self, place: Place) -> Result<Self, Reply> {
         let Some(text) = self.text() else { return Ok(self) };
         let total = text.total();
-        let from = match place {
+        let first_line = match place {
             Place::Start | Place::Result(_) => 1,
             Place::Line(line) if line.get() > total => return Err(no_line(line, text)),
             Place::Line(line) => line.get(),
@@ -224,7 +224,7 @@ impl View {
         if total == 0 {
             self.words.push("There is no text.".into());
         } else {
-            self.from = Some(from);
+            self.first_line = Some(first_line);
         }
         Ok(self)
     }
@@ -240,20 +240,20 @@ impl View {
             reply.say(words);
         }
         let mut files = Reply::default();
-        self.saved.locate(&mut files, &self.file);
-        let (Some(text), Some(from)) = (self.text(), self.from) else {
+        self.saved.locate(&mut files, &self.shown_file);
+        let (Some(text), Some(first_line)) = (self.text(), self.first_line) else {
             reply.append(files);
             return reply;
         };
-        let fit = fit(text, from, most, room.saturating_sub(reply.len() + files.len() + AROUND));
+        let fit = fit(text, first_line, most, room.saturating_sub(reply.len() + files.len() + RANGE_AND_ENDING_BYTES));
         let next = NonZeroUsize::new(fit.last + 1).filter(|next| next.get() <= text.total());
         let place = next.map(|next| {
             let keep = if self.raw.is_some() { " with format raw" } else { "" };
             format!(" Next {}{keep}", self.saved.at(Place::Line(next)))
         });
-        reply.say(format_args!("Lines {from}-{} of {}.{}", fit.last, text.total(), place.unwrap_or_default()));
+        reply.say(format_args!("Lines {first_line}-{} of {}.{}", fit.last, text.total(), place.unwrap_or_default()));
         reply.append(files);
-        for number in from..=fit.last {
+        for number in first_line..=fit.last {
             let Some(line) = text.line(number) else { break };
             let room = if number == fit.last { fit.cut } else { None };
             let missing = reply.numbered(number, line, room.unwrap_or(usize::MAX));
@@ -277,7 +277,7 @@ fn no_line(line: NonZeroUsize, text: &Listing) -> Reply {
     mistake(format_args!("There is no line {line}. The text has {}.", text.total()))
 }
 
-const AROUND: usize = 200;
+const RANGE_AND_ENDING_BYTES: usize = 200;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Fit {
@@ -286,19 +286,19 @@ struct Fit {
     cut: Option<usize>,
 }
 
-fn fit(text: &Listing, from: usize, most: usize, room: usize) -> Fit {
+fn fit(text: &Listing, first_line: usize, most: usize, room: usize) -> Fit {
     let mut left = room;
-    let end = from.saturating_add(most - 1).min(text.total());
-    for number in from..=end {
+    let end = first_line.saturating_add(most - 1).min(text.total());
+    for number in first_line..=end {
         let (Some(Line::Site(line)) | Some(Line::Katik(line))) = text.line(number) else { break };
-        let around = number.to_string().len() + 2;
-        if around + line.len() <= left {
-            left -= around + line.len();
+        let number_mark_and_break = number.to_string().len() + 2;
+        if number_mark_and_break + line.len() <= left {
+            left -= number_mark_and_break + line.len();
             continue;
         }
-        let too_long = around + line.len() > room;
-        if number == from || (too_long && left > room / 2) {
-            return Fit { last: number, cut: Some(left.saturating_sub(around)) };
+        let too_long = number_mark_and_break + line.len() > room;
+        if number == first_line || (too_long && left > room / 2) {
+            return Fit { last: number, cut: Some(left.saturating_sub(number_mark_and_break)) };
         }
         return Fit { last: number - 1, cut: None };
     }
@@ -316,7 +316,7 @@ async fn shrink(file: Vec<u8>, doing: &str) -> Result<Image, String> {
 }
 
 fn details(original: &Original) -> String {
-    format!("{}, {} bytes.", original.kind.name, grouped(original.bytes))
+    format!("{}, {} bytes.", original.kind.name, with_thousands_separators(original.bytes))
 }
 
 #[cfg(test)]
@@ -364,7 +364,7 @@ mod tests {
 
         #[test]
         fn shares_fit_and_none_is_wasted(needs in prop::collection::vec(0..900usize, 1..5), room in 0..1000usize) {
-            let shares = share(&needs, room);
+            let shares = fair_shares(&needs, room);
             let given: usize = shares.iter().sum();
             prop_assert!(given <= room);
             let short: Vec<usize> = (0..needs.len()).filter(|at| shares[*at] < needs[*at]).collect();

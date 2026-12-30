@@ -26,7 +26,7 @@ use url::Url;
 
 const DOWNLOAD: Duration = Duration::from_millis(23_500);
 
-const SAVED: u64 = 256 << 20;
+const MAX_SAVED_BYTES: u64 = 256 << 20;
 
 #[derive(Debug)]
 pub struct Session {
@@ -61,7 +61,7 @@ pub fn mistake(words: impl std::fmt::Display) -> Reply {
 
 impl Session {
     pub fn new(visitor: Visitor) -> Self {
-        let library = Library::new(SAVED, |saved: &Arc<Saved>| saved.files.bytes());
+        let library = Library::new(MAX_SAVED_BYTES, |saved: &Arc<Saved>| saved.files.bytes());
         let shelf = Arc::new(Mutex::new(Shelf { library, downloads: HashMap::new() }));
         Self { visitor: Arc::new(visitor), shelf, started: Instant::now() }
     }
@@ -106,7 +106,7 @@ impl Session {
                 return failed(visit::timeout(Stage::Document, problem));
             }
         };
-        Ok(Opened { place: visit::line(address.url(), &saved), saved, reused })
+        Ok(Opened { place: visit::github_line(address.url(), &saved), saved, reused })
     }
 
     fn download(&self, url: &Url, refresh: bool) -> (Download, bool) {
@@ -162,7 +162,7 @@ impl Session {
             text: Ok(listing),
             notes: Vec::new(),
             fetched: Instant::now(),
-            file: file.map_err(|e| format!("Katik couldn't save the search: {e}."))?,
+            auto_file: file.map_err(|e| format!("Katik couldn't save the search: {e}."))?,
             results,
             files,
         });

@@ -109,7 +109,7 @@ fn provider_keys() -> [Check; 2] {
 fn clients() -> Vec<Check> {
     let Ok(katik) = paths::command() else { return Vec::new() };
     let (mut checks, missing) = clients::ask_all(|client| {
-        if client.knows(&katik) {
+        if client.starts(&katik) {
             Ok(format!("{client} starts Katik."))
         } else {
             Err(format!("{client} doesn't start this Katik. Run katik setup."))

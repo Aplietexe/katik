@@ -56,7 +56,7 @@ fn main() -> ExitCode {
 
 fn serve(windows: bool) -> Result<(), String> {
     let installed = paths::Installed::here()?;
-    let shown = if windows { paths::Shown::windows()? } else { paths::Shown::here() };
+    let caller_paths = if windows { paths::CallerPaths::windows()? } else { paths::CallerPaths::here() };
     let notes = notes::Notes::open(&paths::data()?).inspect_err(|problem| eprintln!("katik: {problem}")).ok();
     let directory = directory::Directory::claim(&paths::sessions()?)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -66,7 +66,7 @@ fn serve(windows: bool) -> Result<(), String> {
         .map_err(|e| format!("Katik can't start: {e}."))?;
     let served = runtime.block_on(async {
         let browser = Browser::new(installed.browser(), directory.path.clone());
-        let visitor = visit::Visitor::new(&directory, shown, Http::new()?, browser, notes);
+        let visitor = visit::Visitor::new(&directory, caller_paths, Http::new()?, browser, notes);
         mcp::serve(session::Session::new(visitor), keys::Keys::load()).await
     });
     // Whatever still runs has no caller left. A note about the last visit gets a moment to reach the disk.

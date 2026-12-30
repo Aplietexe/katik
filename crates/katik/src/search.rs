@@ -1,5 +1,5 @@
 use crate::{
-    open::ROOM,
+    open::REPLY_BYTES,
     providers::{Providers, Query, explain},
     saved::Saved,
     session::{Session, mistake},
@@ -19,10 +19,10 @@ use tokio::{join, time::Instant};
 
 /// How many results a reply shows. Callers have opened 99% of theirs from the first ten.
 const RESULTS: usize = 10;
-const ROOM_PER_QUERY: usize = ROOM / 4;
-const HEADING: usize = 250;
-const TITLE: usize = 300;
-const EXCERPTS: usize = 400;
+const ROOM_PER_QUERY: usize = REPLY_BYTES / 4;
+const HEADING_BYTES: usize = 250;
+const TITLE_BYTES: usize = 300;
+const MIN_EXCERPT_BYTES: usize = 400;
 
 pub async fn search(args: &Search, session: &Session, providers: &Providers, until: Instant) -> Vec<Reply> {
     let today = Offset::UTC.to_datetime(Timestamp::now()).date();
@@ -85,13 +85,14 @@ fn listing(hits: &[Hit]) -> Listing {
 fn write(hits: &[Hit], failures: &[Failure], saved: &Saved) -> Reply {
     let mut end = Reply::default();
     report(&mut end, failures);
-    let mut left = ROOM_PER_QUERY.saturating_sub(end.len() + HEADING);
+    let mut left = ROOM_PER_QUERY.saturating_sub(end.len() + HEADING_BYTES);
     let texts: Vec<String> = hits.iter().map(excerpts).collect();
     let mut shares: Vec<usize> = Vec::new();
     for (hit, text) in hits.iter().zip(&texts).take(RESULTS) {
-        let share = size(text).min(EXCERPTS);
-        let need =
-            size(&introduce(RESULTS, hit)) + TITLE.min(size(hit.title.unmarked())) + size(hit.address.url().as_str());
+        let share = quoted_bytes(text).min(MIN_EXCERPT_BYTES);
+        let need = quoted_bytes(&introduce(RESULTS, hit))
+            + TITLE_BYTES.min(quoted_bytes(hit.title.unmarked()))
+            + quoted_bytes(hit.address.url().as_str());
         if need + share > left && !shares.is_empty() {
             break;
         }
@@ -99,7 +100,7 @@ fn write(hits: &[Hit], failures: &[Failure], saved: &Saved) -> Reply {
         shares.push(share);
     }
     for (share, text) in shares.iter_mut().zip(&texts) {
-        let more = left.min(size(text) - *share);
+        let more = left.min(quoted_bytes(text) - *share);
         *share += more;
         left -= more;
     }
@@ -111,10 +112,10 @@ fn write(hits: &[Hit], failures: &[Failure], saved: &Saved) -> Reply {
     reply.say(saved.at(Place::Start));
     reply.say(format_args!("Results 1-{shown} of {}.{next}", hits.len()));
     report(&mut reply, failures);
-    saved.locate(&mut reply, &saved.file);
+    saved.locate(&mut reply, &saved.auto_file);
     for ((number, hit), (share, text)) in (1..).zip(hits).zip(shares.iter().zip(&texts)) {
         reply.say(introduce(number, hit));
-        reply.quote_flat(&Remote::new(&clip(flat(&hit.title).unmarked(), TITLE)));
+        reply.quote_flat(&Remote::new(&clip(flat(&hit.title).unmarked(), TITLE_BYTES)));
         reply.quote(&address(hit));
         reply.quote(&Remote::new(&clip(text, *share)));
     }
@@ -144,12 +145,12 @@ fn excerpts(hit: &Hit) -> String {
     hit.excerpts.iter().map(Remote::unmarked).collect::<Vec<_>>().join("\n")
 }
 
-fn size(text: &str) -> usize {
+fn quoted_bytes(text: &str) -> usize {
     text.len() + 1 + text.lines().count()
 }
 
 fn clip(text: &str, room: usize) -> String {
-    if size(text) <= room {
+    if quoted_bytes(text) <= room {
         return text.to_owned();
     }
     let mut end = 0;

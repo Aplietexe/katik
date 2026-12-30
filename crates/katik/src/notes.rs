@@ -90,7 +90,7 @@ impl Notes {
     }
 
     /// Can wait, like `learn`.
-    pub fn suspect(&self, url: &Url, why: &str, now: SystemTime) {
+    pub fn keep_for_review(&self, url: &Url, why: &str, now: SystemTime) {
         self.write(now, |db| {
             let new = (url.as_str(), why, seconds(now) + SUSPECT_LASTS);
             db.execute("INSERT OR IGNORE INTO suspects VALUES (?, ?, ?)", new).map(drop)

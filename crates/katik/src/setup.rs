@@ -54,7 +54,7 @@ pub fn run() -> ExitCode {
         problem(e);
     }
     let (registered, _) = clients::ask_all(|client| {
-        if client.knows(&command) {
+        if client.starts(&command) {
             return Ok(None);
         }
         client.register(&command).map_err(|e| format!("{client} didn't accept Katik: {e}"))?;

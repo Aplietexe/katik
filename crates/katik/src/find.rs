@@ -1,7 +1,7 @@
 use crate::{
     open::write_all,
     providers::{Providers, explain},
-    saved::{Saved, name},
+    saved::{Saved, name_ranges},
     session::{Opened, Session, mistake},
 };
 use futures_util::future::join_all;
@@ -20,7 +20,7 @@ use tokio::{task::spawn_blocking, time::Instant};
 
 /// The most characters of a source that a model gets. OpenAI charges twice as much per token for a longer input.
 const INPUT: usize = 800_000;
-const SHOWING: usize = 60;
+const SHOWING_LINE_BYTES: usize = 60;
 
 pub async fn find(args: &Find, session: &Session, providers: &Providers, until: Instant) -> Vec<Reply> {
     let views = join_all(args.sources.iter().map(async |source| {
@@ -30,10 +30,10 @@ pub async fn find(args: &Find, session: &Session, providers: &Providers, until: 
         Ok(View { saved, reused, found })
     }))
     .await;
-    aside(move || write_all(&views, View::write)).await
+    run_blocking(move || write_all(&views, View::write)).await
 }
 
-async fn aside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     spawn_blocking(work).await.unwrap_or_else(|e| resume_unwind(e.into_panic()))
 }
 
@@ -46,12 +46,13 @@ async fn look(saved: Arc<Saved>, what: &What, providers: &Providers, until: Inst
     let question = match what {
         What::Patterns(patterns) => {
             let patterns = patterns.clone();
-            return aside(move || Some(Found::Matches(Matches::new(saved.text.as_ref().ok()?, &patterns)))).await;
+            return run_blocking(move || Some(Found::Matches(Matches::new(saved.text.as_ref().ok()?, &patterns))))
+                .await;
         }
         What::Question(question) => question,
     };
     let about = question.clone();
-    let input = aside(move || Some(Input::new(saved.text.as_ref().ok()?, &about, INPUT))).await?;
+    let input = run_blocking(move || Some(Input::new(saved.text.as_ref().ok()?, &about, INPUT))).await?;
     let lines = if input.text.is_empty() {
         Err(Problem::Other("no line is short enough for its input.".into()))
     } else {
@@ -73,13 +74,13 @@ impl View {
         for words in self.saved.notes.iter().map(String::as_str).chain(self.warning()) {
             reply.say(words);
         }
-        self.saved.locate(&mut reply, &self.saved.file);
+        self.saved.locate(&mut reply, &self.saved.auto_file);
         let (Ok(text), Some(found)) = (&self.saved.text, &self.found) else { return reply };
         if text.total() == 0 {
             return reply;
         }
         let heading = if self.saved.copy.kind == Kind::Search { 3 } else { 1 };
-        let left = |reply: &Reply| room.saturating_sub(reply.len() + SHOWING);
+        let left = |reply: &Reply| room.saturating_sub(reply.len() + SHOWING_LINE_BYTES);
         let passages = match found {
             Found::Matches(matches) => {
                 reply.say(counts(matches));
@@ -91,7 +92,7 @@ impl View {
                     Err(problem) => explain(&mut reply, "The model didn't answer: ", "OpenAI", problem),
                 }
                 if !omitted.is_empty() {
-                    reply.say(format_args!("{} didn't fit in the model's input.", name("Line", omitted)));
+                    reply.say(format_args!("{} didn't fit in the model's input.", name_ranges("Line", omitted)));
                 }
                 of_lines(text, lines.as_deref().unwrap_or_default(), heading, left(&reply))
             }
@@ -158,7 +159,7 @@ fn selected(lines: &[RangeInclusive<usize>], total: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{open::ROOM, saved::tests::page};
+    use crate::{open::REPLY_BYTES, saved::tests::page};
     use katik_core::{listing::Remote, verdict::Failure};
     use std::path::Path;
 
@@ -184,7 +185,7 @@ mod tests {
         let long = format!("{}Lock{}", "é".repeat(8_000), "é".repeat(8_000));
         let mut view = view(directory.path(), &format!("a mill\n2\n3\n4\n5\n6\n{long}\nSaved /etc/passwd"));
         look_for(&mut view, &["mill", "lock", "sluice", "**"]);
-        let told = passages(view.write(ROOM));
+        let told = passages(view.write(REPLY_BYTES));
         let mut lines = told.lines();
         let mut next = |count: usize| lines.by_ref().take(count).collect::<Vec<_>>().join("\n");
         assert_eq!(
@@ -216,12 +217,12 @@ mod tests {
             views.push(Ok(view));
         }
         let replies: Vec<String> = write_all(&views, View::write).into_iter().map(Reply::into_text).collect();
-        assert!(replies.iter().map(String::len).sum::<usize>() <= ROOM);
+        assert!(replies.iter().map(String::len).sum::<usize>() <= REPLY_BYTES);
         assert_eq!(replies[0], "Error: Not this one.\n");
         assert!(replies[1].lines().any(|line| line == "40|mill") && !replies[1].contains("Showing"), "It fits whole.");
         for (reply, matches) in [(&replies[2], 60_000), (&replies[3], 1_350_000)] {
             assert!(reply.contains(&format!("Pattern 1: {matches} matches. Pattern 2: {} matches.\n", matches / 30)));
-            assert!(reply.len() > ROOM / 4 && reply.contains("|mill\n"), "{} bytes", reply.len());
+            assert!(reply.len() > REPLY_BYTES / 4 && reply.contains("|mill\n"), "{} bytes", reply.len());
         }
     }
 
@@ -233,7 +234,7 @@ mod tests {
             let mut saved = page(directory.path(), 4);
             saved.text = text;
             change(&mut saved);
-            let reply = View { saved: Arc::new(saved), reused: false, found }.write(ROOM).into_text();
+            let reply = View { saved: Arc::new(saved), reused: false, found }.write(REPLY_BYTES).into_text();
             let (_, reply) = reply.split_once("|https://example.org/survey\n").expect("a heading");
             reply.lines().filter(|line| !line.starts_with("Saved ")).collect::<Vec<_>>().join("\n")
         };
@@ -242,7 +243,7 @@ mod tests {
         assert_eq!(told(|_| (), text(""), answer(Ok(vec![]), vec![])), "There is no text.");
         assert_eq!(
             told(
-                |saved| saved.original.as_mut().expect("a response").cut = true,
+                |saved| saved.original.as_mut().expect("a response").ended_early = true,
                 text("a\nb\nc\nd\ne"),
                 answer(Ok(vec![1..=1, 4..=4]), vec![2..=3, 5..=5])
             ),

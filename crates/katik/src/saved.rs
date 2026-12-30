@@ -1,4 +1,4 @@
-use crate::{lock, paths::Shown};
+use crate::{lock, paths::CallerPaths};
 use katik_core::{
     args::Address,
     library::Ending,
@@ -34,7 +34,7 @@ pub struct Saved {
     pub text: Result<Listing, String>,
     pub notes: Vec<String>,
     pub fetched: Instant,
-    pub file: PathBuf,
+    pub auto_file: PathBuf,
     pub results: Vec<Address>,
     pub files: Files,
 }
@@ -42,17 +42,17 @@ pub struct Saved {
 /// The response as the site sent it, decompressed.
 #[derive(Debug)]
 pub struct Original {
-    pub address: Url,
+    pub final_url: Url,
     pub status: u16,
     pub file: PathBuf,
     pub bytes: u64,
     pub kind: Type,
     pub content_type: Option<String>,
-    pub cut: bool,
-    pub scripts: bool,
+    pub ended_early: bool,
+    pub ran_scripts: bool,
 }
 
-const TITLE: usize = 500;
+const TITLE_CHARS: usize = 500;
 
 impl Saved {
     pub fn introduce(&self, reply: &mut Reply, reused: bool) {
@@ -62,7 +62,8 @@ impl Saved {
         reply.say(self.at(Place::Start));
         if let Some(title) = &self.title {
             let title = title.unmarked();
-            let (shown, rest) = title.split_at(title.char_indices().nth(TITLE).map_or(title.len(), |(end, _)| end));
+            let (shown, rest) =
+                title.split_at(title.char_indices().nth(TITLE_CHARS).map_or(title.len(), |(end, _)| end));
             reply.quote_flat(&Remote::new(shown));
             if !rest.is_empty() {
                 reply.say(format_args!("The title has {} more characters.", rest.chars().count()));
@@ -70,11 +71,11 @@ impl Saved {
         }
         match (&self.original, &self.failure) {
             (Some(original), Some(failure)) => {
-                let tier = if original.scripts { 2 } else { 1 };
-                reply.append(explain(failure, Some(tier), Some(original.status), Some(&original.address)));
+                let tier = if original.ran_scripts { 2 } else { 1 };
+                reply.append(explain(failure, Some(tier), Some(original.status), Some(&original.final_url)));
             }
             (Some(original), None) => {
-                reply.quote_flat(&Remote::new(original.address.as_str()));
+                reply.quote_flat(&Remote::new(original.final_url.as_str()));
                 if original.status != 200 {
                     reply.say(format_args!("Status {}", original.status));
                 }
@@ -86,11 +87,11 @@ impl Saved {
         }
     }
 
-    pub fn locate(&self, reply: &mut Reply, file: &Path) {
+    pub fn locate(&self, reply: &mut Reply, shown_file: &Path) {
         if let Some(rendered) = &self.rendered {
-            reply.say(format_args!("Rendered {}", self.files.shown.path(rendered)));
+            reply.say(format_args!("Rendered {}", self.files.caller_paths.of(rendered)));
         }
-        reply.say(format_args!("Saved {}", self.files.shown.path(file)));
+        reply.say(format_args!("Saved {}", self.files.caller_paths.of(shown_file)));
     }
 
     pub fn is_incomplete(&self) -> bool {
@@ -99,7 +100,7 @@ impl Saved {
 
     pub fn ending(&self) -> Ending {
         match (&self.original, &self.failure) {
-            (Some(Original { cut: true, .. }), _) => Ending::Partial,
+            (Some(Original { ended_early: true, .. }), _) => Ending::Partial,
             (_, Some(_)) => Ending::Failed,
             (_, None) => Ending::Readable,
         }
@@ -110,7 +111,7 @@ impl Saved {
     }
 }
 
-pub fn explain(failure: &Failure, tier: Option<u8>, status: Option<u16>, address: Option<&Url>) -> Reply {
+pub fn explain(failure: &Failure, tier: Option<u8>, status: Option<u16>, final_url: Option<&Url>) -> Reply {
     let mut reply = Reply::default();
     match failure {
         Failure::Site { reason, cause, evidence, by, .. } => {
@@ -139,8 +140,8 @@ pub fn explain(failure: &Failure, tier: Option<u8>, status: Option<u16>, address
         reply.say(format_args!("{name}:"));
         reply.quote_flat(value);
     };
-    if let Some(address) = address {
-        field("final_url", &Remote::new(address.as_str()));
+    if let Some(final_url) = final_url {
+        field("final_url", &Remote::new(final_url.as_str()));
     }
     if let Failure::Site { retry_after, open_from, .. } = failure {
         if let Some(retry_after) = retry_after {
@@ -196,7 +197,7 @@ fn age(time: Duration) -> String {
     format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
 }
 
-pub fn grouped(number: u64) -> String {
+pub fn with_thousands_separators(number: u64) -> String {
     let digits = number.to_string();
     let mut grouped = String::new();
     for (at, digit) in digits.char_indices() {
@@ -208,7 +209,7 @@ pub fn grouped(number: u64) -> String {
     grouped
 }
 
-pub fn name(noun: &str, ranges: &[RangeInclusive<usize>]) -> String {
+pub fn name_ranges(noun: &str, ranges: &[RangeInclusive<usize>]) -> String {
     let is_one = |range: &RangeInclusive<usize>| range.start() == range.end();
     let word = |range: &RangeInclusive<usize>| {
         if is_one(range) { range.start().to_string() } else { format!("{} to {}", range.start(), range.end()) }
@@ -226,13 +227,13 @@ pub fn name(noun: &str, ranges: &[RangeInclusive<usize>]) -> String {
 pub struct Files {
     directory: PathBuf,
     copy: CopyId,
-    pub shown: Shown,
+    pub caller_paths: CallerPaths,
     written: Mutex<HashMap<PathBuf, u64>>,
 }
 
 impl Files {
-    pub fn new(directory: PathBuf, copy: CopyId, shown: Shown) -> Self {
-        Self { directory, copy, shown, written: Mutex::default() }
+    pub fn new(directory: PathBuf, copy: CopyId, caller_paths: CallerPaths) -> Self {
+        Self { directory, copy, caller_paths, written: Mutex::default() }
     }
 
     pub fn path(&self, ending: &str) -> PathBuf {
@@ -268,28 +269,28 @@ pub mod tests {
 
     pub fn page(directory: &Path, number: u32) -> Saved {
         let copy = CopyId { kind: Kind::Page, number };
-        let files = Files::new(directory.to_owned(), copy, Shown::here());
+        let files = Files::new(directory.to_owned(), copy, CallerPaths::here());
         let file = files.write("md", b"one\ntwo\n").expect("a writable directory");
         Saved {
             session: "p1-k7qm".parse::<Reference>().expect("a reference").session,
             copy,
             title: Some(Remote::new("River\n survey")),
             original: Some(Original {
-                address: Url::parse("https://example.org/survey").expect("a URL"),
+                final_url: Url::parse("https://example.org/survey").expect("a URL"),
                 status: 200,
                 file: file.clone(),
                 bytes: 8,
                 kind: Type { kind: katik_read::kind::Kind::Html, name: "HTML page", extension: "html".into() },
                 content_type: None,
-                cut: false,
-                scripts: false,
+                ended_early: false,
+                ran_scripts: false,
             }),
             failure: None,
             rendered: None,
             text: Ok(Listing::site(&Remote::new("one\ntwo"))),
             notes: Vec::new(),
             fetched: Instant::now(),
-            file,
+            auto_file: file,
             results: Vec::new(),
             files,
         }
@@ -298,7 +299,7 @@ pub mod tests {
     fn told(saved: &Saved, reused: bool) -> String {
         let mut reply = Reply::default();
         saved.introduce(&mut reply, reused);
-        saved.locate(&mut reply, &saved.file);
+        saved.locate(&mut reply, &saved.auto_file);
         reply.into_text().replace(&*saved.files.directory.to_string_lossy(), "DIR")
     }
 
@@ -307,22 +308,25 @@ pub mod tests {
         let directory = tempfile::tempdir().expect("a directory");
         let mut saved = page(directory.path(), 4);
         assert_eq!(told(&saved, false), "p4-k7qm\n|River survey\n|https://example.org/survey\nSaved DIR/p4.md\n");
-        saved.original = saved.original.map(|original| Original { status: 404, cut: true, ..original });
+        saved.original = saved.original.map(|original| Original { status: 404, ended_early: true, ..original });
         saved.fetched = Instant::now() - Duration::from_secs(299);
         assert_eq!(
             told(&saved, true),
             "Incomplete\np4-k7qm\n|River survey\n|https://example.org/survey\nStatus 404\n\
              Fetched 4 minutes ago. Set refresh to fetch it again.\nSaved DIR/p4.md\n"
         );
-        saved.title = Some(Remote::new(&"é".repeat(TITLE + 7)));
-        assert!(told(&saved, false).contains(&format!("\n|{}\nThe title has 7 more characters.\n", "é".repeat(TITLE))));
+        saved.title = Some(Remote::new(&"é".repeat(TITLE_CHARS + 7)));
+        assert!(
+            told(&saved, false)
+                .contains(&format!("\n|{}\nThe title has 7 more characters.\n", "é".repeat(TITLE_CHARS)))
+        );
     }
 
     #[test]
     fn a_failed_visit_explains_itself() {
         let directory = tempfile::tempdir().expect("a directory");
         let mut saved = page(directory.path(), 5);
-        saved.original = saved.original.map(|original| Original { status: 403, scripts: true, ..original });
+        saved.original = saved.original.map(|original| Original { status: 403, ran_scripts: true, ..original });
         saved.rendered = Some("/tmp/p5.rendered.html".into());
         saved.failure = Some(Failure::Site {
             reason: Reason::RateLimit,
@@ -349,9 +353,12 @@ pub mod tests {
 
     #[test]
     fn numbers_and_ages_read_naturally() {
-        assert_eq!(name("Page", &[1..=2, 9..=9]), "Pages 1 to 2 and 9");
-        assert_eq!(name("Line", &[2..=3, 5..=5, 7..=90]), "Lines 2 to 3, 5 and 7 to 90");
-        assert_eq!([7, 999, 1000, 48211, 1234567].map(grouped), ["7", "999", "1,000", "48,211", "1,234,567"]);
+        assert_eq!(name_ranges("Page", &[1..=2, 9..=9]), "Pages 1 to 2 and 9");
+        assert_eq!(name_ranges("Line", &[2..=3, 5..=5, 7..=90]), "Lines 2 to 3, 5 and 7 to 90");
+        assert_eq!(
+            [7, 999, 1000, 48211, 1234567].map(with_thousands_separators),
+            ["7", "999", "1,000", "48,211", "1,234,567"]
+        );
         let ages = [0, 1, 59, 60, 119, 120, 899].map(|seconds| age(Duration::from_secs(seconds)));
         assert_eq!(ages, ["0 seconds", "1 second", "59 seconds", "1 minute", "1 minute", "2 minutes", "14 minutes"]);
     }

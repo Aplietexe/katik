@@ -94,7 +94,7 @@ impl fmt::Display for Client {
 }
 
 impl Client {
-    pub fn knows(&self, katik: &Path) -> bool {
+    pub fn starts(&self, katik: &Path) -> bool {
         self.ask(self.kind.show, &[]).is_ok_and(|entry| entry.contains(&*katik.to_string_lossy()))
     }
 
