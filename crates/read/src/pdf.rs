@@ -59,7 +59,9 @@ async fn poppler(program: &str, arguments: impl FnOnce(&mut Command) -> &mut Com
         .output()
         .await
         .map_err(|error| match error.kind() {
-            ErrorKind::NotFound => "Poppler is missing. Run katik setup to install it, then open this PDF again.",
+            ErrorKind::NotFound => {
+                "Poppler is missing. Run katik setup to install it, then open this PDF's URL with refresh."
+            }
             _ => "Poppler didn't start. Run katik doctor to see why.",
         })?;
     let complaint = String::from_utf8_lossy(&output.stderr);
