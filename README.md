@@ -55,7 +55,7 @@ Only your user can read these files. The notes hold keyed hashes in place of add
 sqlite3 ~/.local/share/katik/notes.db 'SELECT url, why FROM suspects'
 ```
 
-Searches go to OpenAI and Brave. The text of a page leaves your computer only when an agent asks `web_find` a question about it, and then it goes to OpenAI.
+Searches go to OpenAI and Brave. Katik sends the text of a page to OpenAI only when an agent asks `web_find` a question about it. The agent itself sends what it reads to its own model.
 
 To remove Katik, delete these files and the `katik` entry in each client.
 
