@@ -81,9 +81,9 @@ const TITLE: usize = 500;
 
 impl Saved {
     /// Everything that comes before the text or the passages, except the range of lines.
-    pub fn heading(&self, reply: &mut Reply, reused: bool) {
+    pub fn heading(&self, reply: &mut Reply, reused: bool, warning: Option<&str>) {
         self.introduce(reply, reused);
-        for note in &self.notes {
+        for note in self.notes.iter().map(String::as_str).chain(warning) {
             reply.say(note);
         }
         self.locate(reply, &self.file);
@@ -302,7 +302,7 @@ pub mod tests {
 
     fn heading(saved: &Saved, reused: bool) -> String {
         let mut reply = Reply::default();
-        saved.heading(&mut reply, reused);
+        saved.heading(&mut reply, reused, None);
         reply.into_text().replace(&*saved.files.directory.to_string_lossy(), "DIR")
     }
 
