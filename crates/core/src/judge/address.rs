@@ -85,6 +85,13 @@ fn is_home(url: &Url) -> bool {
     }
 }
 
+/// Microsoft sends links such as `aka.ms/no-such-page` to the front page of Bing.
+fn is_dead_microsoft_link(address: &Url) -> bool {
+    host(address) == "bing.com"
+        && is_home(address)
+        && address.query_pairs().any(|(name, value)| name == "ref" && matches!(&*value, "aka" | "go"))
+}
+
 /// `/?p=1936` names an item that way.
 fn numbered_parameters(url: &Url) -> Vec<String> {
     let is_number = |value: &str| value.len() >= 3 && value.bytes().all(|byte| byte.is_ascii_digit());
@@ -103,6 +110,9 @@ fn follows_short_link(requested: &Url, address: &Url) -> bool {
 /// After a redirect, is the final page about something other than what was asked for?
 pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bool {
     let is_login = mentions_login(requested) && mentions_login(address);
+    if is_dead_microsoft_link(address) {
+        return true;
+    }
     if address == requested || is_login || follows_short_link(requested, address) {
         return false;
     }
