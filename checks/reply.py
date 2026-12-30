@@ -14,6 +14,7 @@ NOTES = (
     r"Page \d+(?: of \d+)?\.",
     r"There is no text\.",
     r"There is no (?:line|page) \d+\. (?:The text|This PDF) has \d+\.",
+    rf"The link names line \d+ of the file\. Open {PLACE} with format raw to see it\.",
     r"Only PDFs have pages\. Name a line instead, such as :L21\.",
     r"This isn't valid JSON, so here it is as sent\.",
     r"This file has no text to search\.",

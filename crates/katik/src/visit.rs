@@ -327,14 +327,11 @@ fn github_raw_url(url: &Url) -> Option<Url> {
     })?
 }
 
-pub fn github_line(url: &Url, saved: &Saved) -> Place {
-    let line = || {
-        let raw_url = github_raw_url(url)?;
-        let final_url = &saved.original.as_ref()?.final_url;
-        let digits = url.fragment()?.strip_prefix('L')?.split(|c: char| !c.is_ascii_digit()).next()?;
-        (final_url.host_str() == raw_url.host_str()).then(|| digits.parse().ok())?
-    };
-    line().map_or(Place::Start, Place::Line)
+pub fn github_line(url: &Url, saved: &Saved) -> Option<NonZeroUsize> {
+    let raw_url = github_raw_url(url)?;
+    let final_url = &saved.original.as_ref()?.final_url;
+    let digits = url.fragment()?.strip_prefix('L')?.split(|c: char| !c.is_ascii_digit()).next()?;
+    (final_url.host_str() == raw_url.host_str()).then(|| digits.parse().ok())?
 }
 
 #[cfg(test)]

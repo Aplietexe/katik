@@ -18,6 +18,7 @@ use katik_core::{
 };
 use std::{
     collections::HashMap,
+    num::NonZeroUsize,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -41,6 +42,8 @@ pub struct Session {
 pub struct Opened {
     pub saved: Arc<Saved>,
     pub place: Place,
+    /// The line of the file that the address names. Counts the lines as sent, whatever Katik makes of them.
+    pub file_line: Option<NonZeroUsize>,
     /// The copy was here before this call, and the caller named it by URL.
     pub reused: bool,
 }
@@ -93,7 +96,7 @@ impl Session {
             _ if refresh => {
                 Err(mistake("Only a URL or a search result such as s1-k7qm:r3 can be refreshed. Leave out refresh."))
             }
-            place => Ok(Opened { saved, place, reused: false }),
+            place => Ok(Opened { saved, place, file_line: None, reused: false }),
         }
     }
 
@@ -108,7 +111,8 @@ impl Session {
                 return failed(visit::timeout(Stage::Document, problem));
             }
         };
-        Ok(Opened { place: visit::github_line(address.url(), &saved), saved, reused })
+        let file_line = visit::github_line(address.url(), &saved);
+        Ok(Opened { saved, place: Place::Start, file_line, reused })
     }
 
     fn download(&self, url: &Url, refresh: bool) -> (Download, bool) {

@@ -222,6 +222,16 @@ def test_notebook(web: Web, katik: Katik) -> None:
     assert "raw" in "".join(page.own_lines.values())
     assert "6400" in katik.open(page.reference, format="raw").text
 
+    source = json.dumps(json.loads(notebook()), indent=1)
+    web["https://raw.githubusercontent.com/acme/river/main/flow.ipynb"] = answer(source, kind="text/plain")
+    ((line, output),) = [(n, text) for n, text in enumerate(source.splitlines(), 1) if "6400" in text]
+    linked = katik.open(f"https://github.com/acme/river/blob/main/flow.ipynb#L{line}")
+    assert linked.lines == page.lines
+    (note,) = linked.notes
+    assert f"{linked.reference}:L{line} with format raw" in note
+    named = katik.open(f"https://github.com/acme/river/blob/main/flow.ipynb#L{line}", format="raw", max_lines=1)
+    assert named.lines == {line: output}
+
 
 def test_files_without_text(web: Web, katik: Katik) -> None:
     word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"

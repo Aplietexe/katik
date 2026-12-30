@@ -77,8 +77,18 @@ async fn prepare(
     until: Instant,
 ) -> Result<View, Reply> {
     let source = source.as_ref().map_err(mistake)?;
-    let Opened { saved, place, reused } = session.open(source, args.refresh, until).await?;
-    let (words, shown_file) = (Vec::new(), saved.auto_file.clone());
+    let Opened { saved, mut place, file_line, reused } = session.open(source, args.refresh, until).await?;
+    let (mut words, shown_file) = (Vec::new(), saved.auto_file.clone());
+    if let Some(line) = file_line {
+        let is_notebook = saved.original.as_ref().is_some_and(|original| original.kind.kind == Kind::Notebook);
+        let in_file = Place::Line(line);
+        if is_notebook && args.format == Format::Auto {
+            let location = saved.at(in_file);
+            words.push(format!("The link names line {line} of the file. Open {location} with format raw to see it."));
+        } else {
+            place = in_file;
+        }
+    }
     let view = View { saved: saved.clone(), reused, words, raw: None, first_line: None, image: None, shown_file };
     Ok(match (args.format, &saved.original) {
         (Format::Auto, _) => view.auto(place).await,
@@ -108,7 +118,7 @@ async fn prepare(
 impl View {
     async fn auto(mut self, place: Place) -> Self {
         let saved = self.saved.clone();
-        self.words.clone_from(&saved.notes);
+        self.words.extend_from_slice(&saved.notes);
         let problem = match &saved.text {
             Ok(_) => return self.start(place),
             Err(problem) => problem,
