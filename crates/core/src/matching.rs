@@ -30,24 +30,22 @@ struct Pattern {
 
 impl Matches {
     pub fn new(listing: &Listing, patterns: &[String]) -> Self {
-        let has_marks = |text: &String| pattern(text, true).contains(['_', ']']);
+        let has_name_marks = |text: &String| fold_pattern(text, true).contains(['_', ']']);
         let plain = Folded::listing(listing, false);
-        let as_written = patterns.iter().any(has_marks).then(|| Folded::listing(listing, true));
-        let patterns = patterns
-            .iter()
-            .map(|text| {
-                let exact = as_written.as_ref().filter(|_| has_marks(text)).and_then(|listing| {
-                    let folded = pattern(text, true);
-                    let count = listing.count(&folded);
-                    (count > 0).then_some(Pattern { folded, as_written: true, count })
-                });
-                exact.unwrap_or_else(|| {
-                    let folded = pattern(text, false);
-                    let count = plain.count(&folded);
-                    Pattern { folded, as_written: false, count }
-                })
-            })
-            .collect();
+        let as_written = patterns.iter().any(has_name_marks).then(|| Folded::listing(listing, true));
+        let name_found_as_written = |text: &String| {
+            let listing = as_written.as_ref().filter(|_| has_name_marks(text))?;
+            let folded = fold_pattern(text, true);
+            let count = listing.count(&folded);
+            (count > 0).then_some(Pattern { folded, as_written: true, count })
+        };
+        let without_marks = |text: &String| {
+            let folded = fold_pattern(text, false);
+            let count = plain.count(&folded);
+            Pattern { folded, as_written: false, count }
+        };
+        let patterns =
+            patterns.iter().map(|text| name_found_as_written(text).unwrap_or_else(|| without_marks(text))).collect();
         Self { plain, as_written, patterns }
     }
 
@@ -58,8 +56,9 @@ impl Matches {
 
     /// The matches of each pattern in order. Those in addresses of links come last.
     pub fn by_pattern(&self) -> Vec<impl Iterator<Item = Match> + Clone> {
-        let text = |pattern: &Pattern| self.as_written.as_ref().filter(|_| pattern.as_written).unwrap_or(&self.plain);
-        self.patterns.iter().map(|pattern| text(pattern).matches(&pattern.folded)).collect()
+        let searched =
+            |pattern: &Pattern| self.as_written.as_ref().filter(|_| pattern.as_written).unwrap_or(&self.plain);
+        self.patterns.iter().map(|pattern| searched(pattern).matches(&pattern.folded)).collect()
     }
 }
 
@@ -68,14 +67,14 @@ pub fn essence(text: &str) -> String {
     fold(text, false)
 }
 
-fn pattern(text: &str, as_written: bool) -> String {
+fn fold_pattern(text: &str, as_written: bool) -> String {
     let folded = fold(text, as_written);
-    let blank = |outside: Option<char>, inside: Option<char>| {
-        let counts = outside.is_some_and(char::is_whitespace) && inside.is_some_and(|c| !is_unspaced(c));
-        if counts { " " } else { "" }
+    let blank_that_counts = |outside: Option<char>, inside: Option<char>| {
+        let ends_a_word = outside.is_some_and(char::is_whitespace) && inside.is_some_and(|c| !is_unspaced(c));
+        if ends_a_word { " " } else { "" }
     };
-    let before = blank(text.chars().next(), folded.chars().next());
-    let after = blank(text.chars().next_back(), folded.chars().next_back());
+    let before = blank_that_counts(text.chars().next(), folded.chars().next());
+    let after = blank_that_counts(text.chars().next_back(), folded.chars().next_back());
     [before, &folded, after].concat()
 }
 
@@ -84,60 +83,68 @@ fn fold(text: &str, as_written: bool) -> String {
     for line in text.lines() {
         folder.line(line, 0);
     }
-    let folded = folder.finish().text;
-    let mut parts = folded.split('\n');
-    parts.find(|part| !part.is_empty()).unwrap_or_default().to_owned()
+    let folded = folder.finish().text_then_addresses;
+    let mut text_then_addresses = folded.split(ADDRESS_SEPARATOR);
+    text_then_addresses.find(|part| !part.is_empty()).unwrap_or_default().to_owned()
 }
 
 #[derive(Debug, Default)]
 struct Folded {
-    text: String,
+    text_then_addresses: String,
     places: Vec<Place>,
 }
 
+const ADDRESS_SEPARATOR: char = '\n';
+
 #[derive(Clone, Copy, Debug)]
 struct Place {
-    at: usize,
+    folded_at: usize,
+    origin: Origin,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Origin {
     line: usize,
-    byte: usize,
+    line_byte: usize,
 }
 
 impl Folded {
     fn listing(listing: &Listing, as_written: bool) -> Self {
         let mut folder = Folder { as_written, ..Folder::default() };
-        folder.folded.text.push(' ');
+        let blank_at_edges = ' ';
+        folder.folded.text_then_addresses.push(blank_at_edges);
         for number in 1..=listing.total() {
             if let Some(Line::Site(line)) = listing.line(number) {
                 folder.line(line, number);
             }
         }
-        folder.folded.text.push(' ');
+        folder.folded.text_then_addresses.push(blank_at_edges);
         folder.finish()
     }
 
     fn count(&self, pattern: &str) -> usize {
-        if pattern.is_empty() { 0 } else { memmem::find_iter(self.text.as_bytes(), pattern).count() }
+        if pattern.is_empty() { 0 } else { memmem::find_iter(self.text_then_addresses.as_bytes(), pattern).count() }
     }
 
     fn matches(&self, pattern: &str) -> impl Iterator<Item = Match> + Clone {
         let length = pattern.len();
-        let end = 1 + usize::from(pattern.ends_with(' '));
+        let last_nonblank_from_end = 1 + usize::from(pattern.ends_with(' '));
         let finder = (length > 0).then(|| Finder::new(pattern).into_owned());
-        let (mut from, mut place) = (0, 0);
+        let (mut from, mut nearest_place) = (0, 0);
         std::iter::from_fn(move || {
-            let start = from + finder.as_ref()?.find(&self.text.as_bytes()[from..])?;
+            let start = from + finder.as_ref()?.find(&self.text_then_addresses.as_bytes()[from..])?;
             from = start + length;
-            let first = self.place(&mut place, start);
-            let last = self.place(&mut place, from - end);
-            Some(Match { first: first.line, last: last.line, byte: first.byte })
+            let first = self.origin_after(&mut nearest_place, start);
+            let last = self.origin_after(&mut nearest_place, from - last_nonblank_from_end);
+            Some(Match { first: first.line, last: last.line, byte: first.line_byte })
         })
     }
 
-    fn place(&self, index: &mut usize, at: usize) -> Place {
-        while self.places.get(*index + 1).is_some_and(|next| next.at <= at) {
-            *index += 1;
+    fn origin_after(&self, earlier_place: &mut usize, folded_at: usize) -> Origin {
+        while self.places.get(*earlier_place + 1).is_some_and(|next| next.folded_at <= folded_at) {
+            *earlier_place += 1;
         }
-        self.places[*index]
+        self.places[*earlier_place].origin
     }
 }
 
@@ -146,33 +153,43 @@ fn caseless(character: char) -> impl Iterator<Item = char> {
     character.to_lowercase().flat_map(char::to_uppercase).flat_map(char::to_lowercase)
 }
 
+const FIRST_UNSPACED: char = '\u{2e80}';
+
 /// Chinese and Japanese put no blanks between words.
 fn is_unspaced(character: char) -> bool {
     matches!(
         character,
-        '\u{2e80}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}' | '\u{20000}'..='\u{3ffff}'
+        FIRST_UNSPACED..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}' | '\u{20000}'..='\u{3ffff}'
     )
 }
 
-static CASELESS: LazyLock<Vec<Option<char>>> = LazyLock::new(|| {
-    let only = |character| {
+fn is_invisible(character: char) -> bool {
+    const SOFT_HYPHEN: char = '\u{ad}';
+    const ZERO_WIDTH_SPACE: char = '\u{200b}';
+    const WORD_JOINER: char = '\u{2060}';
+    const BYTE_ORDER_MARK: char = '\u{feff}';
+    matches!(character, SOFT_HYPHEN | ZERO_WIDTH_SPACE | WORD_JOINER | BYTE_ORDER_MARK)
+}
+
+static SINGLE_CASELESS: LazyLock<Vec<Option<char>>> = LazyLock::new(|| {
+    let single = |character| {
         let mut caseless = caseless(character);
         caseless.next().filter(|_| caseless.next().is_none())
     };
-    (0..0x2e80).map(|code| char::from_u32(code).and_then(only)).collect()
+    (0..u32::from(FIRST_UNSPACED)).map(|code| char::from_u32(code).and_then(single)).collect()
 });
 
-const STEP: usize = 256;
+const PLACE_STEP_BYTES: usize = 256;
 
 #[derive(Default)]
 struct Folder {
     as_written: bool,
     folded: Folded,
-    next_place: usize,
-    blank: bool,
-    unspaced: bool,
+    next_place_due_at: usize,
+    blank_due: bool,
+    last_is_unspaced: bool,
     addresses: String,
-    address_places: Vec<Place>,
+    address_origins: Vec<Origin>,
 }
 
 impl Folder {
@@ -181,10 +198,10 @@ impl Folder {
         while line[at..].starts_with("> ") {
             at += 2;
         }
-        self.next_place = 0;
+        self.next_place_due_at = 0;
         while let Some(&byte) = line.as_bytes().get(at) {
-            if at >= self.next_place {
-                self.place(number, at);
+            if at >= self.next_place_due_at {
+                self.add_place(Origin { line: number, line_byte: at });
             }
             let next = line.as_bytes().get(at + 1).copied().unwrap_or(b' ');
             match byte {
@@ -194,13 +211,13 @@ impl Folder {
                 }
                 b'~' if next == b'~' => at += 2,
                 b'!' if next == b'[' => at += 1,
-                b']' if next == b'(' => match destination(&line[at + 2..]) {
-                    Some((address, end)) => {
+                b']' if next == b'(' => match link_destination(&line[at + 2..]) {
+                    Some(Destination { address_length, length_to_closing_parenthesis }) => {
                         at += 2;
-                        self.address_places.push(Place { at: self.addresses.len(), line: number, byte: at });
-                        self.addresses.push_str(&line[at..at + address]);
+                        self.address_origins.push(Origin { line: number, line_byte: at });
+                        self.addresses.push_str(&line[at..at + address_length]);
                         self.addresses.push('\n');
-                        at += end;
+                        at += length_to_closing_parenthesis;
                     }
                     None => {
                         self.ascii(byte);
@@ -218,14 +235,14 @@ impl Folder {
                 }
             }
         }
-        self.blank = true;
+        self.blank_due = true;
     }
 
-    fn place(&mut self, line: usize, byte: usize) {
-        self.next_place = byte + STEP;
-        let place = Place { at: self.folded.text.len(), line, byte };
+    fn add_place(&mut self, origin: Origin) {
+        self.next_place_due_at = origin.line_byte + PLACE_STEP_BYTES;
+        let place = Place { folded_at: self.folded.text_then_addresses.len(), origin };
         match self.folded.places.last_mut() {
-            Some(last) if last.at == place.at => *last = place,
+            Some(last) if last.folded_at == place.folded_at => *last = place,
             _ => self.folded.places.push(place),
         }
     }
@@ -234,8 +251,8 @@ impl Folder {
         match byte {
             b'*' | b'`' | b'[' => {}
             b'_' | b']' if !self.as_written => {}
-            b'-' => self.dash(),
-            _ if byte.is_ascii_whitespace() => self.blank = true,
+            b'-' => self.push_dash_once(),
+            _ if byte.is_ascii_whitespace() => self.blank_due = true,
             _ => self.push(char::from(byte.to_ascii_lowercase()), false),
         }
     }
@@ -245,42 +262,43 @@ impl Folder {
             '\0'..='\x7f' => character.encode_utf8(&mut [0]).bytes().for_each(|byte| self.ascii(byte)),
             '\u{2018}'..='\u{201b}' | '\u{2032}' | '\u{b4}' | '\u{2039}' | '\u{203a}' => self.push('\'', false),
             '\u{201c}'..='\u{201f}' | '\u{2033}' | '\u{ab}' | '\u{bb}' => self.push('"', false),
-            '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{fe58}' | '\u{fe63}' | '\u{ff0d}' => self.dash(),
-            '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}' => {}
-            _ if character.is_whitespace() => self.blank = true,
+            '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{fe58}' | '\u{fe63}' | '\u{ff0d}' => self.push_dash_once(),
+            _ if is_invisible(character) => {}
+            _ if character.is_whitespace() => self.blank_due = true,
             _ if is_unspaced(character) => self.push(character, true),
-            _ => match CASELESS.get(u32::from(character) as usize) {
+            _ => match SINGLE_CASELESS.get(u32::from(character) as usize) {
                 Some(Some(caseless)) => self.push(*caseless, false),
                 _ => caseless(character).for_each(|c| self.push(c, false)),
             },
         }
     }
 
-    fn dash(&mut self) {
-        if self.blank || !self.folded.text.ends_with('-') {
+    fn push_dash_once(&mut self) {
+        if self.blank_due || !self.folded.text_then_addresses.ends_with('-') {
             self.push('-', false);
         }
     }
 
     fn push(&mut self, character: char, unspaced: bool) {
-        if self.blank && self.folded.text.ends_with(|last| last != ' ') && !self.unspaced && !unspaced {
-            self.folded.text.push(' ');
+        let folded = &mut self.folded.text_then_addresses;
+        if self.blank_due && folded.ends_with(|last| last != ' ') && !self.last_is_unspaced && !unspaced {
+            folded.push(' ');
         }
-        self.blank = false;
-        self.unspaced = unspaced;
-        self.folded.text.push(character);
+        self.blank_due = false;
+        self.last_is_unspaced = unspaced;
+        folded.push(character);
     }
 
     fn finish(mut self) -> Folded {
-        let (addresses, places) = (std::mem::take(&mut self.addresses), std::mem::take(&mut self.address_places));
-        for (address, place) in addresses.lines().zip(places) {
-            self.folded.text.push('\n');
-            self.blank = false;
-            self.unspaced = true;
-            self.place(place.line, place.byte);
+        let (addresses, origins) = (std::mem::take(&mut self.addresses), std::mem::take(&mut self.address_origins));
+        for (address, Origin { line, line_byte }) in addresses.lines().zip(origins) {
+            self.folded.text_then_addresses.push(ADDRESS_SEPARATOR);
+            self.blank_due = false;
+            self.last_is_unspaced = true;
+            self.add_place(Origin { line, line_byte });
             for (at, character) in address.char_indices() {
-                if at >= self.next_place - place.byte {
-                    self.place(place.line, place.byte + at);
+                if at >= self.next_place_due_at - line_byte {
+                    self.add_place(Origin { line, line_byte: line_byte + at });
                 }
                 self.character(character);
             }
@@ -289,21 +307,30 @@ impl Folder {
     }
 }
 
-fn destination(text: &str) -> Option<(usize, usize)> {
+struct Destination {
+    address_length: usize,
+    length_to_closing_parenthesis: usize,
+}
+
+fn link_destination(text: &str) -> Option<Destination> {
     let bytes = text.as_bytes();
-    let (mut depth, mut address) = (0, None);
+    let starts_another_link = |at: usize| at > 0 && bytes[at - 1] == b']';
+    let (mut depth, mut length_before_title) = (0, None);
     for (at, byte) in bytes.iter().enumerate() {
         match byte {
-            b'(' if at > 0 && bytes[at - 1] == b']' => return None,
+            b'(' if starts_another_link(at) => return None,
             b'(' => depth += 1,
             b')' if depth > 0 => depth -= 1,
             b')' => {
-                let length = address.unwrap_or(at);
-                return text[..length].contains([':', '/', '#', '.']).then_some((length, at + 1));
+                let address_length = length_before_title.unwrap_or(at);
+                let is_address = text[..address_length].contains([':', '/', '#', '.']);
+                return is_address.then_some(Destination { address_length, length_to_closing_parenthesis: at + 1 });
             }
             // Only a title in quotes can follow the address.
-            b' ' if address.is_none() && matches!(bytes.get(at + 1), Some(b'"' | b'\'')) => address = Some(at),
-            b' ' if address.is_none() => return None,
+            b' ' if length_before_title.is_none() && matches!(bytes.get(at + 1), Some(b'"' | b'\'')) => {
+                length_before_title = Some(at);
+            }
+            b' ' if length_before_title.is_none() => return None,
             _ => {}
         }
     }
