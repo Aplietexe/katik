@@ -371,6 +371,10 @@ fn searches_that_only_scripts_can_run() {
         ("search=ice", None, &manual, "Empty Page, scripts"),
         ("q=C", None, &manual, "Empty Page, scripts"),
         ("q=ice9", None, &manual, "Empty Page, scripts"),
+        // The title has both words anyway.
+        ("q=cross", None, &manual, "Empty Page, scripts"),
+        ("q=winter", None, &manual, "Empty Page, scripts"),
+        ("q=crossings", None, &manual, "readable"),
         ("search=ice", None, &found, "readable"),
         ("s=eels", None, &manual, "Empty Page, scripts"),
         // Where a visitor comes from, and a session.
@@ -382,7 +386,7 @@ fn searches_that_only_scripts_can_run() {
         ("q=the+eels", Some(&RENDERED), &manual, "Empty Page, scripts"),
         ("q=ice9", Some(&RENDERED), &manual, "Empty Page, scripts"),
     ] {
-        let address = &format!("https://ferry.example/manual/?{search}");
+        let address = &format!("https://ferry.example/manual/winter?{search}");
         Visit { requested: address, address, browser, html, ..VISIT }.check(expected);
     }
 }

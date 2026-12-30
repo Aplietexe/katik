@@ -175,8 +175,10 @@ pub(super) fn made_up_neighbor(requested: &Url, address: &Url, title: &str) -> O
 
 /// Does an address hold a search that its page doesn't repeat? The server would have, so only scripts can still search.
 pub(super) fn ignores_search(address: &Url, page: &Page) -> bool {
-    let repeated = Text::new([&page.title, &page.headings, &page.fields]);
-    searched(address).iter().any(|word| !repeated.mentions(word))
+    let (path, fields) = (Text::new([&decode(address.path())]), Text::new([&page.fields]));
+    let named = Text::new([&page.title, &page.headings]);
+    // The page about `String` has the word in its title before anybody searches for it.
+    searched(address).iter().any(|word| !fields.holds(word) && (path.holds(word) || !named.holds(word)))
 }
 
 /// Does the page miss most of what was searched for, or everything that its own address names?
@@ -335,10 +337,14 @@ impl Text {
         Self(words)
     }
 
+    fn holds(&self, word: &str) -> bool {
+        self.0.contains(&format!(" {word} "))
+    }
+
     /// Finds the plural of a singular and the other way round, but only the same number or letter.
     fn mentions(&self, word: &str) -> bool {
         if word.len() < 3 || word.contains(|c: char| c.is_ascii_digit()) {
-            return self.0.contains(&format!(" {word} "));
+            return self.holds(word);
         }
         let length = word.chars().count().saturating_sub(2).max(4);
         let stem: String = word.chars().take(length).collect();
