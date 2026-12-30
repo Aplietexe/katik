@@ -2,9 +2,10 @@
 
 import json
 
-from client import Katik
 from providers import Hit, Providers
 from samples import PROSE, article, picture, survey_pdf
+
+from client import Katik
 from web import CUT, Web, answer
 
 MANUAL = "https://docs.example.org/manual"

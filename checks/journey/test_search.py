@@ -7,10 +7,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-
-from client import OPENAI_KEY, Katik
 from providers import Hit, Providers
 from samples import PROSE, article
+
+from client import OPENAI_KEY, Katik
 from web import Gate, Web, answer
 
 QUERY = 'lock "River Mill" opening -tickets site:example.org & more?'

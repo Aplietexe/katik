@@ -12,9 +12,9 @@ from zlib import compress as deflate
 import brotli
 import pytest
 from PIL import Image
+from samples import PROSE, archive, article, notebook, office_file, picture, survey_pdf
 
 from client import Katik
-from samples import PROSE, archive, article, notebook, office_file, picture, survey_pdf
 from web import Web, answer, redirect
 
 SURVEY = f"""<!doctype html><html lang="en"><head><title>River

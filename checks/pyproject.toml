@@ -3,7 +3,7 @@ name = "katik-checks"
 version = "0"
 requires-python = ">=3.14"
 dependencies = [
-    "brotli>=1.1",
+    "brotli>=1.2",
     "h2>=4.3",
     "pillow>=12",
     "pytest>=9",
@@ -22,12 +22,11 @@ pythonpath = ["."]
 
 [tool.ruff]
 line-length = 120
-src = [".", "journey", "pages"]
 
 [tool.ruff.lint]
 select = ["ALL"]
 ignore = [
-    "COM812", "CPY", "D", "INP001", "N818", "PLR2004", "PT018", "RUF001", "TC", "T201",
+    "C901", "COM812", "CPY", "D", "INP001", "N818", "PLR2004", "PT018", "RUF001", "TC", "T201",
     # The checks run known programs in a closed network with made-up keys.
     "S101", "S104", "S105", "S108", "S603", "S607",
 ]

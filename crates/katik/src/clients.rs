@@ -1,0 +1,159 @@
+//! The coding agents that can start Katik, on this computer and on the Windows side of WSL. Their own commands read
+//! and change their settings.
+
+use crate::paths;
+use std::{
+    env, fmt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+};
+
+/// Windows runs a program's commands through this, because some are scripts.
+const WINDOWS_SHELL: &str = "/mnt/c/Windows/System32/cmd.exe";
+
+#[derive(Clone, Copy, Debug)]
+struct Kind {
+    name: &'static str,
+    program: &'static str,
+    /// Deletes an older entry, for a client that won't replace it.
+    remove: Option<&'static str>,
+    /// Goes before the command that starts Katik.
+    add: &'static str,
+    /// Prints the entry.
+    show: &'static str,
+}
+
+const KINDS: [Kind; 4] = [
+    Kind {
+        name: "Claude Code",
+        program: "claude",
+        remove: Some("mcp remove --scope user katik"),
+        add: "mcp add --scope user katik --",
+        show: "mcp get katik",
+    },
+    Kind { name: "Codex", program: "codex", remove: None, add: "mcp add katik --", show: "mcp get katik" },
+    Kind {
+        name: "OpenCode",
+        program: "opencode",
+        remove: None,
+        add: "mcp add --global katik --",
+        // Its `mcp list` misses servers that are still starting.
+        show: "debug config --standalone",
+    },
+    Kind { name: "Antigravity", program: "agy", remove: None, add: "mcp add katik --", show: "mcp list" },
+];
+
+/// An installed client.
+#[derive(Debug)]
+pub struct Client {
+    kind: Kind,
+    side: Side,
+}
+
+#[derive(Clone, Debug)]
+enum Side {
+    /// The folder of its program.
+    Here(PathBuf),
+    /// The WSL system to start Katik in.
+    Windows(String),
+}
+
+/// Asks all installed clients at once, because each takes a second or so to answer. Also names those that aren't
+/// installed.
+pub fn ask_all<T: Send>(ask: impl Fn(&Client) -> T + Sync) -> (Vec<T>, Vec<String>) {
+    let windows = paths::wsl_name().filter(|_| Path::new(WINDOWS_SHELL).exists());
+    let ask = &ask;
+    thread::scope(|scope| {
+        let here = KINDS.map(|kind| (kind.name.to_owned(), scope.spawn(move || find_here(kind).as_ref().map(ask))));
+        let there = windows.iter().flat_map(|system| {
+            KINDS.map(|kind| {
+                let name = format!("{} on Windows", kind.name);
+                (name, scope.spawn(move || find_on_windows(kind, system).as_ref().map(ask)))
+            })
+        });
+        let mut answers = Vec::new();
+        let mut missing = Vec::new();
+        for (name, answer) in here.into_iter().chain(there.collect::<Vec<_>>()) {
+            match answer.join().ok().flatten() {
+                Some(answer) => answers.push(answer),
+                None => missing.push(name),
+            }
+        }
+        (answers, missing)
+    })
+}
+
+fn find_here(kind: Kind) -> Option<Client> {
+    let folder = env::split_paths(&paths::programs()).find(|folder| folder.join(kind.program).is_file())?;
+    Some(Client { kind, side: Side::Here(folder) })
+}
+
+fn find_on_windows(kind: Kind, system: &str) -> Option<Client> {
+    run(windows_command(&["where", kind.program])).ok()?;
+    Some(Client { kind, side: Side::Windows(system.to_owned()) })
+}
+
+impl fmt::Display for Client {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.side {
+            Side::Here(_) => write!(f, "{}", self.kind.name),
+            Side::Windows(_) => write!(f, "{} on Windows", self.kind.name),
+        }
+    }
+}
+
+impl Client {
+    /// Whether it starts `katik`, which is `~/.local/bin/katik`.
+    pub fn knows(&self, katik: &Path) -> bool {
+        self.ask(self.kind.show, &[]).is_ok_and(|entry| entry.contains(&*katik.to_string_lossy()))
+    }
+
+    /// Adds Katik, in place of any other entry with its name. The error is what the client said.
+    pub fn register(&self, katik: &Path) -> Result<(), String> {
+        if let Some(remove) = self.kind.remove {
+            // It complains if there's nothing to remove.
+            let _ = self.ask(remove, &[]);
+        }
+        let katik = katik.to_string_lossy();
+        let start = match &self.side {
+            Side::Here(_) => vec![&*katik],
+            Side::Windows(system) => vec!["wsl.exe", "-d", system, "-e", &*katik, "--windows-paths"],
+        };
+        self.ask(self.kind.add, &start).map(drop)
+    }
+
+    fn ask(&self, request: &str, more: &[&str]) -> Result<String, String> {
+        let mut command = match &self.side {
+            Side::Here(folder) => {
+                // A client written for Node needs the one it was installed with.
+                let mut path = folder.clone().into_os_string();
+                path.push(":");
+                path.push(paths::programs());
+                let mut command = Command::new(folder.join(self.kind.program));
+                command.env("PATH", path);
+                command
+            }
+            Side::Windows(_) => windows_command(&[self.kind.program]),
+        };
+        command.args(request.split(' ')).args(more);
+        run(command)
+    }
+}
+
+fn windows_command(words: &[&str]) -> Command {
+    let mut command = Command::new(WINDOWS_SHELL);
+    // It can't start in a folder of WSL.
+    command.arg("/c").args(words).current_dir("/mnt/c");
+    command
+}
+
+fn run(mut command: Command) -> Result<String, String> {
+    let done = command.stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
+    if done.status.success() {
+        Ok(said(&done.stdout))
+    } else {
+        Err([said(&done.stderr), said(&done.stdout)].join("\n").trim().to_owned())
+    }
+}

@@ -1,10 +1,10 @@
 """Wrong input is refused before anything is contacted, and one bad source doesn't spoil the others."""
 
 import pytest
-
-from client import Katik, Rejected
 from providers import Providers
 from samples import article
+
+from client import Katik, Rejected
 from web import Web, answer
 
 URL = "https://river.example.org/"

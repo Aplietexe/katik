@@ -25,7 +25,11 @@ journey)
     shift
     python pytest -p no:cacheprovider --tx "8*popen//python=$PWD/checks/inside" --dist worksteal checks/journey "$@"
     ;;
-pages | chrome | reach)
+chrome)
+    cargo build --quiet --package katik-net --example send
+    python checks/chrome/world.py
+    ;;
+pages | reach)
     echo "Not built yet: $1" >&2
     exit 1
     ;;

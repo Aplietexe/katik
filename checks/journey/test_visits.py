@@ -7,8 +7,9 @@ from collections.abc import Callable
 from itertools import count
 from urllib.parse import parse_qs, urlsplit
 
-from client import Katik
 from samples import PROSE, article
+
+from client import Katik
 from web import Answer, Gate, Request, Web, answer, redirect
 
 SHELL = '<!doctype html><title>Gauges</title><div id="app" class="VISIT"></div><script src="/app.js"></script>'

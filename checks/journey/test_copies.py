@@ -6,9 +6,10 @@ from collections.abc import Callable
 from itertools import count
 from pathlib import Path
 
-from client import Katik
 from samples import PROSE, article
 from test_visits import agents, learns, only_for
+
+from client import Katik
 from web import CUT, Answer, Web, answer
 
 GAUGE = "https://river.example.org/gauge"

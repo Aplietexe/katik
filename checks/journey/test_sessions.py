@@ -5,11 +5,11 @@ from itertools import count
 from stat import S_IMODE
 
 import pytest
-
-from client import Katik, ended
 from providers import Hit, Providers
 from samples import PROSE, article
 from test_visits import SHELL, learns
+
+from client import Katik, ended
 from web import Gate, Inconclusive, Web, answer
 
 GAUGE = "https://river.example.org/gauge"

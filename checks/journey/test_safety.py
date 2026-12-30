@@ -5,8 +5,9 @@ import socket
 from collections.abc import Callable
 from itertools import chain, repeat
 
-from client import Katik
 from samples import PROSE, article
+
+from client import Katik
 from web import OWN, Inconclusive, Web, answer, redirect
 
 DESTINATIONS = [

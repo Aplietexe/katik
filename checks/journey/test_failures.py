@@ -5,9 +5,9 @@ import zlib
 from dataclasses import dataclass, field
 
 import pytest
+from samples import PROSE, article
 
 from client import Katik
-from samples import PROSE, article
 from web import CUT, Answer, Responder, Web, answer, redirect
 
 URL = "https://site.example.org/story/17"

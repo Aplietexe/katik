@@ -6,9 +6,9 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+from providers import Providers
 
 from client import BRAVE_KEY, OPENAI_KEY, Katik, install
-from providers import Providers
 from web import Web
 
 

@@ -345,7 +345,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "brotli", specifier = ">=1.1" },
+    { name = "brotli", specifier = ">=1.2" },
     { name = "h2", specifier = ">=4.3" },
     { name = "pillow", specifier = ">=12" },
     { name = "pytest", specifier = ">=9" },
