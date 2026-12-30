@@ -404,7 +404,9 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
             // An error that only the title or a link names is what the page is about, as on Hacker News.
             _ => !is_missing && is_among(line, &page.text) && !is_among(line, &page.linked_lines),
         };
-        let lines = opening(page, MAX_LETTERS_BEFORE_A_NOTICE);
+        let mut lines = opening(page, MAX_LETTERS_BEFORE_A_NOTICE);
+        // A dialog can have a heading too, but its text isn't part of the page's.
+        lines.extend(page.headings.lines().filter(|heading| is_among(heading, &page.text)));
         if let Some(found) = wording::notice(lines.iter().copied(), fits) {
             let found = Obstacle::noticed(found, &lines);
             let may_pass = matches!(found.reason, Reason::SiteError | Reason::Empty);

@@ -196,6 +196,11 @@ fn accounts_and_payments() {
     Visit { status: 401, html: "<h1>Unauthorized</h1>", ..VISIT }.check("Login Page");
     for notice in ["Log in to continue to the log of the ferry.", "Members can sign in to view this log."] {
         check(&format!("<title>Ferry Museum</title><p>{notice}</p>"), "Login Page");
+        // Other texts can come first, such as those about cookies.
+        let below = format!("<p>{}</p><p>{}</p><h1>{notice}</h1>", PARAGRAPHS[0], PARAGRAPHS[1]);
+        check(&format!("<title>Ferry Museum</title>{below}"), "Login Page");
+        let dialog = below.replace("<h1>", "<div role=dialog><h1>");
+        check(&format!("<title>Ferry Museum</title>{dialog}"), "readable");
     }
 
     Visit { status: 402, html: "<h1>Payment required</h1>", ..VISIT }.check("Payment Page");
