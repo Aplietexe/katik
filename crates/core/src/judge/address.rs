@@ -40,10 +40,13 @@ pub(super) fn leads_to_login(requested: &Url, address: &Url) -> bool {
 fn is_detour(address: &Url, requested: &Url) -> bool {
     let path = |url: &Url| url.path().trim_end_matches('/').to_owned();
     let hosts = [host(address), host(requested)];
-    address.query() != requested.query()
-        && address.query_pairs().filter(|(_, value)| value.contains('/')).any(|(_, value)| {
-            address.join(&value).is_ok_and(|later| path(&later) == path(requested) && hosts.contains(&host(&later)))
-        })
+    // Steam asks for the visitor's age at `/agecheck/app/220`.
+    let asks_for_age = |url: &Url| url.path().starts_with("/agecheck/");
+    asks_for_age(address) && !asks_for_age(requested)
+        || address.query() != requested.query()
+            && address.query_pairs().filter(|(_, value)| value.contains('/')).any(|(_, value)| {
+                address.join(&value).is_ok_and(|later| path(&later) == path(requested) && hosts.contains(&host(&later)))
+            })
 }
 
 /// Is this the address of a check? The words of an article's address can sound like one unless it's a detour.

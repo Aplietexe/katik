@@ -301,6 +301,9 @@ fn pages_without_the_requested_content() {
         archived pages any more. Write to the library if you need this one in another format.</p>";
     other(LOG, kept, archived);
     other(HOME, "https://ferry.example/lander", "<script src=/parking.js></script>");
+    let [game, gate] =
+        ["app/1936/Frozen_Harbor", "agecheck/app/1936/"].map(|rest| format!("https://ferry.example/{rest}"));
+    other(&game, &gate, &format!("<title>Frozen Harbor</title>{}<p>Enter your birth date.</p>", PARAGRAPHS.concat()));
     let item = "https://ferry.example/?p=1936";
     other(item, HOME, museum);
     other(item, item, museum);
