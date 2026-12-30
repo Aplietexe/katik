@@ -39,7 +39,7 @@ fn emphasis_changes_no_text() {
     check("a<b> b </b>c <i><b>d</b></i>", "a **b** c ***d***");
     check("<b>a<b>b</b></b> <b>c</b><b>d</b> <del>e</del> <b> </b>", "**ab** **cd** ~~e~~");
     check("<b>a<div>b</div></b>c", "**a**\n**b**\nc");
-    check("f(<em>a</em>, <em>*</em>, <em>**rest</em>)", "f(*a*, _*_, _**rest_)");
+    check("f(<em>a</em>, <em>*</em>, <em>**rest</em>, <code><b>**</b></code>)", "f(*a*, *\\**, *\\*\\*rest*, `**`)");
     check("snake_case 2*3*4 [x] <code>a`b</code> <code><b>c</b></code>", "snake_case 2*3*4 [x] ``a`b`` `c`");
     check("<p># not a heading</p><p>#tag</p><p>```</p>", "\\# not a heading\n\n#tag\n\n\\```");
 }

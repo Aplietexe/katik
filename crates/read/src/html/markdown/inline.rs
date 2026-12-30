@@ -177,7 +177,12 @@ impl Inline {
             }
             self.code_start = Some(self.line.text.len());
         }
-        self.line.text.push_str(word);
+        let in_mark = self.code_depth == 0 && self.open.iter().any(|open| matches!(open.wrap, Wrap::Mark { .. }));
+        if in_mark {
+            self.line.text.push_str(&word.replace('*', "\\*"));
+        } else {
+            self.line.text.push_str(word);
+        }
         if !self.in_link() {
             self.line.characters_outside_links += word.chars().count();
         }
@@ -204,7 +209,7 @@ impl Inline {
                         open.text_start = Some(same_emphasis.text_start);
                         continue;
                     }
-                    if next.starts_with('*') || just_closed.is_some_and(|closed| closed.written.starts_with('*')) {
+                    if just_closed.is_some_and(|closed| closed.written.starts_with('*')) {
                         *written = mark.markdown_beside_asterisks();
                     }
                     self.line.text.push_str(written);
