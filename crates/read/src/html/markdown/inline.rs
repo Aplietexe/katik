@@ -281,6 +281,9 @@ fn code(text: &str) -> String {
     format!("{fence}{space}{text}{space}{fence}")
 }
 
+/// Without `o` and `a`, which after a number are mostly degrees and notes.
+const ORDINAL_ENDINGS: [&str; 13] = ["st", "nd", "rd", "th", "ths", "e", "er", "re", "ère", "ere", "ème", "ste", "de"];
+
 fn script(before: Option<char>, text: &str, raised: bool) -> String {
     const PLAIN: &str = "0123456789+-−";
     let (small, sign) = if raised {
@@ -296,7 +299,7 @@ fn script(before: Option<char>, text: &str, raised: bool) -> String {
         return text;
     }
     let is_ordinal_ending =
-        raised && before.is_some_and(|c| c.is_ascii_digit()) && text.chars().all(char::is_alphabetic);
+        raised && before.is_some_and(|c| c.is_ascii_digit()) && ORDINAL_ENDINGS.contains(&text.to_lowercase().as_str());
     let is_note = !text.starts_with(char::is_alphanumeric);
     if is_ordinal_ending || is_note {
         return text.to_owned();
