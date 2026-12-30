@@ -358,6 +358,10 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         let found = Obstacle::new(Reason::SiteError, Cause::Page, Stage::Redirect, finding);
         return Some(found.quote(if title.is_empty() { address.as_str() } else { title }));
     }
+    if address::is_parked(address, requested) {
+        let found = Obstacle::new(Reason::Empty, Cause::Page, Stage::Redirect, "The domain is parked and has no site.");
+        return Some(found.quote(address.as_str()));
+    }
     if !is_absent(status)
         && let Some(found) = bare(page)
     {

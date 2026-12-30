@@ -57,6 +57,11 @@ pub(super) fn is_error(address: &Url, requested: &Url) -> bool {
     ends_in(address, requested, &["maintenance", "unsupported", "error", "errorpage"])
 }
 
+/// Is this where GoDaddy sends the visitors of a domain that has no site?
+pub(super) fn is_parked(address: &Url, requested: &Url) -> bool {
+    ends_in(address, requested, &["lander"])
+}
+
 /// Does a redirect lead to an address whose last part is one of these words?
 fn ends_in(address: &Url, requested: &Url, words: &[&str]) -> bool {
     let path = address.path().to_ascii_lowercase();

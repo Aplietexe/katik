@@ -122,6 +122,7 @@ pub(super) const NOTICES: [Wording; 12] = [
         phrases: &[
             "domain .. expir*|sale|parked",
             "domain name is registered",
+            "under|en construction",
             "домена .. истек",
             "no forwarding set for",
         ],

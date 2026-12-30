@@ -296,6 +296,7 @@ fn pages_without_the_requested_content() {
         "<title>Winter crossings, 1936</title><p>This log of the winter crossings is archived. Nobody changes
         archived pages any more. Write to the library if you need this one in another format.</p>";
     other(LOG, kept, archived);
+    other(HOME, "https://ferry.example/lander", "<script src=/parking.js></script>");
     let item = "https://ferry.example/?p=1936";
     other(item, HOME, museum);
     other(item, item, museum);
@@ -312,6 +313,7 @@ fn pages_without_the_requested_content() {
     check("<title>ferry.example</title><p>The domain ferry.example is for sale. Buy this domain.</p>", "Empty Page");
     check("<title>Срок регистрации домена истек</title><p>Домен ferry.example можно продлить.</p>", "Empty Page");
     check("<title>ferry.example</title><p>This domain name is registered with Harbor Hosting.</p>", "Empty Page");
+    check("<title>ferry.example</title><h1>Site en construction</h1>", "Empty Page");
     let game = "<title>Marrow Island</title><p>This game needs 3D graphics. Your browser couldn't start WebGL.</p>";
     Visit { browser: Some(&RENDERED), html: game, ..VISIT }.check("Empty Page");
 }
