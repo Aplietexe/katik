@@ -11,6 +11,7 @@ use katik_core::{
     listing::Remote,
     route::Identity,
 };
+use rustls::{RootCertStore, pki_types::CertificateDer};
 use std::{fmt::Write, net::IpAddr, sync::Arc};
 use tokio::time::Instant;
 use url::Url;
@@ -100,7 +101,14 @@ impl NoResponse {
 impl Http {
     pub fn new() -> Result<Self, String> {
         let names = Arc::<names::Names>::default();
-        Ok(Self { chrome: chrome::Chrome::new(names.clone())?, katik: katik::Katik::new(names)? })
+        let authorities = authorities();
+        if authorities.is_empty() {
+            return Err("Katik found no certificate authorities. On Linux, install the package ca-certificates.".into());
+        }
+        Ok(Self {
+            chrome: chrome::Chrome::new(names.clone(), &authorities)?,
+            katik: katik::Katik::new(names, &authorities)?,
+        })
     }
 
     /// Sends one request and doesn't follow a redirect. At `until`, returns what arrived. Dropping the future stops the
@@ -112,6 +120,15 @@ impl Http {
         };
         body::decompress(response)
     }
+}
+
+/// The certificate authorities that this computer trusts. Both clients check a site against this list themselves,
+/// because the verifiers of some systems fetch more certificates from addresses that the site chooses.
+fn authorities() -> Vec<CertificateDer<'static>> {
+    let mut found = rustls_native_certs::load_native_certs().certs;
+    // One that can't be read would make the clients refuse the whole list.
+    found.retain(|authority| RootCertStore::empty().add(authority.clone()).is_ok());
+    found
 }
 
 /// Whether nothing in the headers of an HTTP/1 response says where its body ends.

@@ -37,7 +37,6 @@ const HTTP_HEADER: c_int = 10_023;
 const HEADER_DATA: c_int = 10_029;
 const CUSTOM_REQUEST: c_int = 10_036;
 const NO_BODY: c_int = 44;
-const CA_FILE: c_int = 10_065;
 const HTTP_VERSION: c_int = 84;
 const NO_SIGNAL: c_int = 99;
 const TIMEOUT_MS: c_int = 155;
@@ -46,6 +45,7 @@ const COPY_POST_FIELDS: c_int = 10_165;
 const RESOLVE: c_int = 10_203;
 const PATH_AS_IS: c_int = 234;
 const STREAM_WEIGHT: c_int = 239;
+const AUTHORITIES: c_int = 40_309;
 const PROTOCOLS: c_int = 10_318;
 const HEADER_ORDER: c_int = 11_030;
 const WRITE_FUNCTION: c_int = 20_011;
@@ -58,6 +58,7 @@ const MAX_HOST_CONNECTIONS: c_int = 7;
 const HTTP2_OVER_TLS: c_long = 4;
 const REQUEST_SIZE: c_int = 0x20_0000 + 12;
 const OS_ERROR: c_int = 0x20_0000 + 25;
+const COPY: c_uint = 1;
 const GLOBAL_ALL: c_long = 3;
 const DONE: c_int = 1;
 const BAD_SOCKET: c_int = -1;
@@ -78,6 +79,13 @@ struct Address {
     length: c_uint,
     /// The start of an address that is `length` bytes long.
     address: [u8; 0],
+}
+
+#[repr(C)]
+struct Blob {
+    data: *const u8,
+    length: usize,
+    flags: c_uint,
 }
 
 unsafe extern "C" {
@@ -113,7 +121,8 @@ pub struct Outgoing<'a> {
     pub body: &'a [u8],
     /// The addresses of the host if it's a name, so that curl doesn't look it up.
     pub host: Option<(&'a str, u16, &'a [IpAddr])>,
-    pub certificates: &'a CStr,
+    /// The certificates of the authorities to trust, one after the other in the PEM format.
+    pub authorities: &'a [u8],
     pub time: Duration,
 }
 
@@ -163,7 +172,7 @@ impl Transfer {
         self.text(PROTOCOLS, c"http,https")?;
         // Empty, so that curl ignores proxies named in the environment.
         self.text(PROXY, c"")?;
-        self.text(CA_FILE, outgoing.certificates)?;
+        self.authorities(outgoing.authorities)?;
         self.number(NO_SIGNAL, 1)?;
         self.number(PATH_AS_IS, 1)?;
         self.number(HTTP_VERSION, HTTP2_OVER_TLS)?;
@@ -215,6 +224,12 @@ impl Transfer {
         check(unsafe { curl_easy_setopt(self.easy, POST_FIELD_SIZE, length) }, "the length of a body")?;
         // SAFETY: as above, and the pointer is valid for `length` bytes.
         check(unsafe { curl_easy_setopt(self.easy, COPY_POST_FIELDS, body.as_ptr()) }, "a body")
+    }
+
+    fn authorities(&self, authorities: &[u8]) -> Result<(), String> {
+        let blob = Blob { data: authorities.as_ptr(), length: authorities.len(), flags: COPY };
+        // SAFETY: the handle is live, the pointer is valid for `length` bytes and curl copies them.
+        check(unsafe { curl_easy_setopt(self.easy, AUTHORITIES, &raw const blob) }, "the certificate authorities")
     }
 
     fn callbacks(&self) -> Result<(), String> {
