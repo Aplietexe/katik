@@ -7,6 +7,7 @@ import threading
 import time
 from collections import defaultdict
 from collections.abc import Callable
+from enum import StrEnum
 
 import pytest
 from server import PREFACE, Answer, Connection, Exchange, Headers, Request, Site
@@ -22,11 +23,29 @@ type View = dict[str, object]
 
 pytestmark = pytest.mark.xdist_group("signature")
 
-NAMES = [
-    *("start", "page", "script.js", "cross.js", "sibling.js", "fetch", "cross-fetch", "sibling-fetch", "xhr"),
-    *("cross-xhr", "post", "cross-post", "put", "delete", "worker.js", "next", "elsewhere"),
+ASKED_FOR_BY_THE_CALLER = "start"
+REDIRECTED_TO = "page"
+ASKED_FOR_BY_THE_PAGE = [
+    *("script.js", "cross.js", "sibling.js", "fetch", "cross-fetch", "sibling-fetch", "xhr", "cross-xhr"),
+    *("post", "cross-post", "put", "delete", "worker.js", "next"),
 ]
+LAST = "elsewhere"
+NAMES = [ASKED_FOR_BY_THE_CALLER, REDIRECTED_TO, *ASKED_FOR_BY_THE_PAGE, LAST]
 END = "The end"
+
+HEADERS_FRAME, SETTINGS_FRAME = 1, 4
+END_STREAM_FLAG, ACK_FLAG = 1, 1
+
+
+class Extension(StrEnum):
+    SERVER_NAME = "0"
+    SUPPORTED_GROUPS = "10"
+    SIGNATURE_ALGORITHMS = "13"
+    PRE_SHARED_KEY = "41"
+    SUPPORTED_VERSIONS = "43"
+    KEY_SHARE = "51"
+    ENCRYPTED_CLIENT_HELLO = "65037"
+
 
 PAGE = """<!doctype html><title>A page</title><p>Text</p>
 <script src="script.js"></script><script src="OTHER/cross.js"></script><script src="SIBLING/sibling.js"></script>
@@ -64,7 +83,7 @@ class Visits:
 
     def hellos(self, *, resumed: bool) -> list[View]:
         views = [hello(connection.hello) for connection in self.connections if connection.hello]
-        return [view for view in views if ("extension 41" in view) == resumed]
+        return [view for view in views if (f"extension {Extension.PRE_SHARED_KEY}" in view) == resumed]
 
     def starts(self) -> list[View]:
         # Chrome also opens connections that it then doesn't need.
@@ -95,7 +114,7 @@ def chrome(site: Site, tmp_path_factory: pytest.TempPathFactory) -> Visits:
             )
             for visit in visits
         ]
-        last = {f"/{visit}/{base}/{NAMES[-1]}" for visit in visits for base in BASES}
+        last = {f"/{visit}/{base}/{LAST}" for visit in visits for base in BASES}
         until = time.monotonic() + 30
         while last - {request.path for connection in site.connections[known:] for request in connection.requests}:
             assert time.monotonic() < until, "Chrome didn't get to the end of its visits."
@@ -120,20 +139,21 @@ def publish(site: Site, visit: str) -> list[str]:
         folder = f"/{visit}/{base}"
         shared = [("Access-Control-Allow-Origin", address)]
         pages = {
-            "page": PAGE.replace("OTHER", OTHER + folder).replace("SIBLING", SIBLING + folder),
-            "next": f"<script>location.href = '{OTHER}{folder}/elsewhere'</script>",
-            "elsewhere": f"<p>{END}",
+            REDIRECTED_TO: PAGE.replace("OTHER", OTHER + folder).replace("SIBLING", SIBLING + folder),
+            "next": f"<script>location.href = '{OTHER}{folder}/{LAST}'</script>",
+            LAST: f"<p>{END}",
         }
         for name in NAMES:
             kind = "text/javascript" if name.endswith(".js") else "text/html"
             site.answers[f"{folder}/{name}"] = Answer(pages.get(name, "").encode(), [("Content-Type", kind), *shared])
         cookies = [("Set-Cookie", f"{cookie}; Path=/") for cookie in COOKIES]
-        site.answers[f"{folder}/start"] = Answer(b"", [("Location", f"{folder}/page"), *cookies], 302)
+        to_page = [("Location", f"{folder}/{REDIRECTED_TO}"), *cookies]
+        site.answers[f"{folder}/{ASKED_FOR_BY_THE_CALLER}"] = Answer(b"", to_page, 302)
         site.answers[f"{folder}/worker.js"] = Answer(b"postMessage(1)", [("Content-Type", "text/javascript")])
         if base != "h2":
             # Without HTTP/2, two at once need another connection.
             site.answers |= dict.fromkeys((f"{folder}/xhr", f"{folder}/fetch"), together(threading.Barrier(2)))
-    return [f"{address}/{visit}/{base}/start" for base, address in BASES.items()]
+    return [f"{address}/{visit}/{base}/{ASKED_FOR_BY_THE_CALLER}" for base, address in BASES.items()]
 
 
 def together(both: threading.Barrier) -> Callable[[Exchange], None]:
@@ -162,14 +182,14 @@ def test_requests_look_the_same(chrome: Visits, katik: Visits, base: str, name: 
 
 @pytest.mark.parametrize("resumed", [False, True])
 def test_tls_starts_the_same(chrome: Visits, katik: Visits, *, resumed: bool) -> None:
-    compare(chrome.hellos(resumed=resumed), katik.hellos(resumed=resumed))
+    expect_all_that_chrome_repeats(chrome.hellos(resumed=resumed), katik.hellos(resumed=resumed))
 
 
 def test_http2_starts_the_same(chrome: Visits, katik: Visits) -> None:
-    compare(chrome.starts(), katik.starts())
+    expect_all_that_chrome_repeats(chrome.starts(), katik.starts())
 
 
-def compare(chrome: list[View], katik: list[View]) -> None:
+def expect_all_that_chrome_repeats(chrome: list[View], katik: list[View]) -> None:
     assert len(chrome) >= VISITS
     assert katik
     same = {key: value for key, value in chrome[0].items() if all(view.get(key) == value for view in chrome)}
@@ -181,7 +201,7 @@ def compare(chrome: list[View], katik: list[View]) -> None:
 
 def view(request: Request, visit: str) -> View:
     headers: Headers = [(name, value.replace(visit, "/")) for name, value in request.headers]
-    return {"method": request.method, "headers": headers, "body": request.body, "weight": request.weight}
+    return {"method": request.method, "headers": headers, "body": request.body, "weight": request.http2_weight}
 
 
 def http2_start(raw: bytes) -> View:
@@ -189,10 +209,10 @@ def http2_start(raw: bytes) -> View:
     at, frames = len(PREFACE), []
     while True:
         length, kind, flags, stream = int.from_bytes(raw[at : at + 3]), *struct.unpack(">BBI", raw[at + 3 : at + 9])
-        if kind == 1:
-            return {"frames": frames, "first request": (flags & ~1, stream)}
+        if kind == HEADERS_FRAME:
+            return {"frames": frames, "first request": (flags & ~END_STREAM_FLAG, stream)}
         # The client confirms the server's settings before or after its first request, whichever comes first.
-        if (kind, flags) != (4, 1):
+        if (kind, flags) != (SETTINGS_FRAME, ACK_FLAG):
             frames.append((kind, flags, stream, raw[at + 9 : at + 9 + length].hex()))
         at += 9 + length
 
@@ -209,7 +229,7 @@ class Reader:
     def number(self, size: int) -> int:
         return int.from_bytes(self.take(size))
 
-    def block(self, size: int) -> Reader:
+    def length_prefixed(self, size: int) -> Reader:
         return Reader(self.take(self.number(size)))
 
     def codes(self) -> list[str]:
@@ -225,14 +245,18 @@ def hello(record: bytes) -> View:
     """The parts of a TLS client hello. Each extension is a part of its own, because Chrome shuffles them."""
     reader = Reader(record)
     seen: View = {"record": reader.take(3).hex()}
-    message = reader.block(2)
+    message = reader.length_prefixed(2)
     seen["message"] = message.number(1)
-    message = message.block(3)
-    seen |= {"version": message.take(2).hex(), "random": message.take(32), "session": len(message.block(1).data)}
-    seen |= {"ciphers": message.block(2).codes(), "compression": message.block(1).data}
-    extensions, order = message.block(2), []
+    message = message.length_prefixed(3)
+    seen |= {
+        "version": message.take(2).hex(),
+        "random": message.take(32),
+        "session": len(message.length_prefixed(1).data),
+    }
+    seen |= {"ciphers": message.length_prefixed(2).codes(), "compression": message.length_prefixed(1).data}
+    extensions, order = message.length_prefixed(2), []
     while extensions.data:
-        [code], content = Reader(extensions.take(2)).codes(), extensions.block(2)
+        [code], content = Reader(extensions.take(2)).codes(), extensions.length_prefixed(2)
         kind = code if code == "meaningless" else str(int(code, 16))
         if kind in order:
             kind += " again"
@@ -244,26 +268,26 @@ def hello(record: bytes) -> View:
 def extension(kind: str, content: Reader) -> View:
     seen: View = {}
     match kind:
-        case "0":
+        case Extension.SERVER_NAME:
             seen[""] = len(content.data) > 0
-        case "10" | "13":
-            seen[""] = content.block(2).codes()
-        case "43":
-            seen[""] = content.block(1).codes()
-        case "51":
-            shares, found = content.block(2), []
+        case Extension.SUPPORTED_GROUPS | Extension.SIGNATURE_ALGORITHMS:
+            seen[""] = content.length_prefixed(2).codes()
+        case Extension.SUPPORTED_VERSIONS:
+            seen[""] = content.length_prefixed(1).codes()
+        case Extension.KEY_SHARE:
+            shares, found = content.length_prefixed(2), []
             while shares.data:
-                found.append((*Reader(shares.take(2)).codes(), len(shares.block(2).data)))
+                found.append((*Reader(shares.take(2)).codes(), len(shares.length_prefixed(2).data)))
             seen[""] = found
-        case "41":
-            identities, binders = content.block(2), content.block(2)
-            identities.block(2)
+        case Extension.PRE_SHARED_KEY:
+            identities, binders = content.length_prefixed(2), content.length_prefixed(2)
+            identities.length_prefixed(2)
             identities.take(4)
-            seen[""] = (len(identities.data), len(binders.block(1).data), len(binders.data))
-        case "65037":
+            seen[""] = (len(identities.data), len(binders.length_prefixed(1).data), len(binders.data))
+        case Extension.ENCRYPTED_CLIENT_HELLO:
             seen[""] = (content.take(5).hex(), content.data[1:3].hex())
-            seen |= {" number": content.number(1), " key": content.block(2).data}
-            seen[" length"] = len(content.block(2).data)
+            seen |= {" number": content.number(1), " key": content.length_prefixed(2).data}
+            seen[" length"] = len(content.length_prefixed(2).data)
         case _:
             seen[""] = content.data.hex()
     return seen

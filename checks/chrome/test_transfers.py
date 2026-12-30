@@ -19,7 +19,7 @@ from conftest import Send
 BOTH = pytest.mark.parametrize("who", ["chrome", "katik"])
 TEXT = "".join(f"Line {n}: the river station opened in March {1000 + n * 7919 % 1000}.\n" for n in range(60))
 BODY = TEXT.encode()
-LONG = b"".join(b"%x\n" % (n * 0x9E3779B97F4A7C15 % 2**64) for n in range(40_000))
+HARD_TO_COMPRESS = b"".join(b"%x\n" % (n * 0x9E3779B97F4A7C15 % 2**64) for n in range(40_000))
 
 
 def raw_deflate(data: bytes) -> bytes:
@@ -71,11 +71,11 @@ def test_a_cut_body_keeps_what_arrived(site: Site, send: Send, who: str) -> None
     def chunked(body: bytes) -> list[bytes]:
         return [head(200, [("Transfer-Encoding", "chunked")]), f"{len(body):x}\r\n".encode() + body + b"\r\n"]
 
-    def packed(name: str, *, noticeable: bool) -> Callable[[bytes], list[bytes]]:
+    def packed_half(name: str, *, promised_whole: bool) -> Callable[[bytes], list[bytes]]:
         def parts(body: bytes) -> list[bytes]:
             data = PACKED[name](body)
             half = data[: len(data) // 2]
-            length = str(len(data if noticeable else half))
+            length = str(len(data if promised_whole else half))
             return [head(200, [("Content-Length", length), ("Content-Encoding", name)]), half]
 
         return parts
@@ -83,9 +83,9 @@ def test_a_cut_body_keeps_what_arrived(site: Site, send: Send, who: str) -> None
     site.answers["/cut/counted"] = cut(counted, BODY)
     site.answers["/cut/chunked"] = cut(chunked, BODY)
     for name in PACKED:
-        site.answers[f"/cut/{name}"] = cut(packed(name, noticeable=True), LONG)
-        site.answers[f"/cut/quietly/{name}"] = cut(packed(name, noticeable=False), LONG)
-    two_parts = gzip.compress(BODY) + gzip.compress(LONG)[:1000]
+        site.answers[f"/cut/{name}"] = cut(packed_half(name, promised_whole=True), HARD_TO_COMPRESS)
+        site.answers[f"/cut/quietly/{name}"] = cut(packed_half(name, promised_whole=False), HARD_TO_COMPRESS)
+    two_parts = gzip.compress(BODY) + gzip.compress(HARD_TO_COMPRESS)[:1000]
     site.answers["/cut/second-part"] = Answer(two_parts, [("Content-Encoding", "gzip")])
     bases = ("http://site.example", "https://site.example:8443")
     for base in bases:
@@ -94,8 +94,8 @@ def test_a_cut_body_keeps_what_arrived(site: Site, send: Send, who: str) -> None
         paths = [f"{folder}/{name}" for folder in ("cut", "cut/quietly") for name in PACKED]
         for result in send(*({"who": who, "url": f"{base}/{path}"} for path in paths)):
             assert (result["status"], result["end"]) == (200, "Cut"), result["address"]
-            assert result["start"].encode() == LONG[:4096], result["address"]
-            assert 0.3 < result["length"] / len(LONG) < 0.6, result["address"]
+            assert result["start"].encode() == HARD_TO_COMPRESS[:4096], result["address"]
+            assert 0.3 < result["length"] / len(HARD_TO_COMPRESS) < 0.6, result["address"]
         [result] = send({"who": who, "url": f"{base}/cut/second-part"})
         assert (result["end"], result["start"][: len(TEXT)]) == ("Cut", TEXT)
 
@@ -251,7 +251,7 @@ def test_dropped_transfers_stop_and_the_rest_go_on(site: Site, send: Send, who: 
 def test_a_dropped_transfer_leaves_the_others_on_its_connection_alone(site: Site, send: Send) -> None:
     known = len(site.connections)
     site.answers |= {"/quick": Answer(b"quick"), "/rest": Answer(b"rest")}
-    site.answers |= {f"/half/{n}": Answer(LONG, until="/rest") for n in range(20)}
+    site.answers |= {f"/half/{n}": Answer(HARD_TO_COMPRESS, finish_after_path="/rest") for n in range(20)}
     base = "https://site.example"
     results = send(
         {"url": f"{base}/quick"},
@@ -259,9 +259,15 @@ def test_a_dropped_transfer_leaves_the_others_on_its_connection_alone(site: Site
         {"url": f"{base}/rest", "after": 900},
     )
     [connection] = site.connections[known:]
-    assert sorted(connection.dropped) == sorted(f"/half/{n}" for n in range(1, 20, 2))
+    assert sorted(connection.reset_paths) == sorted(f"/half/{n}" for n in range(1, 20, 2))
     for n, result in enumerate(results[1:-1]):
-        assert result.get("dropped") if n % 2 else (result["length"], result["end"]) == (len(LONG), "Complete"), n
+        assert (
+            result.get("dropped") if n % 2 else (result["length"], result["end"]) == (len(HARD_TO_COMPRESS), "Complete")
+        ), n
+
+
+def utf8_bytes_as_latin1(text: str) -> str:
+    return text.encode().decode("latin-1")
 
 
 def redirect(to: str, status: int = 302, *cookies: str) -> Answer:
@@ -270,7 +276,7 @@ def redirect(to: str, status: int = 302, *cookies: str) -> Answer:
 
 @BOTH
 def test_redirects_lead_to_the_document(site: Site, send: Send, who: str) -> None:
-    secret = "pass=s\u00ed".encode().decode("latin-1")
+    secret = utf8_bytes_as_latin1("pass=s\u00ed")
 
     def gate(exchange: Exchange) -> None:
         if secret in (exchange.request.get("cookie") or ""):
