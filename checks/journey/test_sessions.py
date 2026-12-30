@@ -8,7 +8,7 @@ import pytest
 from providers import Hit, Providers
 from samples import PROSE, article, red_left_blue_right
 from test_copies import Clock
-from test_visits import SHELL
+from test_visits import APP, SHELL
 
 from client import Call, Katik, all_end_within
 from reply import Entry
@@ -105,16 +105,19 @@ def stopped_before_the_end(page: str, gate: Gate) -> list[bytes | Gate]:
 def test_deadlines(web: Web, providers: Providers, start: Callable[..., Katik], tmp_path: Path) -> None:
     clock = Clock(tmp_path)
     katik = start(**clock.environment)
-    held = [Gate() for _ in range(4)]
+    held = [Gate() for _ in range(5)]
     web["https://slow.example.org/"] = answer(article("Slow", "Too late."), before_status=held[0])
     web["https://half.example.org/"] = answer([*stopped_before_the_end(article("Half", *PROSE), held[1])])
     web["https://fast.example.org/"] = answer(article("Fast", "The ferry leaves at nine."))
+    web["https://stalled.example.org/"] = answer(SHELL)
+    web["https://stalled.example.org/app.js"] = answer(APP, kind="text/javascript")
+    web["https://stalled.example.org/api/level"] = answer("{}", kind="application/json", before_status=held[4])
     web["https://tick.example.org/"] = answer("tick", kind="text/plain")
     providers.openai["ferry"] = [Hit("https://ferry.example.org/", "The ferry", "It leaves at nine.")]
     providers.brave["ferry"] = answer("{}", before_status=held[2])
     providers.selected_lines = answer("{}", before_status=held[3])
     opened = katik.begin(
-        "web_open", sources=["https://slow.example.org/", "https://half.example.org/", "https://fast.example.org/"]
+        "web_open", sources=[f"https://{name}.example.org/" for name in ("slow", "half", "fast", "stalled")]
     )
     searched = katik.begin("web_search", queries=["ferry"])
     asked = katik.begin("web_find", sources=["https://fast.example.org/"], question="When does the ferry leave?")
@@ -136,8 +139,9 @@ def test_deadlines(web: Web, providers: Providers, start: Callable[..., Katik], 
     (result,) = entries_within(15, searched)
     assert result.hits
     assert "Brave" in result.provider_errors
-    slow, half, fast = entries_within(25, opened)
+    slow, half, fast, stalled = entries_within(25, opened)
     assert slow.failure["reason"] == "timeout"
+    assert stalled.failure["reason"] == "timeout", "The page was still waiting for its data."
     assert half.incomplete
     assert PROSE[-1] in half.text
     assert "The ferry leaves at nine." in fast.text

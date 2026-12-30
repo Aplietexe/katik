@@ -5,6 +5,7 @@ from collections.abc import Callable
 from itertools import count
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 from samples import PROSE, article
 
 from client import Katik
@@ -42,8 +43,10 @@ def test_a_page_that_needs_its_scripts(web: Web, katik: Katik) -> None:
     assert "Scripts changed this page after it loaded. auto shows the result." in raw.notes
 
 
-def test_a_login_that_replaces_the_page(web: Web, katik: Katik) -> None:
-    web["https://spa.example.org/post/9"] = answer(SHELL)
+@pytest.mark.parametrize("text", ["", "<p>Two volunteers read the gauges at nine this morning.</p>"])
+def test_a_login_that_replaces_the_page(web: Web, katik: Katik, text: str) -> None:
+    sent = SHELL.replace("></div>", f">{text}</div>")
+    web["https://spa.example.org/post/9"] = answer(sent)
     form = "<h1>Log in to continue</h1><form><input name='user'><input type='password'><button>Log in</button></form>"
     web["https://spa.example.org/app.js"] = answer(
         f'document.title = "Log in"; document.getElementById("app").innerHTML = "{form}";', kind=kind("text/javascript")
@@ -55,7 +58,7 @@ def test_a_login_that_replaces_the_page(web: Web, katik: Katik) -> None:
     assert page.rendered
     assert "Log in to continue" in page.rendered.read_text()
     assert page.saved
-    assert page.saved.read_text() == SHELL
+    assert page.saved.read_text() == sent
 
 
 PASS = "techaro.lol-anubis-auth"

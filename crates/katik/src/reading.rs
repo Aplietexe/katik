@@ -1,5 +1,5 @@
 use katik_core::{
-    judge::{Arrival, Body, Finding, Hope, judge},
+    judge::{Arrival, Body, End, Finding, Hope, judge},
     listing::{Listing, Remote},
     verdict::{Failure, Reason},
 };
@@ -54,7 +54,7 @@ fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Render
             address: &document.final_url,
             status: response.status,
             headers: &response.headers,
-            end: response.end,
+            end: if rendered.is_some_and(|rendered| rendered.is_late) { End::Late } else { response.end },
             browser: rendered.map(|rendered| &rendered.scripts),
             body,
         })

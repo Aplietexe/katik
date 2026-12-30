@@ -47,15 +47,15 @@ pub fn next(known: Method, tried: &[(Method, &Finding)]) -> Option<Method> {
     [known, cheaper_fetch, scripts(Identity::Chrome), scripts(Identity::Katik)].into_iter().find(could_help)
 }
 
-/// The attempt to report, counting from zero. If all of them failed, it's the one that tells the caller most, and the
-/// later one of two that say the same.
+/// The attempt to report, counting from zero. It's the one that tells the caller most about the page, and the later one of
+/// two that tell as much. Scripts can still ask for an account or a payment on a page that looked readable without them.
 pub fn most_telling(tried: &[(Method, &Finding)]) -> usize {
     (0..tried.len()).max_by_key(|at| how_telling(tried[*at].1)).unwrap_or_default()
 }
 
 fn how_telling(finding: &Finding) -> u8 {
     match finding {
-        Finding::Readable { .. } => 9,
+        Finding::Readable { .. } => 8,
         Finding::Failed(Failure::Site { reason, .. }, _) => match reason {
             Reason::Unreachable | Reason::Cut => 0,
             Reason::Empty => 1,
@@ -114,10 +114,11 @@ mod tests {
         let check_that_never_clears = failed(Reason::Check, true, false);
         let short = Finding::Readable { paywall: false, scripts: true };
 
-        let cases: [(&str, &[&Finding], &[Method], Method); 12] = [
+        let cases: [(&str, &[&Finding], &[Method], Method); 13] = [
             ("the page arrives at once", &[&readable], &[CHROME], CHROME),
             ("scripts may add to a short page", &[&short, &readable], &[CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS),
             ("a short page is better than none", &[&short, &refused], &[CHROME, CHROME_SCRIPTS], CHROME),
+            ("scripts reveal a sign-in form", &[&short, &login], &[CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS),
             (
                 "a short page leaves nothing to look for elsewhere",
                 &[&anubis, &short, &readable],

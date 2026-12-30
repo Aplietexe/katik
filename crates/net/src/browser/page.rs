@@ -97,7 +97,7 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
         frame,
         workers: HashSet::new(),
         visit,
-        rendered: Rendered { document, html: String::new(), scripts: Scripts::default() },
+        rendered: Rendered { document, html: String::new(), scripts: Scripts::default(), is_late: false },
         arrived_at: now,
         reading: Reading::default(),
         answers: FuturesUnordered::new(),
@@ -124,7 +124,7 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
             () = sleep_until(look_at.unwrap_or(until)), if look_at.is_some() => page.look(),
             () = sleep_until(until) => {
                 if !page.reading.is_empty() {
-                    return Ok(page.rendered);
+                    return Ok(Rendered { is_late: true, ..page.rendered });
                 }
                 let why = NoResponse::Unrendered("Time ran out while the browser ran the page's scripts.");
                 return Err(NoDocument { final_url: page.rendered.document.final_url, why });
@@ -230,7 +230,7 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
     }
 
     fn arrives(&mut self, document: Document) {
-        self.rendered = Rendered { document, html: String::new(), scripts: Scripts::default() };
+        self.rendered = Rendered { document, html: String::new(), scripts: Scripts::default(), is_late: false };
         self.arrived_at = Instant::now();
         self.reading = Reading::default();
         self.answers.clear();
