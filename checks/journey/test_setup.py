@@ -1,5 +1,3 @@
-"""Installing, updating and diagnosing Katik, with stand-ins for the coding agents and for GitHub."""
-
 import json
 import os
 import shutil
@@ -24,8 +22,6 @@ WHOLE = answer(BROWSER, kind="application/octet-stream")
 
 
 class Computer:
-    """A home directory with coding agents in it, none of them on the PATH."""
-
     def __init__(self, web: Web, home: Path) -> None:
         self.home = home
         self.command = home / ".local/bin/katik"
@@ -46,7 +42,6 @@ class Computer:
         return done.returncode, done.stdout + done.stderr
 
     def newer(self) -> Path:
-        """Another build, as an update brings it."""
         program = self.home / "downloads/katik"
         program.parent.mkdir(exist_ok=True)
         program.write_bytes((program if program.exists() else PROGRAM).read_bytes() + b"\n")
@@ -73,7 +68,6 @@ def opens_a_page_with_scripts(katik: Katik) -> bool:
 
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
-    """Nothing is installed in it yet."""
     return tmp_path
 
 
@@ -134,7 +128,6 @@ DOWNLOADS = {
 
 def test_a_browser_that_does_not_arrive(web: Web, computer: Computer, start: Callable[..., Katik]) -> None:
     computer.run(PROGRAM, "setup")
-    # The next version of Katik needs another browser than this one.
     (browser,) = computer.versions.glob("*/lightpanda")
     with browser.open("ab") as file:
         file.write(b"\n")
@@ -155,7 +148,6 @@ def test_a_browser_that_does_not_arrive(web: Web, computer: Computer, start: Cal
 
 
 def test_clients_on_windows(computer: Computer, start: Callable[..., Katik]) -> None:
-    """In WSL, the agents of Windows start Katik too, and open its files by the names that Windows has for them."""
     windows = Path("/mnt/c/Windows/System32")
     agent = add_agent(windows / "agents", "claude")
     scripts = {

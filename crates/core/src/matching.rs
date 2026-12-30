@@ -1,5 +1,3 @@
-//! Finds plain text in a listing while ignoring how it was typed.
-//!
 //! The listing and the patterns are folded alike, and then compared byte by byte. Folding drops emphasis, escapes and
 //! the brackets of links, turns every run of blanks and line breaks into one space, and unifies case, quotes and dashes.
 //! The address of a link moves behind the text, so that a phrase can span a link and the address can still be found.
@@ -16,7 +14,6 @@ pub struct Match {
     pub byte: usize,
 }
 
-/// Every match of some patterns in one listing.
 #[derive(Debug)]
 pub struct Matches {
     plain: Folded,
@@ -39,8 +36,6 @@ impl Matches {
         let patterns = patterns
             .iter()
             .map(|text| {
-                // Names such as `__init__` and `a[0]` would match too much without their marks. These are ignored only if
-                // the text has no match as written.
                 let exact = as_written.as_ref().filter(|_| has_marks(text)).and_then(|listing| {
                     let folded = pattern(text, true);
                     let count = listing.count(&folded);
@@ -73,7 +68,6 @@ pub fn essence(text: &str) -> String {
     fold(text, false)
 }
 
-/// Folds one pattern. A blank before or after it counts, so that a caller can ask for a whole word.
 fn pattern(text: &str, as_written: bool) -> String {
     let folded = fold(text, as_written);
     let blank = |outside: Option<char>, inside: Option<char>| {
@@ -85,7 +79,6 @@ fn pattern(text: &str, as_written: bool) -> String {
     [before, &folded, after].concat()
 }
 
-/// The text of a link stands for the link, unless it's empty.
 fn fold(text: &str, as_written: bool) -> String {
     let mut folder = Folder { as_written, ..Folder::default() };
     for line in text.lines() {
@@ -98,13 +91,10 @@ fn fold(text: &str, as_written: bool) -> String {
 
 #[derive(Debug, Default)]
 struct Folded {
-    /// The folded text, then each address behind a line break. There's no other line break.
     text: String,
-    /// Ascending by `at`.
     places: Vec<Place>,
 }
 
-/// The folded text from byte `at` on comes from this line, from this byte on.
 #[derive(Clone, Copy, Debug)]
 struct Place {
     at: usize,
@@ -113,10 +103,8 @@ struct Place {
 }
 
 impl Folded {
-    /// Leaves out Katik's own lines, so that a phrase can span two PDF pages.
     fn listing(listing: &Listing, as_written: bool) -> Self {
         let mut folder = Folder { as_written, ..Folder::default() };
-        // Patterns that start or end with a blank match at both ends of the text too.
         folder.folded.text.push(' ');
         for number in 1..=listing.total() {
             if let Some(Line::Site(line)) = listing.line(number) {
@@ -133,7 +121,6 @@ impl Folded {
 
     fn matches(&self, pattern: &str) -> impl Iterator<Item = Match> + Clone {
         let length = pattern.len();
-        // A blank comes from the line of the character after it.
         let end = 1 + usize::from(pattern.ends_with(' '));
         let finder = (length > 0).then(|| Finder::new(pattern).into_owned());
         let (mut from, mut place) = (0, 0);
@@ -146,7 +133,6 @@ impl Folded {
         })
     }
 
-    /// Where the folded text at `at` comes from. `index` is a place at or before it and moves on to the right one.
     fn place(&self, index: &mut usize, at: usize) -> Place {
         while self.places.get(*index + 1).is_some_and(|next| next.at <= at) {
             *index += 1;
@@ -168,8 +154,6 @@ fn is_unspaced(character: char) -> bool {
     )
 }
 
-/// The scripts with case, up to where Chinese starts, because looking up each character is slow. None if one character
-/// becomes several.
 static CASELESS: LazyLock<Vec<Option<char>>> = LazyLock::new(|| {
     let only = |character| {
         let mut caseless = caseless(character);
@@ -178,19 +162,14 @@ static CASELESS: LazyLock<Vec<Option<char>>> = LazyLock::new(|| {
     (0..0x2e80).map(|code| char::from_u32(code).and_then(only)).collect()
 });
 
-/// How far apart places in a long line are.
 const STEP: usize = 256;
 
 #[derive(Default)]
 struct Folder {
-    /// Keep underscores, and closing brackets that belong to no link.
     as_written: bool,
     folded: Folded,
-    /// Where the next character of a line ends up needs a place from this byte on.
     next_place: usize,
-    /// A blank is due before the next character.
     blank: bool,
-    /// The last character is Chinese or Japanese.
     unspaced: bool,
     addresses: String,
     address_places: Vec<Place>,
@@ -214,7 +193,6 @@ impl Folder {
                     at += 2;
                 }
                 b'~' if next == b'~' => at += 2,
-                // An image.
                 b'!' if next == b'[' => at += 1,
                 b']' if next == b'(' => match destination(&line[at + 2..]) {
                     Some((address, end)) => {
@@ -246,7 +224,6 @@ impl Folder {
     fn place(&mut self, line: usize, byte: usize) {
         self.next_place = byte + STEP;
         let place = Place { at: self.folded.text.len(), line, byte };
-        // A line that left nothing needs no place.
         match self.folded.places.last_mut() {
             Some(last) if last.at == place.at => *last = place,
             _ => self.folded.places.push(place),
@@ -269,10 +246,8 @@ impl Folder {
             '\u{2018}'..='\u{201b}' | '\u{2032}' | '\u{b4}' | '\u{2039}' | '\u{203a}' => self.push('\'', false),
             '\u{201c}'..='\u{201f}' | '\u{2033}' | '\u{ab}' | '\u{bb}' => self.push('"', false),
             '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{fe58}' | '\u{fe63}' | '\u{ff0d}' => self.dash(),
-            // Invisible: a soft hyphen, characters without width and the byte order mark.
             '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}' => {}
             _ if character.is_whitespace() => self.blank = true,
-            // These have no case either.
             _ if is_unspaced(character) => self.push(character, true),
             _ => match CASELESS.get(u32::from(character) as usize) {
                 Some(Some(caseless)) => self.push(*caseless, false),
@@ -281,7 +256,6 @@ impl Folder {
         }
     }
 
-    /// Two or three hyphens in a row are how some people type a dash.
     fn dash(&mut self) {
         if self.blank || !self.folded.text.ends_with('-') {
             self.push('-', false);
@@ -315,14 +289,11 @@ impl Folder {
     }
 }
 
-/// The length of the address of a link that starts here, and of everything up to and including the closing parenthesis.
-/// None if this is no link, as in `f[i](x)`.
 fn destination(text: &str) -> Option<(usize, usize)> {
     let bytes = text.as_bytes();
     let (mut depth, mut address) = (0, None);
     for (at, byte) in bytes.iter().enumerate() {
         match byte {
-            // Another link starts, so this one never ended. Stopping here keeps the time linear.
             b'(' if at > 0 && bytes[at - 1] == b']' => return None,
             b'(' => depth += 1,
             b')' if depth > 0 => depth -= 1,
@@ -416,7 +387,6 @@ mod tests {
         assert_eq!(places.len(), 2);
     }
 
-    /// A word as matching must see it, and ways to write it.
     const WORDS: [(&str, &[&str]); 8] = [
         ("ab", &["ab", "AB", "*a*b", "`ab`", "a\u{ad}b", "[ab](https://e.org/ab/ba)", "[A**B**](<https://e.org/x>)"]),
         ("ba", &["ba", "**Ba**", "~~ba~~", "[![b](/ab.png)a](#ba)"]),
@@ -440,7 +410,6 @@ mod tests {
         prop::collection::vec((word, blank).prop_map(|((word, written), blank)| (word, written, blank)), 1..40)
     }
 
-    /// The characters that matter, each with its line, as someone would write them down by hand.
     fn meaning(words: &[(usize, &str, &str)]) -> Vec<Vec<(char, usize)>> {
         let (mut text, mut addresses, mut line, mut after) = (Vec::new(), Vec::new(), 1, false);
         for (word, written, blank) in words {
@@ -463,7 +432,6 @@ mod tests {
         #[test]
         fn every_match_is_counted_in_its_place(words in words(), start: prop::sample::Index, length in 1..4usize, other in words(), edges: [bool; 2]) {
             let start = start.index(words.len());
-            // A phrase of the text, written in another way. Underscores in a pattern can belong to a name.
             let mut phrase: Vec<_> = words[start..].iter().take(length).zip(&other).map(|((word, ..), (choice, written, blank))| {
                 let ways: Vec<_> = WORDS[*word].1.iter().filter(|way| !way.contains('_')).collect();
                 (*word, *ways[(choice + written.len()) % ways.len()], *blank)

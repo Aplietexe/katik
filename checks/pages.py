@@ -27,11 +27,8 @@ from markdown import Comparison, compare
 from web import CUT, Answer, Inconclusive, Web, redirect
 
 COLLECTION = Path("/work/katik-checks")
-# How many pages without a label are opened, one per site.
 SAMPLE = 1500
-# Longer sources were cut when they were saved.
 WHOLE = 599_000
-# Most of the time goes to pages that wait for their scripts, so more run at once than there are processors.
 AT_ONCE = 24
 type Label = dict[str, Any]
 
@@ -57,17 +54,13 @@ class Page:
 @dataclass(frozen=True)
 class Visit:
     page: Page
-    # Empty if Katik calls the page readable.
     reason: str = ""
     cause: str = ""
-    # The Markdown beside the page, unless scripts changed it.
     text: Comparison | None = None
-    # Why this visit proves nothing.
     inconclusive: str = ""
 
 
 def read_collection(folder: Path) -> list[Page]:
-    """All pages with a label, and a sample of the others that stays the same."""
     pages_file, labels_file = folder / "pages.jsonl", folder / "labels.jsonl"
     for file in (pages_file, labels_file):
         if not file.exists():
@@ -76,7 +69,7 @@ def read_collection(folder: Path) -> list[Page]:
     labelled, sites = [], dict[str, tuple[bytes, Page]]()
     for line in pages_file.open():
         found = json.loads(line)
-        if "source" not in found:  # The site didn't answer.
+        if "source" not in found:
             continue
         url, source = found["url"], found["source"]
         page = Page(url, found["final"], found["status"], dict(found["headers"]), source, labels.pop(url, {}))
@@ -91,13 +84,11 @@ def read_collection(folder: Path) -> list[Page]:
 
 
 def address(url: str) -> str:
-    """The URL as a request names it."""
     url = urldefrag(url).url
     return url if urlsplit(url).path else f"{url}/"
 
 
 def serve(web: Web, page: Page) -> None:
-    """The page at its own address. Its source was unpacked and decoded when it was saved."""
     about_the_transfer = {"content-type", "content-encoding", "content-length", "date"}
     headers = {name: value for name, value in page.headers.items() if name not in about_the_transfer}
     if page.kind:
@@ -129,7 +120,6 @@ def judge(web: Web, katik: Katik, page: Page) -> Visit:
 
 
 def outcomes(visits: list[Visit]) -> list[str]:
-    """Compares each outcome with its label. Returns what fails the check."""
     judged = [visit for visit in visits if "readable" in visit.page.label]
     problems, accepted = [], 0
     for visit in judged:
@@ -176,7 +166,6 @@ def main() -> None:
     parser.add_argument("collection", type=Path, nargs="?", default=COLLECTION)
     pages = read_collection(parser.parse_args().collection)
     with Web() as web, ThreadPoolExecutor(AT_ONCE) as pool:
-        # Whatever a page asks for wasn't saved.
         web.missing = CUT
         for page in pages:
             serve(web, page)

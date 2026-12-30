@@ -1,12 +1,8 @@
-//! References such as `s1-k7qm:r3` and `p4-k7qm:L211`.
-
 use std::{fmt, num::NonZeroUsize, str::FromStr};
 
-/// Tells one session's references from another's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Session([u8; 4]);
 
-/// Letters and digits that are hard to confuse.
 const ALPHABET: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
 
 impl Session {
@@ -82,7 +78,6 @@ impl fmt::Display for Reference {
 impl FromStr for Reference {
     type Err = String;
 
-    /// The error explains the mistake to the caller.
     fn from_str(text: &str) -> Result<Self, String> {
         let (name, place) = match text.split_once(':') {
             Some((name, place)) => (name, Some(place)),

@@ -1,5 +1,3 @@
-"""Finding a passage without reading the whole source."""
-
 import json
 
 from providers import Hit, Providers
@@ -12,7 +10,6 @@ MANUAL = "https://docs.example.org/manual"
 
 
 def manual() -> str:
-    """600 paragraphs. The facts sit far beyond the lines that a first open shows."""
     paragraphs = [f"Paragraph {n} says nothing new." for n in range(1, 601)]
     paragraphs[299] = 'The <b>main</b> valve is <a href="/valves">called “Old\nFaithful”</a> – since 1894.'
     paragraphs[449] = "Never open the main valve in winter."
@@ -37,7 +34,6 @@ def test_patterns(web: Web, providers: Providers, katik: Katik) -> None:
     assert not providers.questions, "Patterns never leave the computer."
     assert len(web.seen(MANUAL)) == 1
 
-    # Three of the sixty round numbers belong to the facts.
     many = katik.find(f"{found.reference}:L500", "0 says nothing new", "in winter")
     assert many.counts == {1: 57, 2: 1}, "Line numbers in the reference don't limit the search."
     assert many.passages_shown
@@ -70,7 +66,6 @@ def test_patterns_elsewhere(web: Web, providers: Providers, katik: Katik) -> Non
     assert any("no text" in note or "searchable" in note for note in [*image.notes, image.error])
     assert hits.counts == {1: 0, 2: 10, 3: 1, 4: 1}
     assert gone.error
-    # All ten excerpts together are longer than a reply can be.
     assert katik.find(search.reference, "valve shop").counts == {1: 10}
 
 
@@ -79,7 +74,6 @@ def test_a_question(web: Web, providers: Providers, katik: Katik) -> None:
     page = katik.open(MANUAL)
     lines = katik.whole(page.reference)
     (wanted,) = [number for number, line in lines.items() if "in winter" in line]
-    # Two real lines, one range that runs past the end and two that make no sense.
     providers.model = [(wanted, wanted), (3, 3), (len(lines), len(lines) + 50), (-4, 0), (90_000, 90_001)]
     found = katik.ask(MANUAL, "When must the valve stay closed?")
     assert found.quoted == {n: lines[n] for n in (3, wanted, len(lines))}

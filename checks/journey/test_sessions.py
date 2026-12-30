@@ -1,5 +1,3 @@
-"""Several callers, cancelled calls, deadlines and sessions that end badly."""
-
 import time
 from collections.abc import Callable
 from itertools import count
@@ -100,7 +98,6 @@ def test_visits_at_once(web: Web, katik: Katik) -> None:
 
 
 def halves(page: str, gate: Gate) -> list[bytes | Gate]:
-    """The site sends all but the last bytes and then hangs."""
     return [page[:-20].encode(), gate, page[-20:].encode()]
 
 
@@ -124,10 +121,8 @@ def test_deadlines(web: Web, providers: Providers, start: Callable[..., Katik], 
         gate.reached()
 
     def entries(call: Call, limit: int) -> list[Entry]:
-        """The reply, with the clock running fast until the last two seconds."""
         while call.waits(0.02) and clock.seconds + time.monotonic() - call.started < limit - 2:
             clock.pass_seconds(1)
-            # All parts of the program look at the clock again once there's a new visit.
             katik.open("https://tick.example.org/", refresh=True)
         replied = call.entries()
         assert call.seconds + clock.seconds <= limit

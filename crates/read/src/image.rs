@@ -1,5 +1,3 @@
-//! Images small enough for the clients to show.
-
 use crate::decode::find;
 use fast_image_resize::Resizer;
 use image::{
@@ -79,8 +77,6 @@ fn reduce(image: &DynamicImage, side: u32) -> Result<DynamicImage, String> {
     Ok(small)
 }
 
-/// JPEG for a photo, and otherwise PNG unless only JPEG makes it small enough. JPEG can't keep transparency.
-/// `None` if the file is still too large.
 fn encode(image: DynamicImage, photo: bool) -> ImageResult<Option<(Vec<u8>, &'static str)>> {
     let transparent = image.color().has_alpha() && image.to_rgba8().pixels().any(|pixel| pixel.0[3] < u8::MAX);
     let image = match (transparent, image.color().has_color()) {
@@ -113,12 +109,10 @@ mod tests {
     const RED: Rgba<u8> = Rgba([255, 0, 0, 255]);
     const BLUE: Rgba<u8> = Rgba([0, 0, 255, 255]);
 
-    /// The left half in one color and the right half in another.
     fn halves(width: u32, height: u32, left: Rgba<u8>, right: Rgba<u8>) -> DynamicImage {
         RgbaImage::from_fn(width, height, |x, _| if x < width / 2 { left } else { right }).into()
     }
 
-    /// Exif data that says only how to turn the image.
     fn turned(orientation: u8) -> Vec<u8> {
         [&b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0"[..], &[orientation, 0, 0, 0, 0, 0, 0]].concat()
     }
@@ -143,7 +137,6 @@ mod tests {
 
     #[test]
     fn a_large_photo_shrinks_and_stands_upright() {
-        // Turned a quarter to the right, the left half comes out on top.
         let image = fit(&jpeg(halves(3000, 1500, RED, BLUE), turned(6))).expect("an image");
         assert_eq!(image.media_type, "image/jpeg");
         assert_eq!(image.original, Size { width: 1500, height: 3000 });

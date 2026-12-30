@@ -26,19 +26,14 @@ class Hit:
 class Asked:
     provider: str
     query: str
-    # The JSON body for OpenAI, the parameters for Brave.
     details: Json
 
 
 class Providers:
-    """What each provider returns for a query, and what it was asked."""
-
     def __init__(self, web: Web) -> None:
         self.openai: dict[str, Sequence[Hit | Json] | Answer] = {}
         self.brave: dict[str, Sequence[Hit | Json] | Answer] = {}
-        # The lines that the model selects for a question.
         self.model: Sequence[tuple[int, int]] | Answer = ()
-        # Holds every answer of one provider.
         self.held: dict[str, Gate] = {}
         self.asked: list[Asked] = []
         self.questions: list[Json] = []
@@ -119,7 +114,6 @@ def _brave_hit(hit: Hit) -> Json:
 
 
 def _fill(schema: Json, ranges: Sequence[tuple[int, int]]) -> object:
-    """An answer in the form the request asks for: a list of objects or arrays of two line numbers each."""
     match schema:
         case {"type": "object", "properties": {**properties}}:
             if {p["type"] for p in properties.values()} == {"integer"}:

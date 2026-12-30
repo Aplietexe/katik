@@ -1,5 +1,3 @@
-"""What a caller reads is what the site sent."""
-
 import io
 import json
 import re
@@ -142,7 +140,6 @@ def test_pdf(web: Web, katik: Katik) -> None:
         (image,) = shown.images
         assert shown.saved
         for drawn in (image, Image.open(shown.saved)):
-            # The strip below the text of the first page, and the middle of the rectangle on the third.
             part = drawn.convert("RGB").crop(
                 (drawn.width // 4, drawn.height // 2, drawn.width // 2, drawn.height * 3 // 4)
             )

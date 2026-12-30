@@ -1,8 +1,3 @@
-"""What Katik's client makes of redirects and of answers that are compressed, slow, cut or missing.
-
-It has one way to connect as Chrome and another under its own name.
-"""
-
 import gzip
 import socket
 import ssl
@@ -24,7 +19,6 @@ from conftest import Send
 BOTH = pytest.mark.parametrize("who", ["chrome", "katik"])
 TEXT = "".join(f"Line {n}: the river station opened in March {1000 + n * 7919 % 1000}.\n" for n in range(60))
 BODY = TEXT.encode()
-# Long and varied enough that every compression sends it in several pieces.
 LONG = b"".join(b"%x\n" % (n * 0x9E3779B97F4A7C15 % 2**64) for n in range(40_000))
 
 
@@ -78,8 +72,6 @@ def test_a_cut_body_keeps_what_arrived(site: Site, send: Send, who: str) -> None
         return [head(200, [("Transfer-Encoding", "chunked")]), f"{len(body):x}\r\n".encode() + body + b"\r\n"]
 
     def packed(name: str, *, noticeable: bool) -> Callable[[bytes], list[bytes]]:
-        """Send half of what the headers promise, or promise only half, as a cache may do after a failure."""
-
         def parts(body: bytes) -> list[bytes]:
             data = PACKED[name](body)
             half = data[: len(data) // 2]
@@ -160,7 +152,6 @@ def test_time_runs_out(site: Site, send: Send, who: str) -> None:
 @BOTH
 def test_sites_that_do_not_answer(site: Site, send: Send, who: str) -> None:
     def greet(client: socket.socket, connection: Connection) -> bool:
-        """Port 443 of one address hangs up in different ways, one after the other."""
         if connection.to != OTHER:
             return False
         if connection.port == SECURE:
@@ -246,7 +237,6 @@ def test_dropped_transfers_stop_and_the_rest_go_on(site: Site, send: Send, who: 
     results: list[dict] = []
     client = threading.Thread(target=lambda: results.extend(send(*orders)))
     client.start()
-    # Half of them end at the site while the other half still runs.
     assert {started.get(timeout=5) for _ in range(20)} == set(range(20))
     assert {closed.get(timeout=2) for _ in range(10)} == set(range(1, 20, 2))
     release.set()
@@ -259,7 +249,6 @@ def test_dropped_transfers_stop_and_the_rest_go_on(site: Site, send: Send, who: 
 
 
 def test_a_dropped_transfer_leaves_the_others_on_its_connection_alone(site: Site, send: Send) -> None:
-    """Chrome's identity shares one HTTP/2 connection between all requests to a host."""
     known = len(site.connections)
     site.answers |= {"/quick": Answer(b"quick"), "/rest": Answer(b"rest")}
     site.answers |= {f"/half/{n}": Answer(LONG, until="/rest") for n in range(20)}
@@ -281,11 +270,9 @@ def redirect(to: str, status: int = 302, *cookies: str) -> Answer:
 
 @BOTH
 def test_redirects_lead_to_the_document(site: Site, send: Send, who: str) -> None:
-    # The bytes of a word in UTF-8, as the server's library shows them.
     secret = "pass=s\u00ed".encode().decode("latin-1")
 
     def gate(exchange: Exchange) -> None:
-        """Send visitors in a circle until they bring the cookie back."""
         if secret in (exchange.request.get("cookie") or ""):
             exchange.reply(b"inside")
         else:
@@ -316,7 +303,6 @@ def test_redirects_lead_to_the_document(site: Site, send: Send, who: str) -> Non
         "gate": ("http://site.example/gate", 200, "inside"),
         "circle": ("http://site.example/circle", 302, "moved"),
         "app": ("http://site.example/app", 302, "moved"),
-        # Latin-1 bytes reach the site as they were.
         "odd-bytes": ("http://site.example/caf%E9?q=%E9", 404, ""),
         "broken": ("http://site.example/broken", 302, "moved"),
         "nowhere": ("http://site.example/nowhere", 302, "where to?"),
@@ -328,7 +314,6 @@ def test_redirects_lead_to_the_document(site: Site, send: Send, who: str) -> Non
 
 
 def test_a_body_over_the_limit_as_katik(site: Site, send: Send) -> None:
-    """A caller can't tell this one apart, since another attempt explains the failure."""
     packer = zlib.compressobj(level=9, wbits=31)
     bomb = b"".join(packer.compress(bytes(1 << 20)) for _ in range(257)) + packer.flush()
     site.answers["/bomb"] = Answer(bomb, [("Content-Encoding", "gzip")])

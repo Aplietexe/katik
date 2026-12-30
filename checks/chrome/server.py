@@ -1,5 +1,3 @@
-"""A server that answers as a test tells it to and writes down everything a client shows it."""
-
 import socket
 import ssl
 import struct
@@ -13,7 +11,6 @@ import h2.events
 import trustme
 
 SITE, SITE_V6, OTHER = "151.101.0.1", "2a04:4e42::1", "151.101.0.2"
-# Packets to this address leave and nobody answers.
 SILENT = "198.41.0.4"
 NAMES = {
     "site.example": [SITE],
@@ -37,7 +34,6 @@ class Request:
     headers: Headers
     body: bytes = b""
     weight: int | None = None
-    """How urgent the client called it, in HTTP/2's first way of saying that."""
 
     def get(self, name: str) -> str | None:
         return next((value for key, value in self.headers if key.lower() == name), None)
@@ -45,8 +41,6 @@ class Request:
 
 @dataclass
 class Connection:
-    """One client as the server saw it."""
-
     to: str
     port: int
     hello: bytes = b""
@@ -54,13 +48,10 @@ class Connection:
     raw: bytes = b""
     requests: list[Request] = field(default_factory=list)
     dropped: list[str] = field(default_factory=list)
-    """The paths whose answers the client no longer wanted, over HTTP/2."""
 
 
 @dataclass
 class Exchange:
-    """A request over HTTP/1.1 and the socket to answer it with."""
-
     request: Request
     connection: Connection
     socket: socket.socket
@@ -80,18 +71,13 @@ def head(status: int, headers: Headers) -> bytes:
 
 @dataclass
 class Answer:
-    """An answer that works over HTTP/1.1 and HTTP/2."""
-
     body: bytes = b""
     headers: Headers = field(default_factory=list)
     status: int = 200
     until: str | None = None
-    """Over HTTP/2, hold back the end of the body until the client asks for this path."""
 
 
 class Site:
-    """Listens on every address of this network. `answers` holds one entry per path."""
-
     def __init__(self, certificate: trustme.LeafCert, untrusted: trustme.LeafCert) -> None:
         self.certificate = certificate.cert_chain_pems[0].bytes()
         self.connections: list[Connection] = []
@@ -223,7 +209,6 @@ class Site:
 
 
 def peek_record(client: socket.socket) -> bytes:
-    """Read the client's first TLS record and leave it for the TLS library."""
     length = 5
     while True:
         data = client.recv(length, socket.MSG_PEEK | socket.MSG_WAITALL)

@@ -1,5 +1,3 @@
-"""The world and Katik's client in it."""
-
 import contextlib
 import json
 import subprocess
@@ -21,7 +19,6 @@ BROWSER = "/usr/local/bin/lightpanda"
 
 @pytest.fixture(scope="session")
 def site() -> Site:
-    """Give this network its addresses and start the server."""
     authority = trustme.CA()
     furnish(authority, "".join(f"{address} {name}\n" for name, addresses in NAMES.items() for address in addresses))
     subprocess.run(["ip", "route", "add", SILENT, "dev", "lo"], check=True)
@@ -30,7 +27,6 @@ def site() -> Site:
 
 @pytest.fixture(scope="session")
 def send(site: Site) -> Send:
-    """Send requests with one new client of Katik's, all at once. The results come in the same order."""
     assert site
 
     def send(*orders: dict) -> list[dict]:
@@ -43,7 +39,6 @@ def send(site: Site) -> Send:
 
 @pytest.fixture(scope="session")
 def render(site: Site) -> Render:
-    """Open pages in one browser, all at once. The results come in the same order."""
     assert site
 
     def render(*orders: dict) -> list[dict]:

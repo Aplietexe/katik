@@ -1,32 +1,24 @@
-//! Text within a line: spaces, emphasis, links and code.
-
 use super::outline::{Kind, Outline, Step, Walk};
 use super::values::flat;
 use std::ops::Range;
 
-/// A paragraph with its Markdown. `\n` marks the line breaks of the page.
 #[derive(Default)]
 pub struct Paragraph {
     pub text: String,
-    /// Links, images and code, in order. No line may end inside them.
     pub solid: Vec<Range<usize>>,
-    /// Characters outside links.
     pub prose: usize,
 }
 
 enum Wrap {
-    /// The mark that the page has, and how it's written here.
     Mark(&'static str, &'static str),
     Link(String),
 }
 
 struct Open {
     wrap: Wrap,
-    /// Where the text inside starts. Unset until there is some.
     start: Option<usize>,
 }
 
-/// The ends of elements since the last text. Pieces of text that meet at a label often look separate on the screen.
 #[derive(Default)]
 struct Edge {
     left: bool,
@@ -35,9 +27,7 @@ struct Edge {
 }
 
 impl Edge {
-    /// Whether two pieces that meet here without white space are different words or numbers.
     fn separates(&self, last: char, next: &str) -> bool {
-        // Scripts without spaces between words need none here.
         let joins = |c: char| c.is_alphanumeric() && c < '\u{2e80}';
         let mut letters = next.chars();
         let (Some(first), second) = (letters.next(), letters.next()) else { return false };
@@ -53,12 +43,9 @@ impl Edge {
 #[derive(Default)]
 pub struct Inline {
     line: Paragraph,
-    /// White space that goes before the next text.
     space: bool,
     open: Vec<Open>,
-    /// Where the last closed mark started and which one it is, if nothing follows it yet.
     closed: Option<(usize, &'static str)>,
-    /// Marks inside others of their kind. They change nothing.
     repeated: Vec<&'static str>,
     in_code: usize,
     code_start: Option<usize>,
@@ -75,7 +62,6 @@ impl Inline {
         self.line.text.is_empty() || self.line.text.ends_with('\n')
     }
 
-    /// Collapses white space and drops marks that only say where a word may break.
     pub fn text(&mut self, text: &str) {
         let invisible = |c: char| matches!(c, '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}');
         for (at, word) in text.split(char::is_whitespace).enumerate() {
@@ -86,13 +72,11 @@ impl Inline {
         }
     }
 
-    /// Drops the white space at the end of the text so far.
     pub fn attach(&mut self, text: &str) {
         self.space = false;
         self.text(text);
     }
 
-    /// Finished Markdown that stays on one line.
     fn solid(&mut self, markdown: &str) {
         self.end_code();
         self.begin("");
@@ -100,7 +84,6 @@ impl Inline {
         self.last = None;
     }
 
-    /// Text raised or lowered against the text before it.
     fn script(&mut self, text: &str, raised: bool) {
         let text = flat(text);
         if text.is_empty() {
@@ -112,7 +95,6 @@ impl Inline {
         self.word(&written);
     }
 
-    /// Enters something that looks separate from its neighbours.
     fn enter_label(&mut self) {
         (self.edge.entered, self.edge.label) = (true, true);
     }
@@ -169,7 +151,6 @@ impl Inline {
         self.last = None;
     }
 
-    /// The paragraph so far. Open marks and links go on in the next one.
     pub fn take(&mut self) -> Option<Paragraph> {
         self.end_code();
         let mut open = std::mem::take(&mut self.open);
@@ -197,7 +178,6 @@ impl Inline {
         self.last = word.chars().next_back();
     }
 
-    /// Writes the space and the opening marks that come before `next`.
     fn begin(&mut self, next: &str) {
         let edge = std::mem::take(&mut self.edge);
         self.space |= self.last.is_some_and(|last| edge.separates(last, next));
@@ -213,7 +193,6 @@ impl Inline {
             match &mut open.wrap {
                 Wrap::Mark(_, mark) => {
                     match self.closed.take() {
-                        // The same emphasis goes on.
                         Some((start, closed)) if closed == *mark => {
                             self.line.text.truncate(self.line.text.len() - mark.len());
                             open.start = Some(start);
@@ -272,7 +251,6 @@ impl Inline {
     }
 }
 
-/// `[text](address)`, or `<address>` if the text is the same.
 pub fn link(text: &str, address: &str) -> String {
     if text == address {
         format!("<{address}>")
@@ -283,7 +261,6 @@ pub fn link(text: &str, address: &str) -> String {
     }
 }
 
-/// Whether every opening bracket closes, so that the text can stand between two of them.
 pub fn is_balanced(text: &str, open: char, close: char) -> bool {
     let mut depth = 0;
     let closes_only_open_ones = text.chars().all(|c| {
@@ -299,7 +276,6 @@ fn code(text: &str) -> String {
     format!("{fence}{space}{text}{space}{fence}")
 }
 
-/// `10⁶`, `x^n`, `H₂O`, `V_max`, `5th`.
 fn script(before: Option<char>, text: &str, raised: bool) -> String {
     const PLAIN: &str = "0123456789+-−";
     let (small, sign) = if raised {
@@ -314,7 +290,6 @@ fn script(before: Option<char>, text: &str, raised: bool) -> String {
     if let Some(text) = text.chars().map(shrink).collect() {
         return text;
     }
-    // Endings such as the one of `5th` and notes such as `[1]` or `*`.
     let ending = before.is_some_and(|c| c.is_ascii_digit()) && text.chars().all(char::is_alphabetic);
     if ending && raised || !text.starts_with(char::is_alphanumeric) {
         return text.to_owned();
@@ -322,7 +297,6 @@ fn script(before: Option<char>, text: &str, raised: bool) -> String {
     if text.chars().all(char::is_alphanumeric) { format!("{sign}{text}") } else { format!("{sign}({text})") }
 }
 
-/// Writes what can occur in the middle of a line. False if the node is a block.
 pub fn write(line: &mut Inline, outline: &Outline, walk: &mut Walk<'_>, step: &Step) -> bool {
     match step {
         Step::Enter(node) => match &outline.nodes[*node].kind {
@@ -365,7 +339,6 @@ pub fn write(line: &mut Inline, outline: &Outline, walk: &mut Walk<'_>, step: &S
     true
 }
 
-/// Everything in a node as one line, with `join` where the page starts another.
 pub fn one_line(outline: &Outline, node: usize, join: &str) -> String {
     let mut line = Inline::default();
     let mut walk = Walk::new(outline, node + 1..outline.nodes[node].end);
@@ -407,7 +380,6 @@ pub fn one_line(outline: &Outline, node: usize, join: &str) -> String {
     line.text.split('\n').map(str::trim).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(join)
 }
 
-/// The content of a table cell.
 pub fn cell(outline: &Outline, node: usize) -> String {
     one_line(outline, node, "<br>").replace('|', "\\|")
 }

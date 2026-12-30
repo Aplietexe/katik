@@ -1,5 +1,3 @@
-"""What every process needs that runs scenarios in a network of its own."""
-
 from pathlib import Path
 
 import pytest

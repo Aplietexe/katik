@@ -1,5 +1,3 @@
-//! Why a visit failed, in the words of the requirements.
-
 use crate::listing::Remote;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -17,7 +15,6 @@ pub enum Reason {
     Unreachable,
 }
 
-/// What might help the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cause {
     Client,
@@ -26,14 +23,12 @@ pub enum Cause {
     Unclear,
 }
 
-/// The moment of the visit that revealed the problem.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Stage {
     Connection,
     Headers,
     Redirect,
     Document,
-    /// After scripts ran in the browser.
     Rendered,
 }
 

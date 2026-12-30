@@ -1,5 +1,3 @@
-"""An MCP client over standard input and output, and the installed program it starts."""
-
 import base64
 import io
 import json
@@ -30,7 +28,6 @@ type Json = dict[str, Any]
 OPENAI_KEY = "sk-openai-7f3b1c"
 BRAVE_KEY = "BSA-brave-91d2e4"
 SESSIONS = Path(f"/tmp/katik-{os.getuid()}")
-# No tool may take longer than 50 seconds. After this long the program hangs.
 PATIENCE = 60
 
 _log = logging.getLogger("katik")
@@ -41,8 +38,6 @@ class Rejected(Exception):
 
 
 class Call:
-    """A tool call in progress."""
-
     def __init__(self, number: int) -> None:
         self.number = number
         self.reply: Future[Json] = Future()
@@ -54,11 +49,9 @@ class Call:
         self.reply.set_result(message)
 
     def waits(self, seconds: float) -> bool:
-        """Whether the program still hasn't replied after this long."""
         return not wait([self.reply], seconds).done
 
     def entries(self) -> list[Entry]:
-        """What the program returned for each source or query."""
         try:
             message = self.reply.result(PATIENCE)
         except TimeoutError:
@@ -93,8 +86,6 @@ class Call:
 
 
 class Katik:
-    """One session of the installed program."""
-
     def __init__(self, home: Path, *options: str, **environment: str) -> None:
         self.home = home
         self.log = home / f"stderr-{time.monotonic_ns()}"
@@ -130,8 +121,6 @@ class Katik:
         if self.process.poll() is None:
             self.leave()
 
-    # The wire
-
     def _read(self) -> None:
         assert self.process.stdout
         for line in self.process.stdout:
@@ -160,8 +149,6 @@ class Katik:
     def cancel(self, call: Call) -> None:
         self.notify("notifications/cancelled", requestId=call.number, reason="The user stopped it.")
 
-    # The tools
-
     def begin(self, tool: str, **arguments: object) -> Call:
         return self.request("tools/call", name=tool, arguments=arguments)
 
@@ -169,7 +156,6 @@ class Katik:
         return self.begin("web_open", sources=[source], **options).entry()
 
     def whole(self, source: str) -> dict[int, str]:
-        """All lines of the source, followed from one reply to the next."""
         lines: dict[int, str] = {}
         while source:
             page = self.open(source, max_lines=1000)
@@ -194,10 +180,7 @@ class Katik:
         notes = self.open(page.reference, format="raw", max_lines=1).notes if page.reference else []
         return "Scripts changed this page after it loaded. auto shows the result." in notes
 
-    # The end
-
     def leave(self, seconds: float = 5) -> float:
-        """Disconnects like a client that closed. Returns how long the program took to end."""
         assert self.process.stdin
         self.process.stdin.close()
         started = time.monotonic()
@@ -217,7 +200,6 @@ class Katik:
             raise Inconclusive(msg)
 
     def children(self) -> list[int]:
-        """Handles for the processes that the program started."""
         tasks = Path(f"/proc/{self.process.pid}/task").glob("*/children")
         found = [os.pidfd_open(int(child)) for task in tasks for child in task.read_text().split()]
         if not found:
@@ -237,12 +219,10 @@ class Katik:
 
 
 def ended(processes: list[int], seconds: float) -> bool:
-    """Whether all of these end within the time."""
     return all(select.select([process], [], [], seconds)[0] for process in processes)
 
 
 def install(home: Path, versions: Path, openai: str = OPENAI_KEY, brave: str = BRAVE_KEY) -> None:
-    """Lays out a home directory the way `katik setup` leaves it."""
     (home / ".local/share/katik").mkdir(parents=True)
     (home / ".local/share/katik/versions").symlink_to(versions)
     (home / ".local/bin").mkdir()
@@ -255,7 +235,6 @@ def install(home: Path, versions: Path, openai: str = OPENAI_KEY, brave: str = B
 
 @contextmanager
 def stranger(versions: Path) -> Generator[Katik]:
-    """A session that remembers nothing and has no keys."""
     with tempfile.TemporaryDirectory() as home:
         install(Path(home), versions, openai="", brave="")
         with Katik(Path(home)) as katik:

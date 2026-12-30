@@ -1,5 +1,3 @@
-"""A fresh internet, home directory and session for each scenario, and what must hold after every one of them."""
-
 import os
 import signal
 from collections.abc import Callable, Iterator
@@ -31,7 +29,6 @@ def home(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def start(web: Web, home: Path) -> Iterator[Callable[..., Katik]]:
-    """Starts sessions of the program that share a home directory."""
     sessions: list[Katik] = []
 
     def start(*options: str, **environment: str) -> Katik:
@@ -54,7 +51,7 @@ def katik(start: Callable[..., Katik]) -> Katik:
 def check_the_end(katik: Katik) -> None:
     if katik.process.poll() is None:
         katik.leave()
-    if katik.process.returncode == -signal.SIGKILL:  # A scenario killed it.
+    if katik.process.returncode == -signal.SIGKILL:
         return
     assert katik.process.returncode == 0
     assert not katik.directory.exists(), "The session left its files behind."

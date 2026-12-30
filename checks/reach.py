@@ -32,7 +32,6 @@ TRACE = "https://www.cloudflare.com/cdn-cgi/trace"
 class Visit:
     url: str
     version: str
-    # `readable`, `incomplete`, the reason of a failed visit, `blocked`, `error`, or `surprise` if the reply is wrong.
     outcome: str
     seconds: float = 0
     cause: str = ""
@@ -98,7 +97,6 @@ def summarize(version: str, visits: list[Visit]) -> None:
 
 
 def compare(before: list[Visit], after: list[Visit]) -> tuple[list[str], list[str]]:
-    """The addresses that only the second opened, and those that only the first did."""
     pairs = list(zip(before, after, strict=True))
     gained = [new.url for old, new in pairs if new.opened and not old.opened]
     lost = [new.url for old, new in pairs if old.opened and not new.opened]

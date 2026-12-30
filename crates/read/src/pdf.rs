@@ -8,7 +8,6 @@ use tokio::process::Command;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pdf {
     pub title: Option<Remote>,
-    /// The text of each page.
     pub pages: Vec<Remote>,
 }
 
@@ -49,7 +48,6 @@ pub async fn draw(file: &Path, page: usize) -> Result<Vec<u8>, String> {
     }
 }
 
-/// What the program wrote.
 async fn poppler(program: &str, arguments: impl FnOnce(&mut Command) -> &mut Command) -> Result<Vec<u8>, String> {
     // Programs started from the Dock on macOS don't see Homebrew.
     let path = std::env::var("PATH").unwrap_or("/bin".into()) + ":/usr/bin:/opt/homebrew/bin:/usr/local/bin";
@@ -80,7 +78,6 @@ async fn poppler(program: &str, arguments: impl FnOnce(&mut Command) -> &mut Com
 mod tests {
     use super::*;
 
-    /// Two pages, 200 by 100 points. The first has a small table and the second only a line.
     const TWO_PAGES: &str = "%PDF-1.4
 1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj
 2 0 obj <</Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 200 100]>> endobj

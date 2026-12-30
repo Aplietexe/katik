@@ -1,5 +1,3 @@
-"""What the two providers found, in one list, without a word of theirs that isn't marked."""
-
 import json
 import re
 from collections.abc import Callable
@@ -95,7 +93,6 @@ def test_a_long_list_continues(web: Web, providers: Providers, katik: Katik) -> 
         assert f"Boat {name} is green." in "\n".join(lines)
     assert len(web.requests) == visits, "A saved search opens without a new one."
     assert next(iter(katik.open(f"{result.reference}:L3").lines)) == 3
-    # A hit that the reply left out opens too.
     web["https://b9.example.org/"] = answer(article("Boat b9", "This boat is for sale."))
     (last_url,) = [line for line in lines if line.startswith("https://")][-1:]
     assert last_url == "https://b9.example.org/"

@@ -1,5 +1,3 @@
-"""A reference always means the version it was given for, and a URL means the newest good one."""
-
 import os
 import subprocess
 from collections.abc import Callable
@@ -37,7 +35,6 @@ def test_every_version_keeps_its_reference(web: Web, katik: Katik) -> None:
     assert second.age == ""
     assert len(web.seen(GAUGE)) == 2
 
-    # The transfer of the third version stops after its first words.
     web[GAUGE] = answer([reading(3).partition(PROSE[2])[0].encode(), CUT])
     third = katik.open(GAUGE, refresh=True)
     assert third.incomplete
@@ -45,7 +42,6 @@ def test_every_version_keeps_its_reference(web: Web, katik: Katik) -> None:
     part = katik.open(third.reference, format="raw")
     assert "The connection ended early, so the text stops there." in part.notes
     assert reading(3).startswith(part.text)
-    # A site that hangs up gives nothing to keep.
     web[GAUGE] = CUT
     assert katik.open(GAUGE, refresh=True).failure["reason"] == "cut"
     web[GAUGE] = refusal()
@@ -73,7 +69,6 @@ def test_failed_and_cut_visits_by_url(web: Web, katik: Katik) -> None:
     assert again.reference == refused.reference
     assert again.failure == refused.failure
     assert len(web.requests) == visits
-    # Without a readable copy, the newer failure replaces the older one.
     newer = katik.open(GAUGE, refresh=True)
     assert newer.reference != refused.reference
     assert katik.open(GAUGE).reference == newer.reference
@@ -100,8 +95,6 @@ def test_references_that_open_nothing(web: Web, start: Callable[[], Katik]) -> N
 
 
 class Clock:
-    """Moves the program's clock without waiting."""
-
     def __init__(self, folder: Path) -> None:
         library = folder / "clock.so"
         source = Path(__file__).with_name("clock.c")
@@ -129,7 +122,6 @@ def test_time_passes(web: Web, start: Callable[..., Katik], tmp_path: Path) -> N
     assert "10 minutes" in katik.open(GAUGE).age
     clock.pass_minutes(14)
     assert "24 minutes" in katik.open(GAUGE).age, "Every open by URL starts the 15 minutes again."
-    # Neither an open by reference nor a failed refresh does.
     clock.pass_minutes(8)
     assert "Reading number 1" in katik.open(first.reference).text
     web[GAUGE] = refusal()
@@ -143,7 +135,6 @@ def test_time_passes(web: Web, start: Callable[..., Katik], tmp_path: Path) -> N
 
     shop = "https://shop.example.org"
     assert learns(web, katik, shop, "Katik")
-    # After that, nothing can be noted at the new time.
     katik.leave()
     clock.pass_minutes(31 * 24 * 60)
     web[f"{shop}/1"] = only_for("Katik")
