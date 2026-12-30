@@ -110,6 +110,11 @@ impl Http {
     }
 }
 
+/// Whether nothing in the headers of an HTTP/1 response says where its body ends.
+fn is_open_ended(headers: &Headers) -> bool {
+    headers.get("content-length").is_none() && headers.get("transfer-encoding").is_none()
+}
+
 /// Reads a header as it arrived.
 fn header(name: &[u8], value: &[u8]) -> (String, String) {
     let name = String::from_utf8_lossy(name).to_ascii_lowercase();
