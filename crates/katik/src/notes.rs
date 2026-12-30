@@ -117,6 +117,11 @@ impl Notes {
         });
     }
 
+    /// Deletes what has expired. Can wait, like `learn`.
+    pub fn forget(&self, now: SystemTime) {
+        self.write(now, |_| Ok(()));
+    }
+
     fn write(&self, now: SystemTime, change: impl FnOnce(&Transaction) -> rusqlite::Result<()>) {
         let mut db = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
         let write = || {
@@ -265,8 +270,8 @@ mod tests {
             notes.suspect(&Url::parse("https://blocked.example/x")?, Suspicion::LateBlock, now);
             assert!(holds("https://blocked.example/x")?);
             notes.suspect(&Url::parse("https://blocked.example/x")?, Suspicion::LateBlock, now + 29 * 24 * HOUR);
-            notes.learn(&Url::parse("https://visited.example/")?, USUAL, now + 31 * 24 * HOUR);
         }
+        Notes::open(home.path())?.forget(now + 31 * 24 * HOUR);
         assert!(!holds("blocked.example")?);
         Ok(())
     }

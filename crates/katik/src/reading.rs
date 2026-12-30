@@ -90,15 +90,17 @@ fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Render
         Kind::Json | Kind::Notebook | Kind::Text => {
             let sent = decode(&response.body, content_type, false);
             let finding = judge(Body::Text(&sent));
-            let converted = match kind.kind {
-                Kind::Json => json::indent(&sent).map(|text| Listing::site(&Remote::new(&text))),
-                Kind::Notebook => notebook::cells(&sent),
-                _ => Some(Listing::site(&Remote::new(&sent))),
-            };
-            if converted.is_none() {
-                notes.push("This isn't valid JSON, so here it is as sent.".into());
-            }
-            let text = has_text(&finding).then(|| converted.unwrap_or_else(|| Listing::site(&Remote::new(&sent))));
+            let text = has_text(&finding).then(|| {
+                let converted = match kind.kind {
+                    Kind::Json => json::indent(&sent).map(|text| Listing::site(&Remote::new(&text))),
+                    Kind::Notebook => notebook::cells(&sent),
+                    _ => return Listing::site(&Remote::new(&sent)),
+                };
+                converted.unwrap_or_else(|| {
+                    notes.push("This isn't valid JSON, so here it is as sent.".into());
+                    Listing::site(&Remote::new(&sent))
+                })
+            });
             (finding, text.ok_or(NOTHING.into()))
         }
         Kind::Pdf | Kind::Image | Kind::Other => {

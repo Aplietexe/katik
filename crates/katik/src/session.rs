@@ -129,15 +129,6 @@ fn without_response(failure: Failure) -> Failed {
     Failed { failure, tier: None, status: None, address: None, rendered: None }
 }
 
-/// Servers never see a fragment, and most pages open the same without it. Some sites name their pages in it.
-fn without_fragment(url: &Url) -> Url {
-    let mut url = url.clone();
-    if url.fragment().is_some_and(|fragment| !fragment.starts_with(['/', '!'])) {
-        url.set_fragment(None);
-    }
-    url
-}
-
 /// A panic while the lock was held can't leave the shelf half changed in a way that matters to later calls.
 fn lock(shelf: &Mutex<Shelf>) -> MutexGuard<'_, Shelf> {
     shelf.lock().unwrap_or_else(PoisonError::into_inner)
@@ -179,7 +170,7 @@ impl Session {
     }
 
     async fn open_address(&self, address: &Address, refresh: bool, until: Instant) -> Result<Opened, Reply> {
-        let url = without_fragment(address.url());
+        let url = address.page();
         let now = self.started.elapsed();
         let found = lock(&self.shelf).find(url.as_str(), refresh, now, |copy| self.start(copy, url.clone()));
         let opened = |saved: Arc<Saved>, reused| Opened { place: visit::line(address.url(), &saved), saved, reused };

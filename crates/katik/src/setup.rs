@@ -211,8 +211,12 @@ fn remove_unused(versions: &Path, command: &Path) -> io::Result<()> {
     let current = command.canonicalize()?;
     for version in fs::read_dir(versions.canonicalize()?)? {
         let version = version?.path();
+        // Finder leaves a file in every folder that it shows.
+        if !version.is_dir() || current.starts_with(&version) {
+            continue;
+        }
         let lock = File::open(&version)?;
-        if !current.starts_with(&version) && lock.try_lock().is_ok() {
+        if lock.try_lock().is_ok() {
             fs::remove_dir_all(&version)?;
         }
     }
@@ -230,6 +234,7 @@ mod tests {
             fs::create_dir(home.path().join(version))?;
             fs::write(home.path().join(version).join("katik"), version)?;
         }
+        fs::write(home.path().join(".DS_Store"), "")?;
         let links = tempfile::tempdir()?;
         let command = links.path().join("katik");
         symlink(home.path().join("current/katik"), &command)?;
@@ -241,9 +246,9 @@ mod tests {
         };
 
         let session = paths::hold(&home.path().join("in use"))?;
-        assert_eq!(left()?, ["current", "in use"]);
+        assert_eq!(left()?, [".DS_Store", "current", "in use"]);
         drop(session);
-        assert_eq!(left()?, ["current"]);
+        assert_eq!(left()?, [".DS_Store", "current"]);
         Ok(())
     }
 }
