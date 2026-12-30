@@ -35,12 +35,12 @@ use tokio::{
 };
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 
-const SEARCH: Duration = Duration::from_secs(15);
-const OPEN: Duration = Duration::from_secs(25);
-const FIND: Duration = Duration::from_secs(25);
-const ASK: Duration = Duration::from_secs(50);
+const SEARCH_TIME: Duration = Duration::from_secs(15);
+pub const OPEN_TIME: Duration = Duration::from_secs(25);
+const FIND_TIME: Duration = Duration::from_secs(25);
+const ASK_TIME: Duration = Duration::from_secs(50);
 
-const DELIVERY: Duration = Duration::from_millis(500);
+pub const DELIVERY_TIME: Duration = Duration::from_millis(500);
 
 struct Katik {
     session: Arc<Session>,
@@ -145,7 +145,7 @@ async fn search_for(
         arguments.take("max_age_days", INTEGER)?,
     )?;
     arguments.finish()?;
-    Ok(texts("Query", search::search(&args, &session, &providers, begun + SEARCH - DELIVERY).await))
+    Ok(texts("Query", search::search(&args, &session, &providers, begun + SEARCH_TIME - DELIVERY_TIME).await))
 }
 
 async fn open_all(mut arguments: Arguments, session: Arc<Session>, begun: Instant) -> Content {
@@ -162,7 +162,7 @@ async fn open_all(mut arguments: Arguments, session: Arc<Session>, begun: Instan
         arguments.take("refresh", "true or false")?.unwrap_or_default(),
     )?;
     arguments.finish()?;
-    let answers = open::open(&session, &args, begun + OPEN - DELIVERY).await;
+    let answers = open::open(&session, &args, begun + OPEN_TIME - DELIVERY_TIME).await;
     Ok(blocks("Source", answers))
 }
 
@@ -178,8 +178,8 @@ async fn find_in(
         arguments.take("question", "a string")?,
     )?;
     arguments.finish()?;
-    let time = if matches!(args.what, What::Question(_)) { ASK } else { FIND };
-    Ok(texts("Source", find::find(&args, &session, &providers, begun + time - DELIVERY).await))
+    let time = if matches!(args.what, What::Question(_)) { ASK_TIME } else { FIND_TIME };
+    Ok(texts("Source", find::find(&args, &session, &providers, begun + time - DELIVERY_TIME).await))
 }
 
 fn texts(item: &str, replies: Vec<Reply>) -> Vec<ContentBlock> {

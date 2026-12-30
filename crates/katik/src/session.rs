@@ -1,5 +1,6 @@
 use crate::{
     lock,
+    mcp::{DELIVERY_TIME, OPEN_TIME},
     saved::{Saved, explain},
     visit::{self, Visitor},
 };
@@ -24,7 +25,8 @@ use tokio::time::Instant;
 use tokio_util::task::AbortOnDropHandle;
 use url::Url;
 
-const DOWNLOAD: Duration = Duration::from_millis(23_500);
+const READING_TIME: Duration = Duration::from_secs(1);
+const DOWNLOAD_TIME: Duration = OPEN_TIME.saturating_sub(DELIVERY_TIME).saturating_sub(READING_TIME);
 
 const MAX_SAVED_BYTES: u64 = 256 << 20;
 
@@ -136,7 +138,7 @@ impl Session {
     fn start(&self, copy: CopyId, url: Url) -> Download {
         let (visitor, shelf, started) = (self.visitor.clone(), self.shelf.clone(), self.started);
         let task = tokio::spawn(async move {
-            let visited = visitor.visit(copy, &url, Instant::now() + DOWNLOAD).await;
+            let visited = visitor.visit(copy, &url, Instant::now() + DOWNLOAD_TIME).await;
             let mut shelf = lock(&shelf);
             shelf.downloads.remove(&copy);
             match &visited {
