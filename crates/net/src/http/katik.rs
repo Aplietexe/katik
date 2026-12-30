@@ -10,19 +10,12 @@ use reqwest::{
     redirect, retry,
 };
 use rustls::pki_types::CertificateDer;
-use std::{
-    cell::Cell,
-    error::Error,
-    fmt, io, iter,
-    net::{IpAddr, SocketAddr},
-    sync::Arc,
-};
+use std::{cell::Cell, error::Error, io, iter, net::SocketAddr, sync::Arc};
 use tokio::{
     task_local,
     time::{Instant, timeout_at},
 };
 use tower::util::MapFutureLayer;
-use url::Host;
 
 // What a page's scripts read has to agree with this.
 pub(crate) const USER_AGENT: &str = "Katik/0.1";
@@ -62,17 +55,6 @@ impl Katik {
     }
 
     pub async fn send(&self, request: Request, until: Instant) -> Result<Response, NoResponse> {
-        // The resolver sees only names.
-        let host = request.url.host_str().unwrap_or_default().to_owned();
-        let literal = match request.url.host() {
-            Some(Host::Ipv4(address)) => Some(IpAddr::V4(address)),
-            Some(Host::Ipv6(address)) => Some(IpAddr::V6(address)),
-            _ => None,
-        };
-        if let Some(address) = literal.filter(|address| !is_public(*address)) {
-            return Err(NoResponse::blocked(&host, address));
-        }
-
         let mut headers =
             HeaderMap::from_iter([(ACCEPT_ENCODING, HeaderValue::from_static("gzip, deflate, br, zstd"))]);
         for (name, value) in &request.headers {
@@ -87,7 +69,7 @@ impl Katik {
                 timeout_at(until, sent).await.map_err(|_| Silence::Timeout { connected: !CONNECTING.with(Cell::get) })
             })
             .await;
-        let mut answer = answer.map_err(NoResponse::Site)?.map_err(|error| no_response(&host, &error))?;
+        let mut answer = answer.map_err(NoResponse::Site)?.map_err(|error| no_response(&error))?;
 
         let status = answer.status().as_u16();
         let headers =
@@ -109,14 +91,9 @@ impl Katik {
     }
 }
 
-fn no_response(host: &str, error: &reqwest::Error) -> NoResponse {
-    for cause in causes(error) {
-        if let Some(cause) = cause.downcast_ref::<NoAddress>() {
-            return cause.0.map_or_else(NoResponse::unknown_name, |address| NoResponse::blocked(host, address));
-        }
-        if let Some(rustls::Error::InvalidCertificate(_)) = cause.downcast_ref() {
-            return NoResponse::bad_certificate();
-        }
+fn no_response(error: &reqwest::Error) -> NoResponse {
+    if causes(error).any(|cause| matches!(cause.downcast_ref(), Some(rustls::Error::InvalidCertificate(_)))) {
+        return NoResponse::bad_certificate();
     }
     let closed = [io::ErrorKind::ConnectionReset, io::ErrorKind::UnexpectedEof, io::ErrorKind::BrokenPipe];
     let in_handshake = causes(error).any(|cause| cause.is::<rustls::Error>());
@@ -146,24 +123,8 @@ impl Resolve for Public {
     fn resolve(&self, name: Name) -> Resolving {
         let names = self.0.clone();
         Box::pin(async move {
-            let (public, private): (Vec<_>, Vec<_>) =
-                names.addresses(name.as_str()).await.into_iter().partition(|address| is_public(*address));
-            if public.is_empty() {
-                return Err(NoAddress(private.first().copied()).into());
-            }
-            Ok(Box::new(public.into_iter().map(|address| SocketAddr::new(address, 0))) as _)
+            let public = names.addresses(name.as_str()).await.into_iter().filter(|address| is_public(*address));
+            Ok(Box::new(public.map(|address| SocketAddr::new(address, 0))) as _)
         })
     }
 }
-
-/// Holds an address that isn't public, if the name has one.
-#[derive(Debug)]
-struct NoAddress(Option<IpAddr>);
-
-impl fmt::Display for NoAddress {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("no public address")
-    }
-}
-
-impl Error for NoAddress {}

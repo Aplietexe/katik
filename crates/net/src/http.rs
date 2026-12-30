@@ -6,21 +6,24 @@ mod curl;
 pub(crate) mod katik;
 mod names;
 
+use crate::policy::is_public;
 use katik_core::{
     judge::{End, Headers, Silence},
     listing::Remote,
     route::Identity,
 };
+use names::Names;
 use rustls::{RootCertStore, pki_types::CertificateDer};
 use std::{fmt::Write, net::IpAddr, sync::Arc};
-use tokio::time::Instant;
-use url::Url;
+use tokio::time::{Instant, timeout_at};
+use url::{Host, Url};
 
 /// The longest body that Katik keeps, before and after decompression.
 const MAX_BODY: usize = 256 << 20;
 
 #[derive(Debug)]
 pub struct Http {
+    names: Arc<Names>,
     chrome: chrome::Chrome,
     katik: katik::Katik,
 }
@@ -70,17 +73,6 @@ pub enum NoResponse {
 }
 
 impl NoResponse {
-    fn blocked(host: &str, address: IpAddr) -> Self {
-        let address = address.to_string();
-        let host = host.trim_matches(['[', ']']);
-        Self::Blocked(Remote::new(&if host == address { address } else { format!("{host} ({address})") }))
-    }
-
-    fn unknown_name() -> Self {
-        let why = "The name of the site couldn't be looked up. Check its spelling and this computer's connection.";
-        Self::Site(Silence::Unreachable(why.into()))
-    }
-
     fn bad_certificate() -> Self {
         Self::Site(Silence::Unreachable("The site's certificate isn't valid, so Katik ended the connection.".into()))
     }
@@ -96,25 +88,50 @@ impl NoResponse {
 
 impl Http {
     pub fn new() -> Result<Self, String> {
-        let names = Arc::<names::Names>::default();
+        let names = Arc::<Names>::default();
         let authorities = authorities();
         if authorities.is_empty() {
             return Err("Katik found no certificate authorities. On Linux, install the package ca-certificates.".into());
         }
         Ok(Self {
-            chrome: chrome::Chrome::new(names.clone(), &authorities)?,
-            katik: katik::Katik::new(names, &authorities)?,
+            chrome: chrome::Chrome::new(&authorities)?,
+            katik: katik::Katik::new(names.clone(), &authorities)?,
+            names,
         })
     }
 
     /// Sends one request and doesn't follow a redirect. At `until`, returns what arrived. Dropping the future stops the
     /// transfer.
     pub async fn send(&self, who: Identity, request: Request, until: Instant) -> Result<Response, NoResponse> {
+        let addresses = timeout_at(until, self.addresses(&request.url))
+            .await
+            .map_err(|_| NoResponse::Site(Silence::Timeout { connected: false }))??;
         let response = match who {
-            Identity::Chrome => self.chrome.send(request, until).await?,
+            Identity::Chrome => self.chrome.send(&request, &addresses, until).await?,
             Identity::Katik => self.katik.send(request, until).await?,
         };
         body::decompress(response)
+    }
+
+    /// The public addresses of the host. Each client checks again when it connects, because a name can change its
+    /// addresses in the meantime.
+    async fn addresses(&self, url: &Url) -> Result<Vec<IpAddr>, NoResponse> {
+        let addresses = match url.host() {
+            Some(Host::Domain(name)) => self.names.addresses(name).await,
+            Some(Host::Ipv4(address)) => vec![address.into()],
+            Some(Host::Ipv6(address)) => vec![address.into()],
+            None => Vec::new(),
+        };
+        let (public, private): (Vec<_>, Vec<_>) = addresses.into_iter().partition(|address| is_public(*address));
+        if !public.is_empty() {
+            return Ok(public);
+        }
+        let Some(address) = private.first().map(IpAddr::to_string) else {
+            let why = "The name of the site couldn't be looked up. Check its spelling and this computer's connection.";
+            return Err(NoResponse::Site(Silence::Unreachable(why.into())));
+        };
+        let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']);
+        Err(NoResponse::Blocked(Remote::new(&if host == address { address } else { format!("{host} ({address})") })))
     }
 }
 
