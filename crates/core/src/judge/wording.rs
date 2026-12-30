@@ -48,7 +48,7 @@ pub(super) const NOTICES: [Wording; 12] = [
         cause: Cause::Page,
         finding: "The site asks for an account.",
         phrases: &[
-            "log|login|sign .. to continue",
+            "log|login|sign .. to continue|search",
             "log|login|logged|sign|signed .. to view|see|read|access this|the",
             "private site|page|profile|blog",
             "missing|invalid|valid|provide*|need*|requir* .. api key|token",
