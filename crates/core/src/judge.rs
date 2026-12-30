@@ -58,6 +58,14 @@ impl Page {
     fn letters_not_shown(&self) -> usize {
         self.hidden_paragraph_letters + self.article_data_letters
     }
+
+    fn lists_links(&self) -> bool {
+        self.links >= 15 && letters(&self.text) >= 100
+    }
+
+    fn is_doubtful(&self) -> bool {
+        self.unlinked_letters + self.letters_not_shown() < MAX_DOUBTFUL_LETTERS
+    }
 }
 
 /// A shorter line is a caption, a label or the entry of a menu.
@@ -68,7 +76,7 @@ const MIN_CONTENT_LETTERS: usize = 200;
 const MIN_CAPTION_LETTERS: usize = 36;
 const MIN_ARTICLE_LETTERS: usize = 1500;
 /// A page that only tells why the content is missing has less than this.
-const MAX_NOTICE_LETTERS: usize = 600;
+const MAX_NOTICE_LETTERS: usize = 700;
 const MAX_NOTICE_LINKS: usize = 100;
 const MAX_LETTERS_BEFORE_A_NOTICE: usize = 200;
 /// A longer page holds something to read, whatever its title and its address say.
@@ -126,8 +134,9 @@ pub enum Silence {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Finding {
-    /// The requested content is here. With `paywall`, the site sent it in full behind a payment notice.
-    Readable { paywall: bool },
+    /// The requested content is here. With `paywall`, the site sent it in full behind a payment notice. With `scripts`,
+    /// there's so little of it that scripts may bring more.
+    Readable { paywall: bool, scripts: bool },
     /// For `Payment`, the document may still hold a free preview.
     Failed(Failure, Hope),
 }
@@ -190,8 +199,16 @@ pub fn judge(arrival: &Arrival<'_>) -> Finding {
     };
     match (obstacle, &arrival.body) {
         (Some(found), _) => fail(found, arrival),
-        (None, Body::Html(page)) => Finding::Readable { paywall: page.is_paid || Offer::find(page).is_some() },
-        (None, _) => Finding::Readable { paywall: false },
+        (None, Body::Html(page)) => Finding::Readable {
+            paywall: page.is_paid || Offer::find(page).is_some(),
+            scripts: arrival.browser.is_none()
+                && page.can_still_change()
+                && page.is_doubtful()
+                && !page.lists_links()
+                && !is_absent(arrival.status)
+                && !says_missing(page),
+        },
+        (None, _) => Finding::Readable { paywall: false, scripts: false },
     }
 }
 
@@ -200,8 +217,10 @@ fn fail(found: Obstacle, arrival: &Arrival<'_>) -> Finding {
     let provider = if turned_away { provider::find(arrival) } else { None };
     let is_strict = found.reason == Reason::Check && provider.as_ref().is_some_and(|provider| provider.is_strict);
     let hope = Hope {
-        other_identity: matches!(found.reason, Reason::Check | Reason::Refused | Reason::RateLimit | Reason::Cut)
-            && matches!(found.cause, Cause::Client | Cause::Unclear),
+        other_identity: matches!(
+            found.reason,
+            Reason::Check | Reason::Refused | Reason::RateLimit | Reason::Cut | Reason::Empty
+        ) && matches!(found.cause, Cause::Client | Cause::Unclear),
         scripts: found.scripts && arrival.browser.is_none() && !is_strict,
     };
     let stage = match found.stage {
@@ -313,6 +332,11 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         let found = Obstacle::new(Reason::Check, Cause::Client, Stage::Redirect, "The site sent the visit to a check.");
         return Some(found.quote(address.as_str()).scripts(true));
     }
+    if address::is_error(address, requested) {
+        let finding = "The site sent the visit to an error page.";
+        let found = Obstacle::new(Reason::SiteError, Cause::Page, Stage::Redirect, finding);
+        return Some(found.quote(if title.is_empty() { address.as_str() } else { title }));
+    }
     if let Some(found) = bare(page) {
         return Some(found);
     }
@@ -332,7 +356,8 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         let lines = opening(page, MAX_LETTERS_BEFORE_A_NOTICE);
         if let Some(found) = wording::notice(lines.iter().copied(), fits) {
             let found = Obstacle::noticed(found, &lines);
-            let scripts = found.scripts || found.reason == Reason::SiteError && page.can_still_change();
+            let may_pass = matches!(found.reason, Reason::SiteError | Reason::Empty);
+            let scripts = found.scripts || may_pass && page.can_still_change();
             return Some(found.scripts(scripts));
         }
         if !address::is_login(requested) && wording::names_login(title) {
@@ -340,7 +365,8 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
             return Some(found.quote(title));
         }
     }
-    if page.unlinked_letters + page.letters_not_shown() < MAX_DOUBTFUL_LETTERS
+    if page.is_doubtful()
+        && !is_missing
         && let Some(found) = holds_a_check(arrival, title)
     {
         return Some(found);
@@ -378,6 +404,11 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         // Scripts never add to the preview of a page that says it's paid.
         let has_preview = is_marked && page.paragraph_letters >= MIN_CONTENT_LETTERS;
         return Some(found.scripts(page.can_still_change() && !has_preview));
+    }
+    let template = opening(page, MAX_LETTERS_BEFORE_A_NOTICE).into_iter().find(|line| line.starts_with("{{"));
+    if let Some(line) = template.filter(|_| arrival.browser.is_none() && page.can_still_change()) {
+        let finding = "The page shows a template that its scripts fill in.";
+        return Some(Obstacle::new(Reason::Empty, Cause::Page, Stage::Document, finding).quote(line).scripts(true));
     }
     if let Some(found) = blank(page, arrival) {
         return Some(found);
@@ -441,18 +472,17 @@ fn unfinished(page: &Page, end: End) -> Option<Obstacle> {
 /// Is there nothing to read, and why?
 fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
     let loading: Vec<&str> = page.text.lines().filter(|line| wording::says_loading(line)).collect();
-    let without_content = letters(&page.headings) + letters(&loading.concat());
-    let content = page.unlinked_letters.saturating_sub(without_content) + page.letters_not_shown();
-    let is_list_of_links = page.links >= 15 && letters(&page.text) >= 100;
-    let is_short = content < MIN_CONTENT_LETTERS && !is_list_of_links;
-    let ignores_title = address::ignores_title(arrival.address, page);
-    let is_blank = match arrival.browser {
-        Some(_) => is_short && (content < MIN_CAPTION_LETTERS || ignores_title || page.title.is_empty()),
-        None if page.can_still_change() => {
-            let is_loading = !loading.is_empty() && !is_list_of_links;
-            is_short || content < MAX_DOUBTFUL_LETTERS && (ignores_title || is_loading)
-        }
-        None => is_short && ignores_title || page.unlinked_letters + page.letters_not_shown() + page.links == 0,
+    let shown = page.unlinked_letters.saturating_sub(letters(&page.headings) + letters(&loading.concat()));
+    let content = shown + page.letters_not_shown();
+    let is_short = content < MIN_CONTENT_LETTERS && !page.lists_links();
+    let ignores_title = address::ignores_title(arrival.requested, arrival.address, page);
+    let can_grow = arrival.browser.is_none() && page.can_still_change();
+    let is_loading = can_grow && !loading.is_empty() && !page.lists_links();
+    let is_blank = if can_grow || arrival.browser.is_some() {
+        is_short && (shown < MIN_CAPTION_LETTERS || page.title.is_empty() || ignores_title)
+            || can_grow && content < MAX_DOUBTFUL_LETTERS && (is_loading || ignores_title)
+    } else {
+        is_short && ignores_title || page.unlinked_letters + page.letters_not_shown() + page.links == 0
     };
     if !is_blank || page.frames > 0 {
         return None;
@@ -578,7 +608,7 @@ mod tests {
     fn answers_without_html() {
         for (status, body, expected) in [
             (200, r#"{"error": "none", "tides": [1.2, 0.4]}"#, "readable"),
-            (200, " \n", "Empty Unclear: "),
+            (200, " \n", "Empty Unclear, other identity: "),
             (404, r#"{"message": "No such port."}"#, "readable"),
             (401, r#"{"code": 7, "message": "An API key is required."}"#, "Login Page: An API key is required."),
             (403, "", "Refused Unclear, other identity: 403"),

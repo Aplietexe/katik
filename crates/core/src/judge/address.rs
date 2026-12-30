@@ -29,10 +29,21 @@ pub(super) fn is_detour(address: &Url, requested: &Url) -> bool {
 /// Is this the address of a check? The words of an article's address can sound like one unless it's a detour.
 pub(super) fn is_check(address: &Url, requested: &Url, detour: bool) -> bool {
     let path = address.path().to_ascii_lowercase();
-    let last = path.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
     detour && ["challenge", "captcha", "verify", "robot"].iter().any(|word| path.contains(word))
-        || matches!(last, "challenge" | "captcha" | "nocookies")
-            && !requested.path().to_ascii_lowercase().contains(last)
+        || ends_in(address, requested, &["challenge", "captcha", "nocookies"])
+}
+
+/// Is this the address of a page that a site shows in place of all others?
+pub(super) fn is_error(address: &Url, requested: &Url) -> bool {
+    ends_in(address, requested, &["maintenance", "unsupported", "error", "errorpage"])
+}
+
+/// Does a redirect lead to an address whose last part is one of these words?
+fn ends_in(address: &Url, requested: &Url, words: &[&str]) -> bool {
+    let path = address.path().to_ascii_lowercase();
+    let last = path.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+    let name = last.split('.').next().unwrap_or_default();
+    words.contains(&name) && !requested.path().to_ascii_lowercase().contains(name)
 }
 
 /// The front page of a site, perhaps in one of its languages.
@@ -63,12 +74,18 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
     let is_parent = from.starts_with(&to) && address.fragment().is_none();
     let is_shallower = to.len() < from.len() && (to.len() <= 1 || is_parent) && !is_home(requested);
     let near = Text::new([&path, &page.title]);
-    let mut asked = words.iter().cloned().chain(codes(last)).chain(searched(requested));
-    if is_shallower && !asked.any(|word| near.mentions(&word)) {
+    let asked = || words.iter().cloned().chain(codes(last)).chain(searched(requested));
+    if is_shallower && !asked().any(|word| near.mentions(&word)) {
         return true;
     }
     let top = Text::new([&path, &page.title, &page.headings]);
-    let all = Text::new([&path, &page.title, &page.headings, &page.text, &page.text_elsewhere]);
+    let query = decode(address.query().unwrap_or_default());
+    let all = Text::new([&path, &query, &page.title, &page.headings, &page.text, &page.text_elsewhere]);
+    let names_item = |part: &str| codes(part).next().is_some();
+    let is_section = to.last().is_none_or(|part| runs(part).count() <= 1 && !names_item(part));
+    if is_section && names_item(last) && !asked().any(|word| all.mentions(&word)) {
+        return true;
+    }
     let mentioned_in = |text: &Text| words.iter().filter(|word| text.mentions(word)).count();
     // A long page uses many words, so its top counts by itself.
     words.len() >= 2
@@ -138,25 +155,28 @@ pub(super) fn is_named(requested: &Url, page: &Page) -> bool {
     words.len() >= 2 && 2 * words.iter().filter(|word| top.mentions(word)).count() >= words.len()
 }
 
-/// Does the title name something, apart from the site, that the text never mentions?
-pub(super) fn ignores_title(address: &Url, page: &Page) -> bool {
-    let words = words(&page.title, address);
+/// Does the title name something, apart from the site, that the text never mentions? The title of a whole site can stand
+/// above a text that its address names.
+pub(super) fn ignores_title(requested: &Url, address: &Url, page: &Page) -> bool {
     let text = Text::new([&page.text]);
-    !words.is_empty() && !words.iter().any(|word| text.mentions(word))
+    let mentioned = |words: &HashSet<String>| words.iter().filter(|word| text.mentions(word)).count();
+    let title = words(&page.title, address);
+    !title.is_empty() && mentioned(&title) == 0 && mentioned(&named(&segments(requested).join(" "), requested)) < 2
 }
 
 /// The parts of a path in plain letters, such as "é" for "%C3%A9", without a last one that only names the program behind
 /// it.
 fn segments(url: &Url) -> Vec<String> {
-    let decode = |part: &str| {
-        let texts = form_urlencoded::parse(part.as_bytes()).flat_map(|(name, value)| [name, value]);
-        texts.filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" ")
-    };
     let mut parts: Vec<String> = url.path().split('/').filter(|part| !part.is_empty()).map(decode).collect();
     if parts.last().is_some_and(|last| matches!(last.split('.').next(), Some("index" | "default" | "home"))) {
         parts.pop();
     }
     parts
+}
+
+fn decode(part: &str) -> String {
+    let texts = form_urlencoded::parse(part.as_bytes()).flat_map(|(name, value)| [name, value]);
+    texts.filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 fn runs(text: &str) -> impl Iterator<Item = String> + '_ {
@@ -178,11 +198,14 @@ fn words(text: &str, url: &Url) -> HashSet<String> {
     runs(text).filter(|run| is_word(run) && !host.contains(&**run) && run != "html").collect()
 }
 
-/// The words of a path, or of a part of it, and of a query such as `?1936-winter-crossings`.
+/// The words of a path, or of a part of it, and of a query that's a single name, such as `?1936-winter-crossings`.
 fn named(path: &str, url: &Url) -> HashSet<String> {
-    let bare = url.query_pairs().filter(|(_, value)| value.is_empty()).map(|(name, _)| name);
-    let text = bare.fold(path.to_owned(), |text, name| text + " " + &name);
-    words(&text, url)
+    let mut query = url.query_pairs();
+    let name = match (query.next(), query.next()) {
+        (Some((name, value)), None) if value.is_empty() => name,
+        _ => "".into(),
+    };
+    words(&format!("{path} {name}"), url)
 }
 
 /// Text to look words up in, in lower case, with a space before each word.
@@ -207,7 +230,7 @@ impl Text {
 
     /// Addresses in Latin letters often transcribe other alphabets, which a comparison of letters can't see.
     fn is_mostly_latin(&self) -> bool {
-        let letters = || self.0.chars().filter(|c| *c != ' ');
+        let letters = || self.0.chars().filter(|c| c.is_alphabetic());
         2 * letters().filter(char::is_ascii).count() > letters().count()
     }
 }

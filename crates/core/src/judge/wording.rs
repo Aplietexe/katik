@@ -13,7 +13,7 @@ pub(super) struct Wording {
 /// Only a person can answer such a check.
 pub(super) const CAPTCHA: &str = "The page asks for a CAPTCHA or a click.";
 
-pub(super) const NOTICES: [Wording; 11] = [
+pub(super) const NOTICES: [Wording; 12] = [
     Wording {
         reason: Reason::Country,
         cause: Cause::Place,
@@ -111,7 +111,18 @@ pub(super) const NOTICES: [Wording; 11] = [
         reason: Reason::Empty,
         cause: Cause::Page,
         finding: "The page is a placeholder.",
-        phrases: &["domain .. expired|sale"],
+        phrases: &[
+            "domain|domein|domena|domaine|dominio|домена .. \
+             expir*|sale|parked|verkauf*|koop|sprzeda*|vendre|vendita|venta|venda|истек|продается",
+            "domain name is registered",
+            "no forwarding set for",
+        ],
+    },
+    Wording {
+        reason: Reason::Empty,
+        cause: Cause::Page,
+        finding: "The page needs 3D graphics.",
+        phrases: &["cannot|cant|couldnt|enable|needs|not|requires .. webgl|webgl2"],
     },
 ];
 
@@ -138,8 +149,8 @@ const FOR_READERS_WHO_PAY: [&str; 7] = [
 ];
 /// Every phrase above contains one of these. They spare long pages a comparison word by word.
 const HINTS: [&str; 5] = ["subscri", "members", "preview", "unlock", "access to the full"];
-/// "Only for members", which Japanese sites put on articles that they show in part.
-const FOR_MEMBERS: &str = "会員限定";
+/// "Article" and "only for members", which Japanese sites put on articles that they show in part.
+const FOR_MEMBERS: [&str; 2] = ["記事", "会員限定"];
 
 /// Does a line offer the rest of the page to readers who pay?
 pub(super) fn sells(line: &str) -> bool {
@@ -148,7 +159,7 @@ pub(super) fn sells(line: &str) -> bool {
     }
     let plain = line.to_lowercase();
     if !HINTS.iter().any(|hint| plain.contains(hint)) {
-        return line.contains(FOR_MEMBERS);
+        return FOR_MEMBERS.iter().all(|word| line.contains(word));
     }
     let words = words(line);
     let rest = || says(&words, "subscri*") && REST.iter().any(|phrase| says(&words, phrase));

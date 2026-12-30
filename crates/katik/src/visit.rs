@@ -161,6 +161,7 @@ impl Visitor {
         until: Instant,
     ) -> Result<Attempt, Reply> {
         let fetched = tried.iter().find(|attempt| attempt.method == Method { browser: false, ..method });
+        let is_second_look = fetched.is_some_and(|attempt| matches!(attempt.finding, Finding::Readable { .. }));
         let arrived = match fetched.and_then(|attempt| attempt.arrived.as_ref()) {
             None => document::fetch(&self.http, method.identity, request.url, cookies, until).await.map(|document| {
                 let (finding, reading) = block_in_place(|| read(request, &document, None));
@@ -171,7 +172,7 @@ impl Visitor {
                 let look = |page: &Rendered| block_in_place(|| read(request, &page.document, Some(page)));
                 let enough = |page: &Rendered| {
                     let (finding, _) = latest.insert(look(page));
-                    matches!(finding, Finding::Readable { .. })
+                    is_second_look || matches!(finding, Finding::Readable { .. })
                 };
                 let (who, document) = (method.identity, document.clone());
                 self.browser.render(&self.http, who, document, cookies, until, enough).await.map(|page| {

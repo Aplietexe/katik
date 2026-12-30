@@ -96,7 +96,7 @@ fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Render
         }
         Kind::Pdf | Kind::Image | Kind::Other => (judge(Body::Binary), Err(NOTHING.into())),
     };
-    if let Finding::Readable { paywall: true } = finding {
+    if let Finding::Readable { paywall: true, .. } = finding {
         notes.insert(0, "The site also shows a payment notice.".into());
     }
     (finding, Reading { kind, title, text, notes })

@@ -21,7 +21,16 @@ pub const USUAL: Method = Method { identity: Identity::Chrome, browser: false };
 /// The next attempt after those in `tried`, or None if nothing could still help. A visit starts by fetching the page as
 /// the identity in `known`, which is what opened this URL or host before.
 pub fn next(known: Method, tried: &[(Method, &Finding)]) -> Option<Method> {
-    let (last, Finding::Failed(_, hope)) = tried.last()? else { return None };
+    let (last, finding) = tried.last()?;
+    // Once a page is readable, only its own scripts can add to it.
+    let readable = tried.iter().find_map(|(method, finding)| match finding {
+        Finding::Readable { scripts, .. } => Some((method, *scripts)),
+        Finding::Failed(..) => None,
+    });
+    if let Some((method, scripts)) = readable {
+        return (scripts && method == last).then_some(Method { browser: true, ..*method });
+    }
+    let Finding::Failed(_, hope) = finding else { return None };
     let could_help = |method: &Method| {
         let needs_scripts = |(tried, finding): &(Method, &Finding)| {
             tried.identity == method.identity && matches!(finding, Finding::Failed(_, hope) if hope.scripts)
@@ -94,7 +103,7 @@ mod tests {
 
     #[test]
     fn visits_take_the_expected_path() {
-        let readable = Finding::Readable { paywall: false };
+        let readable = Finding::Readable { paywall: false, scripts: false };
         let shell = failed(Reason::Empty, false, true);
         let refused = failed(Reason::Refused, true, false);
         let anubis = failed(Reason::Check, true, true);
@@ -102,9 +111,18 @@ mod tests {
         let error = failed(Reason::SiteError, false, false);
 
         let check_that_never_clears = failed(Reason::Check, true, false);
+        let short = Finding::Readable { paywall: false, scripts: true };
 
-        let cases: [(&str, &[&Finding], &[Method], Method); 9] = [
+        let cases: [(&str, &[&Finding], &[Method], Method); 12] = [
             ("the page arrives at once", &[&readable], &[CHROME], CHROME),
+            ("scripts may add to a short page", &[&short, &readable], &[CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS),
+            ("a short page is better than none", &[&short, &refused], &[CHROME, CHROME_SCRIPTS], CHROME),
+            (
+                "a short page leaves nothing to look for elsewhere",
+                &[&anubis, &short, &readable],
+                &[CHROME, KATIK, KATIK_SCRIPTS],
+                KATIK_SCRIPTS,
+            ),
             ("the page needs scripts", &[&shell, &readable], &[CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS),
             ("the site refuses Chrome alone", &[&refused, &readable], &[CHROME, KATIK], KATIK),
             ("the site wants an account", &[&login], &[CHROME], CHROME),
@@ -141,7 +159,7 @@ mod tests {
 
     #[test]
     fn what_worked_before_comes_first() {
-        let readable = Finding::Readable { paywall: false };
+        let readable = Finding::Readable { paywall: false, scripts: false };
         let anubis = failed(Reason::Check, true, true);
         assert_eq!(follow(KATIK, &[&readable]), (vec![KATIK], KATIK));
         assert_eq!(follow(CHROME_SCRIPTS, &[&anubis, &readable]), (vec![CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS));
