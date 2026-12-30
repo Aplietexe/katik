@@ -33,21 +33,21 @@ struct Pattern {
 
 impl Matches {
     pub fn new(listing: &Listing, patterns: &[String]) -> Self {
-        let has_marks = |pattern: &String| fold(pattern, true).contains(['_', ']']);
+        let has_marks = |text: &String| pattern(text, true).contains(['_', ']']);
         let plain = Folded::listing(listing, false);
         let as_written = patterns.iter().any(has_marks).then(|| Folded::listing(listing, true));
         let patterns = patterns
             .iter()
-            .map(|pattern| {
+            .map(|text| {
                 // Names such as `__init__` and `a[0]` would match too much without their marks. These are ignored only if
                 // the text has no match as written.
-                let exact = as_written.as_ref().filter(|_| has_marks(pattern)).and_then(|text| {
-                    let folded = fold(pattern, true);
-                    let count = text.count(&folded);
+                let exact = as_written.as_ref().filter(|_| has_marks(text)).and_then(|listing| {
+                    let folded = pattern(text, true);
+                    let count = listing.count(&folded);
                     (count > 0).then_some(Pattern { folded, as_written: true, count })
                 });
                 exact.unwrap_or_else(|| {
-                    let folded = fold(pattern, false);
+                    let folded = pattern(text, false);
                     let count = plain.count(&folded);
                     Pattern { folded, as_written: false, count }
                 })
@@ -73,10 +73,22 @@ pub fn essence(text: &str) -> String {
     fold(text, false)
 }
 
-/// Folds one pattern. The text of a link stands for the link, unless it's empty.
-fn fold(pattern: &str, as_written: bool) -> String {
+/// Folds one pattern. A blank before or after it counts, so that a caller can ask for a whole word.
+fn pattern(text: &str, as_written: bool) -> String {
+    let folded = fold(text, as_written);
+    let blank = |outside: Option<char>, inside: Option<char>| {
+        let counts = outside.is_some_and(char::is_whitespace) && inside.is_some_and(|c| !is_unspaced(c));
+        if counts { " " } else { "" }
+    };
+    let before = blank(text.chars().next(), folded.chars().next());
+    let after = blank(text.chars().next_back(), folded.chars().next_back());
+    [before, &folded, after].concat()
+}
+
+/// The text of a link stands for the link, unless it's empty.
+fn fold(text: &str, as_written: bool) -> String {
     let mut folder = Folder { as_written, ..Folder::default() };
-    for line in pattern.lines() {
+    for line in text.lines() {
         folder.line(line, 0);
     }
     let folded = folder.finish().text;
@@ -104,11 +116,14 @@ impl Folded {
     /// Leaves out Katik's own lines, so that a phrase can span two PDF pages.
     fn listing(listing: &Listing, as_written: bool) -> Self {
         let mut folder = Folder { as_written, ..Folder::default() };
+        // Patterns that start or end with a blank match at both ends of the text too.
+        folder.folded.text.push(' ');
         for number in 1..=listing.total() {
             if let Some(Line::Site(line)) = listing.line(number) {
                 folder.line(line, number);
             }
         }
+        folder.folded.text.push(' ');
         folder.finish()
     }
 
@@ -118,13 +133,15 @@ impl Folded {
 
     fn matches(&self, pattern: &str) -> impl Iterator<Item = Match> + Clone {
         let length = pattern.len();
+        // A blank comes from the line of the character after it.
+        let end = 1 + usize::from(pattern.ends_with(' '));
         let finder = (length > 0).then(|| Finder::new(pattern).into_owned());
         let (mut from, mut place) = (0, 0);
         std::iter::from_fn(move || {
             let start = from + finder.as_ref()?.find(&self.text.as_bytes()[from..])?;
             from = start + length;
             let first = self.place(&mut place, start);
-            let last = self.place(&mut place, from - 1);
+            let last = self.place(&mut place, from - end);
             Some(Match { first: first.line, last: last.line, byte: first.byte })
         })
     }
@@ -141,6 +158,14 @@ impl Folded {
 /// Drops the case. The way through upper case makes `ß` equal to `SS` and both small sigmas one.
 fn caseless(character: char) -> impl Iterator<Item = char> {
     character.to_lowercase().flat_map(char::to_uppercase).flat_map(char::to_lowercase)
+}
+
+/// Chinese and Japanese put no blanks between words.
+fn is_unspaced(character: char) -> bool {
+    matches!(
+        character,
+        '\u{2e80}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}' | '\u{20000}'..='\u{3ffff}'
+    )
 }
 
 /// The scripts with case, up to where Chinese starts, because looking up each character is slow. None if one character
@@ -165,7 +190,7 @@ struct Folder {
     next_place: usize,
     /// A blank is due before the next character.
     blank: bool,
-    /// The last character belongs to a script that puts no blanks between words.
+    /// The last character is Chinese or Japanese.
     unspaced: bool,
     addresses: String,
     address_places: Vec<Place>,
@@ -246,15 +271,9 @@ impl Folder {
             '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{fe58}' | '\u{fe63}' | '\u{ff0d}' => self.dash(),
             // Invisible: a soft hyphen, characters without width and the byte order mark.
             '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}' => {}
-            // Chinese and Japanese, which have no case either.
-            '\u{2e80}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}' | '\u{20000}'..='\u{3ffff}' => {
-                if character.is_whitespace() {
-                    self.blank = true
-                } else {
-                    self.push(character, true)
-                }
-            }
             _ if character.is_whitespace() => self.blank = true,
+            // These have no case either.
+            _ if is_unspaced(character) => self.push(character, true),
             _ => match CASELESS.get(u32::from(character) as usize) {
                 Some(Some(caseless)) => self.push(*caseless, false),
                 _ => caseless(character).for_each(|c| self.push(c, false)),
@@ -270,7 +289,7 @@ impl Folder {
     }
 
     fn push(&mut self, character: char, unspaced: bool) {
-        if self.blank && !self.folded.text.is_empty() && !self.unspaced && !unspaced {
+        if self.blank && self.folded.text.ends_with(|last| last != ' ') && !self.unspaced && !unspaced {
             self.folded.text.push(' ');
         }
         self.blank = false;
@@ -355,6 +374,9 @@ mod tests {
         }
         assert_eq!(lines(page, "cafe"), [], "accents count");
         assert_eq!(lines(page, "example.org/survey"), [(6, 6), (2, 2)], "addresses come last");
+        assert_eq!(lines("Part 1\nPart 12. 3 parts", "part 1 "), [(1, 1)], "a blank at the end counts");
+        assert_eq!(lines("a part\npart apart", " part"), [(1, 1), (2, 2)], "and one at the start");
+        assert_eq!(lines("part\n\nsmall part", " part "), [(1, 1), (3, 3)]);
         assert_eq!(lines(page, "**"), []);
         assert_eq!(Matches::new(&Listing::default(), &["`*`".into()]).counts().collect::<Vec<_>>(), [None]);
     }
@@ -440,29 +462,46 @@ mod tests {
 
     proptest! {
         #[test]
-        fn every_match_is_counted_in_its_place(words in words(), start: prop::sample::Index, length in 1..4usize, other in words()) {
+        fn every_match_is_counted_in_its_place(words in words(), start: prop::sample::Index, length in 1..4usize, other in words(), edges: [bool; 2]) {
             let start = start.index(words.len());
             // A phrase of the text, written in another way. Underscores in a pattern can belong to a name.
-            let phrase: Vec<_> = words[start..].iter().take(length).zip(&other).map(|((word, ..), (choice, written, blank))| {
+            let mut phrase: Vec<_> = words[start..].iter().take(length).zip(&other).map(|((word, ..), (choice, written, blank))| {
                 let ways: Vec<_> = WORDS[*word].1.iter().filter(|way| !way.contains('_')).collect();
                 (*word, *ways[(choice + written.len()) % ways.len()], *blank)
             }).collect();
+            let edge = |at: usize| if edges[at] { " \n" } else { "" };
             let write = |words: &[(usize, &str, &str)]| -> String { words.iter().flat_map(|(_, w, b)| [*w, *b]).collect() };
-            let wanted: Vec<char> = meaning(&phrase)[0].iter().map(|(c, _)| *c).collect();
+            if let Some((_, _, blank)) = phrase.last_mut() {
+                *blank = "";
+            }
+            let mut wanted: Vec<char> = meaning(&phrase)[0].iter().map(|(c, _)| *c).collect();
+            let spaced = |c: Option<&char>| c.is_some_and(|c| *c != '\u{6c34}');
+            if edges[0] && spaced(wanted.first()) {
+                wanted.insert(0, ' ');
+            }
+            if edges[1] && spaced(wanted.last()) {
+                wanted.push(' ');
+            }
 
             let mut expected = Vec::new();
-            for text in meaning(&words) {
+            let mut texts = meaning(&words);
+            texts[0].insert(0, (' ', 0));
+            texts[0].push((' ', 0));
+            for text in texts {
                 let mut at = 0;
                 while at + wanted.len() <= text.len() {
                     if text[at..].iter().zip(&wanted).all(|((a, _), b)| a == b) {
-                        expected.push((text[at].1, text[at + wanted.len() - 1].1));
+                        let mut found = text[at..at + wanted.len()].iter().filter(|(c, _)| *c != ' ').map(|(_, line)| *line);
+                        let first = found.next().expect("a character");
+                        expected.push((first, found.next_back().unwrap_or(first)));
                         at += wanted.len();
                     } else {
                         at += 1;
                     }
                 }
             }
-            prop_assert_eq!(lines(&write(&words), &write(&phrase)), expected, "{:?} in {:?}", write(&phrase), write(&words));
+            let pattern = format!("{}{}{}", edge(0), write(&phrase), edge(1));
+            prop_assert_eq!(lines(&write(&words), &pattern), expected, "{:?} in {:?}", pattern, write(&words));
         }
     }
 }

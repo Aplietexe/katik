@@ -191,6 +191,16 @@ mod tests {
     }
 
     #[test]
+    fn a_rare_pattern_is_among_the_first_twenty_passages() {
+        let listing = Listing::site(&Remote::new(&"x\n".repeat(1_000)));
+        let patterns = vec![(1..=100).map(|n| n * 9).collect::<Vec<_>>(), vec![999]];
+        let patterns = patterns.into_iter().map(|lines| lines.into_iter().map(at)).collect();
+        let found = of_matches(&listing, patterns, 1, 30_000);
+        assert_eq!((found.shown, found.total), (20, 101));
+        assert_eq!((numbers(&found)[0], numbers(&found).last()), (7, Some(&1_000)));
+    }
+
+    #[test]
     fn a_match_in_a_search_brings_the_title_and_address_of_its_result() {
         let mut listing = Listing::default();
         for _ in 0..2 {
@@ -209,9 +219,12 @@ mod tests {
     proptest! {
         #[test]
         fn passages_keep_to_their_limits_and_say_what_is_missing(
-            lengths in prop::collection::vec(0..300usize, 1..400),
+            lengths in prop_oneof![
+                prop::collection::vec(0..300usize, 1..400),
+                prop::collection::vec(0..3_000usize, 1..400),
+            ],
             patterns in prop::collection::vec(prop::collection::btree_set(1..400usize, 0..120), 1..=8),
-            room in 8_192..40_000usize,
+            room in 4_000..40_000usize,
         ) {
             let text: String = lengths.iter().map(|length| "x".repeat(*length) + "\n").collect();
             let listing = Listing::site(&Remote::new(&text));
@@ -229,11 +242,15 @@ mod tests {
             }
 
             let matched: BTreeSet<usize> = patterns.into_iter().flatten().collect();
-            let windows: BTreeSet<usize> = matched.iter().flat_map(|line| line.saturating_sub(2)..=line + 2).collect();
-            let windows: Vec<usize> = windows.into_iter().filter(|line| (1..=lengths.len()).contains(line)).collect();
+            let around = |matches: &BTreeSet<usize>| -> Vec<usize> {
+                let lines: BTreeSet<usize> = matches.iter().flat_map(|line| line.saturating_sub(2)..=line + 2).collect();
+                lines.into_iter().filter(|line| (1..=lengths.len()).contains(line)).collect()
+            };
+            let count = |lines: &[usize]| lines.chunk_by(|a, b| a + 1 == *b).count();
+            let windows = around(&matched);
             prop_assert!(shown.iter().all(|line| windows.contains(line)));
-            prop_assert_eq!(found.shown == found.total, matched.is_subset(&shown));
-            let separate = windows.chunk_by(|a, b| a + 1 == *b).count();
+            prop_assert_eq!(found.total - found.shown, count(&around(&matched.difference(&shown).copied().collect())));
+            let separate = count(&windows);
             if separate <= 20 && lengths.iter().sum::<usize>() + 200 * lengths.len() < room {
                 prop_assert_eq!(numbers(&found), windows);
                 prop_assert_eq!(found.total, separate);

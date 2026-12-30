@@ -9,6 +9,7 @@ use jiff::ToSpan;
 pub use jiff::civil::Date;
 use percent_encoding::percent_decode_str;
 use std::{collections::HashMap, fmt};
+use url::Url;
 
 /// When a page was published or updated, give or take some days.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -33,9 +34,7 @@ pub fn merge(first: Vec<Hit>, second: Vec<Hit>, sites: &Sites, oldest: Option<Da
     let mut hits: Vec<Hit> = Vec::new();
     let mut known: HashMap<String, usize> = HashMap::new();
     for hit in alternate(first, second).filter(|hit| allows(sites, &hit.address)) {
-        let names = names(&hit);
-        let at = names.iter().find_map(|name| known.get(name)).copied().unwrap_or(hits.len());
-        known.extend(names.into_iter().map(|name| (name, at)));
+        let at = *known.entry(page(hit.address.url())).or_insert(hits.len());
         match hits.get_mut(at) {
             Some(same) => same.absorb(hit),
             None => hits.push(hit),
@@ -99,25 +98,20 @@ fn allows(sites: &Sites, address: &Address) -> bool {
     }
 }
 
-/// Two hits with a name in common are the same page. The first name is the address without what rarely changes the page.
-/// The second one is for a page with the same text at two addresses of one host, such as `/a/` and `/a/index.html`.
-fn names(hit: &Hit) -> Vec<String> {
-    let url = hit.address.url();
+/// The address without what rarely changes the page.
+fn page(url: &Url) -> String {
     let host = url.host_str().unwrap_or_default().trim_end_matches('.');
     let host = host.strip_prefix("www.").unwrap_or(host);
-    let path = percent_decode_str(url.path().trim_end_matches('/')).decode_utf8_lossy();
+    let path = percent_decode_str(url.path()).decode_utf8_lossy();
+    let path = path.strip_suffix(".html").unwrap_or(&path);
+    let path = path.strip_suffix("/index").unwrap_or(path).trim_end_matches('/');
     let tracking = |name: &str| {
         name.starts_with("utm_") || ["gclid", "fbclid", "msclkid", "srsltid", "mc_cid", "mc_eid"].contains(&name)
     };
     let query: Vec<_> = url.query_pairs().filter(|(name, _)| !tracking(name)).collect();
     // Some sites keep the page in a fragment such as `#/a`.
     let fragment = url.fragment().filter(|fragment| fragment.starts_with(['/', '!']));
-    let mut names = vec![format!("{host} {:?} {path} {query:?} {fragment:?}", url.port())];
-    if !hit.excerpts.is_empty() {
-        let text: Vec<_> = hit.excerpts.iter().map(Remote::unmarked).collect();
-        names.push(format!("{host} {:?} {text:?}", hit.title.unmarked()));
-    }
-    names
+    format!("{host} {:?} {path} {query:?} {fragment:?}", url.port())
 }
 
 /// Drops excerpts that another one repeats.
@@ -301,7 +295,14 @@ mod tests {
             ],
         ),
         ("example.org", &["https://example.org/a?b=1", "https://www.example.org/a/?b=1&utm_medium=y"]),
-        ("docs.example.org", &["https://docs.example.org/a", "https://docs.example.org/a/#x"]),
+        (
+            "docs.example.org",
+            &[
+                "https://docs.example.org/a",
+                "https://docs.example.org/a/index.html#x",
+                "https://docs.example.org/a.html",
+            ],
+        ),
         ("notexample.org", &["https://notexample.org/#/a", "https://notexample.org#/a"]),
         ("example.org.evil.test", &["https://example.org.evil.test/", "https://example.org.evil.test?gclid=z"]),
     ];
