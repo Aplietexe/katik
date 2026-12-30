@@ -346,7 +346,7 @@ fn a_redirect_that_tells_nothing_about_the_page() {
         ("archives?p=81936", "news/winter-crossings", Some("no-such-page")),
         ("logs/1936", "archive/1936/winter", None),
         ("detail_frozen-harbor?id=81936", "article/the-frozen-harbor", None),
-        ("en/", "welcome", None),
+        ("en/latest/", "welcome", None),
     ] {
         assert_eq!(ask(old, new, &article(4)).as_deref(), neighbor, "{old}");
     }
