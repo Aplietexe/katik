@@ -93,6 +93,11 @@ def test_text_arrives_however_a_page_brings_it(site: Site, render: Render) -> No
         ),
         "/worker": page("new Worker('/worker.js').onmessage = message => write(message.data)"),
         "/worker.js": Answer(b"fetch('/answer').then(a => a.text()).then(text => postMessage(text))", SCRIPT),
+        "/player": page(
+            "const next = () => { document.body.textContent = 'the next video'; };"
+            "document.querySelector('video').play().then(next, error => write('nee' + 'dle ' + error.name));",
+            "<video src=/song.mp4></video>",
+        ),
         "/socket": page("new WebSocket('wss://site.example/').onerror = () => write()"),
         "/redials": page(
             "const dial = () => { new WebSocket('ws://site.example/').onclose = () => setTimeout(dial, 100); };"
@@ -115,6 +120,7 @@ def test_text_arrives_however_a_page_brings_it(site: Site, render: Render) -> No
         "link": 0.5,
         "shadow": 0.7,
         "worker": 1.1,
+        "player": 0.4,
         "socket": 0.4,
         "redials": 1.4,
         "noscript": 0.4,

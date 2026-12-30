@@ -82,7 +82,7 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
 ) -> Result<Rendered, NoDocument> {
     let (final_url, until) = (document.final_url.clone(), visit.until);
     let stopped = || {
-        let why = "The browser stopped while it ran the page's scripts. Set refresh to try again.";
+        let why = "The browser stopped while it ran the page's scripts. Try again.";
         NoDocument { final_url: final_url.clone(), why: NoResponse::Katik(why.into()) }
     };
     let not_ready = |_| NoDocument { final_url: final_url.clone(), why: NoResponse::Unrendered(NOT_READY) };

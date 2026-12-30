@@ -116,6 +116,13 @@
     return apply(original, worker, args);
   });
 
+  // The browser plays nothing but says it does, so some players move on to their next video. Chrome refuses until the
+  // visitor clicks.
+  replace(HTMLMediaElement.prototype, "play", async () => {
+    const why = "play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD";
+    throw new DOMException(why, "NotAllowedError");
+  });
+
   // Lets the browser do something else first. Unlike a timer, this is never held back.
   const { port1, port2 } = new MessageChannel();
   const turns = [];
