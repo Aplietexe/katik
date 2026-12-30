@@ -21,13 +21,11 @@ NOTES = (
     r"There is no text\.",
     r"This isn't valid JSON, so here it is as sent\.",
     r"This file has no text to search\.",
-    r"The visit failed, so there's no text to search\.",
     r"The connection ended early, so the text stops there\.",
     r"Scripts changed this page after it loaded\. auto shows the result\.",
     r"Only the part that arrived was searched\.",
     r"Only the free preview was searched\.",
     r"This PDF needs a password\.",
-    r"This image has \d+ x \d+ pixels, too many for Katik to show\.",
     r"[\w .+/-]+, [\d,]+ bytes\.",
     r"[A-Za-z]+ image, \d+ x \d+(?:, shown at \d+ x \d+)?\.",
     # Something went wrong after the page arrived.
@@ -247,8 +245,6 @@ def _model(lines: _Lines, entry: Entry) -> None:
     elif found := lines.own(r"The model didn't answer: (.+)"):
         entry.model_error = found[1]
         entry.quote = lines.marked()
-    else:
-        lines.own(r"The model wasn't asked\.")
     if found := lines.own(rf"Lines? ({NUMBERS}) didn't fit in the model's input\."):
         entry.not_sent = found[1]
 

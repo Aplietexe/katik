@@ -103,6 +103,7 @@ async fn prepare(
             }
             view.raw(original, place)
         }
+        (Format::Image, Some(original)) if original.kind.kind == Kind::Image => view.auto(place).await,
         (Format::Image, Some(original)) => view.drawn(original, session, place, until).await,
     }
 }

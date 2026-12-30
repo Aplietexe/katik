@@ -60,7 +60,7 @@ Each saved response gets its own reference, even if the visit failed or the tran
 |---|---|
 | `sources` | One to four public HTTP(S) URLs or references. |
 | `max_lines` | Optional positive integer, default 200. The same limit applies to each source. |
-| `format` | `auto` (default), `raw` or `image`. Saved searches support only `auto`. Use `image` only to render a PDF page (default page 1). |
+| `format` | `auto` (default), `raw` or `image`. Saved searches support only `auto`. `image` renders a PDF page (default page 1) and shows a picture as `auto` does. |
 | `refresh` | Optional boolean, default `false`. Use `true` only with URLs and search hits to fetch a fresh copy. |
 
 Save the original download and return its reference, plus the title and final URL when available. If a source doesn't support the requested format, return a format error for that source.

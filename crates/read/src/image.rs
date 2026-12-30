@@ -3,7 +3,7 @@
 use crate::decode::find;
 use fast_image_resize::Resizer;
 use image::{
-    DynamicImage, ImageDecoder, ImageFormat, ImageReader, ImageResult,
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader, ImageResult, Limits,
     codecs::{jpeg::JpegEncoder, png::PngEncoder},
     metadata::Orientation,
 };
@@ -11,7 +11,6 @@ use std::io::Cursor;
 
 pub(crate) const LONGEST_SIDE: u32 = 2048;
 pub(crate) const MOST_BYTES: usize = 3 << 20;
-const MOST_PIXELS: u64 = 50_000_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
@@ -30,14 +29,12 @@ pub struct Size {
 
 /// Reduces a PNG, JPEG, GIF or WebP only if it's too large to show. The error is Katik's own words.
 pub fn fit(file: &[u8]) -> Result<Image, String> {
-    let damaged = |_| "Katik couldn't read this image. It may be damaged.".to_owned();
+    let damaged = |_| "Katik couldn't read this image. It may be damaged or too large.".to_owned();
     let reader = ImageReader::new(Cursor::new(file)).with_guessed_format().map_err(|error| damaged(error.into()))?;
     let format = reader.format();
     let mut decoder = reader.into_decoder().map_err(damaged)?;
     let (width, height) = decoder.dimensions();
-    if u64::from(width) * u64::from(height) > MOST_PIXELS {
-        return Err(format!("This image has {width} x {height} pixels, too many for Katik to show."));
-    }
+    Limits::default().reserve(decoder.total_bytes()).map_err(damaged)?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     // Even if the file goes out unchanged, because a client can fail on a damaged one.
     let image = DynamicImage::from_decoder(decoder).map_err(damaged)?;

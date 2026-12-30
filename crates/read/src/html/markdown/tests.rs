@@ -17,7 +17,7 @@ fn blocks_get_lines_of_their_own() {
     check("<p>a<br>b<br><br>c</p>", "a\nb\n\nc");
     check("<ul><li>a<ul><li>b</ul><li><p>c<p>d</ul>", "- a\n  - b\n- c\n\n  d");
     check("<ol start=9><li>a<li>b<pre>x\n y</pre></ol>", "9. a\n10. b\n\n    ```\n    x\n     y\n    ```");
-    check("<ol reversed type=a><li>x<li>y</ol>", "b. x\na. y");
+    check("<ol reversed type=a><li>x<li>y</ol>", "2. x\n1. y");
     check("<blockquote><p>a<p>b</blockquote>c", "> a\n>\n> b\n\nc");
     check("<dl><dt>Size</dt><dd>4 cm</dd><dt>Use:</dt><dd><p>indoors</p></dd></dl>", "Size: 4 cm\nUse: indoors");
     check("<div>(a)</div><div>the first case</div>", "(a) the first case");

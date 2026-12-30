@@ -170,18 +170,17 @@ def test_pictures(web: Web, katik: Katik) -> None:
         assert (shown.size == (width, height)) == ("shown at" not in "".join(page.notes))
         assert page.saved
         assert page.saved.read_bytes() == picture(kind, width, height)
+        assert len(katik.open(page.reference, format="image").images) == 1
 
 
-def test_pictures_too_big_to_show(web: Web, katik: Katik) -> None:
+def test_large_pictures(web: Web, katik: Katik) -> None:
     file = io.BytesIO()
     Image.effect_noise((2000, 1800), 90).convert("RGB").save(file, "png")
     web["https://noise.example.org/map.png"] = answer(file.getvalue(), kind="image/png")
     web["https://huge.example.org/map.png"] = answer(picture("png", 12_000, 9_000), kind="image/png")
     noise, huge = katik.open_all("https://noise.example.org/map.png", "https://huge.example.org/map.png")
-    assert len(noise.images) == 1, "The client checks the limit of 3 MiB."
-    assert not huge.images
-    assert "12000 x 9000" in "".join(huge.notes)
-    assert huge.saved
+    assert len(noise.images) == len(huge.images) == 1, "The client checks the limit of 3 MiB."
+    assert "12000 x 9000, shown at" in "".join(huge.notes)
 
 
 def test_damaged_files(web: Web, katik: Katik) -> None:

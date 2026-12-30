@@ -59,7 +59,6 @@ enum Target {
 
 /// The numbers of a list's items.
 struct Numbers {
-    style: StrTendril,
     next: i64,
     step: i64,
 }
@@ -294,7 +293,7 @@ impl<'a> Reader<'a> {
             let items = || node.children_it(false).filter(|child| child.has_name("li")).map(|_| 1).sum();
             let first = attribute(element, "start").and_then(|start| start.trim().parse().ok());
             let next = first.unwrap_or_else(|| if step < 0 { items() } else { 1 });
-            Numbers { style: element.attr("type").unwrap_or_default(), next, step }
+            Numbers { next, step }
         });
         self.lists.push(numbers);
         // A list right inside a list looks like part of the item before it.
@@ -306,7 +305,7 @@ impl<'a> Reader<'a> {
         let Some(Some(list)) = self.lists.last_mut() else { return "- ".to_owned() };
         let number = attribute(element, "value").and_then(|value| value.trim().parse().ok()).unwrap_or(list.next);
         list.next = number.saturating_add(list.step);
-        values::marker(&list.style, number)
+        format!("{number}. ")
     }
 
     fn target(&self, href: &str) -> Target {

@@ -62,53 +62,6 @@ fn is_year(number: &str) -> bool {
     number.len() == 4 && number.starts_with(['1', '2'])
 }
 
-/// The marker of an item in a numbered list, where `style` is the list's `type`.
-pub fn marker(style: &str, number: i64) -> String {
-    let text = match (style, usize::try_from(number).unwrap_or_default()) {
-        ("a", number @ 1..) => letters(number),
-        ("A", number @ 1..) => letters(number).to_uppercase(),
-        ("i", number @ 1..4000) => roman(number),
-        ("I", number @ 1..4000) => roman(number).to_uppercase(),
-        _ => number.to_string(),
-    };
-    format!("{text}. ")
-}
-
-/// `a` to `z`, then `aa`.
-fn letters(mut rest: usize) -> String {
-    let mut letters = String::new();
-    while rest > 0 {
-        rest -= 1;
-        letters.insert(0, char::from(b"abcdefghijklmnopqrstuvwxyz"[rest % 26]));
-        rest /= 26;
-    }
-    letters
-}
-
-fn roman(mut rest: usize) -> String {
-    const VALUES: [(usize, &str); 13] = [
-        (1000, "m"),
-        (900, "cm"),
-        (500, "d"),
-        (400, "cd"),
-        (100, "c"),
-        (90, "xc"),
-        (50, "l"),
-        (40, "xl"),
-        (10, "x"),
-        (9, "ix"),
-        (5, "v"),
-        (4, "iv"),
-        (1, "i"),
-    ];
-    let mut roman = String::new();
-    for (value, letters) in VALUES {
-        roman.push_str(&letters.repeat(rest / value));
-        rest %= value;
-    }
-    roman
-}
-
 /// The address that Cloudflare hides from scrapers and a script restores. The first byte is the key for the others.
 pub fn protected_address(code: &str) -> Option<String> {
     let bytes: Vec<u8> = (0..code.len())
