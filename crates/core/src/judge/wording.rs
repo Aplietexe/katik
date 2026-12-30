@@ -37,7 +37,6 @@ pub(super) const NOTICES: [Wording; 12] = [
             "verif*|confirm|prove|sure|show .. human*|robot*|bot|bots|program",
             "verify|verifying|checking|validating|ensuring .. browser|connection|request",
             "browser|connection|request .. being verified",
-            "are you .. human|robot|bot",
             "security|bot|robot|browser|human|client check*|verification|challenge",
             "just a moment",
             "pardon our interruption",
@@ -52,7 +51,6 @@ pub(super) const NOTICES: [Wording; 12] = [
             "log|login|sign .. to continue",
             "log|login|logged|sign|signed .. to view|see|read|access this|the",
             "private site|page|profile|blog",
-            "members only",
             "missing|invalid|valid|provide*|need*|requir* .. api key|token",
             "api key|token .. missing|invalid|required",
         ],
@@ -79,7 +77,6 @@ pub(super) const NOTICES: [Wording; 12] = [
             "blocked .. automated|bot|robot",
             "automated tool*|access|request*",
             "unusual activity",
-            "not acceptable",
         ],
     },
     Wording {
@@ -112,9 +109,9 @@ pub(super) const NOTICES: [Wording; 12] = [
         cause: Cause::Page,
         finding: "The page is a placeholder.",
         phrases: &[
-            "domain|domein|domena|domaine|dominio|домена .. \
-             expir*|sale|parked|verkauf*|koop|sprzeda*|vendre|vendita|venta|venda|истек|продается",
+            "domain .. expir*|sale|parked",
             "domain name is registered",
+            "домена .. истек",
             "no forwarding set for",
         ],
     },
@@ -138,19 +135,15 @@ const REST: [&str; 2] = [
     "keep|continue reading",
     "read|view|see|access|unlock|finish .. rest|full|entire|whole|complete|this .. article|story|post|essay|interview|piece",
 ];
-const FOR_READERS_WHO_PAY: [&str; 7] = [
+const FOR_READERS_WHO_PAY: [&str; 5] = [
     "only|exclusive*|reserved .. for|to .. subscribers",
     "is .. for|to .. subscribers|members only",
-    "is for paid|paying|premium subscribers|members",
     "end|viewing of|a preview",
     "access to the full version|text|article",
     "unlock the|this|all full|entire|whole|complete article|story|solution|document|report",
-    "unlock this|all article|story|solution|document|report|pages",
 ];
 /// Every phrase above contains one of these. They spare long pages a comparison word by word.
 const HINTS: [&str; 5] = ["subscri", "members", "preview", "unlock", "access to the full"];
-/// "Article" and "only for members", which Japanese sites put on articles that they show in part.
-const FOR_MEMBERS: [&str; 2] = ["記事", "会員限定"];
 
 /// Does a line offer the rest of the page to readers who pay?
 pub(super) fn sells(line: &str) -> bool {
@@ -159,7 +152,7 @@ pub(super) fn sells(line: &str) -> bool {
     }
     let plain = line.to_lowercase();
     if !HINTS.iter().any(|hint| plain.contains(hint)) {
-        return FOR_MEMBERS.iter().all(|word| line.contains(word));
+        return false;
     }
     let words = words(line);
     let rest = || says(&words, "subscri*") && REST.iter().any(|phrase| says(&words, phrase));
@@ -215,22 +208,12 @@ pub(super) fn names_login(title: &str) -> bool {
     [" login ", " log in ", " sign in "].iter().any(|name| title.starts_with(name) || title.ends_with(name))
 }
 
-/// Is a line only a sign that something is still loading, such as "Opening the book…"?
-pub(super) fn says_loading(line: &str) -> bool {
-    let words = words(line);
-    let trails_off = line.ends_with('…') || line.ends_with("...");
-    trails_off && matches!(words.first().map(String::as_str), Some("loading" | "opening"))
-        || says(&words, "please wait")
-}
-
-/// Does the site say that what was asked for isn't there? A question such as "Can't find what you need?" doesn't.
-pub(super) fn says_missing<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
-    lines.flat_map(|line| line.split_inclusive(['.', '!', '?'])).filter(|sentence| !sentence.ends_with('?')).any(
-        |sentence| {
-            let words = words(sentence);
-            MISSING.iter().any(|phrase| says(&words, phrase))
-        },
-    )
+/// Does the site say that what was asked for isn't there?
+pub(super) fn says_missing<'a>(mut lines: impl Iterator<Item = &'a str>) -> bool {
+    lines.any(|line| {
+        let words = words(line);
+        MISSING.iter().any(|phrase| says(&words, phrase))
+    })
 }
 
 fn words(line: &str) -> Vec<String> {

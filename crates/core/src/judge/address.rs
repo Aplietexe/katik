@@ -18,7 +18,7 @@ pub(super) fn is_login(url: &Url) -> bool {
 
 /// Does an address keep the requested one for later? Those of checks and sign-in forms do, and those of the pages that
 /// were asked for never do.
-pub(super) fn is_detour(address: &Url, requested: &Url) -> bool {
+fn is_detour(address: &Url, requested: &Url) -> bool {
     let path = |url: &Url| url.path().trim_end_matches('/').to_owned();
     address.query() != requested.query()
         && address.query_pairs().any(|(_, value)| {
@@ -27,10 +27,10 @@ pub(super) fn is_detour(address: &Url, requested: &Url) -> bool {
 }
 
 /// Is this the address of a check? The words of an article's address can sound like one unless it's a detour.
-pub(super) fn is_check(address: &Url, requested: &Url, detour: bool) -> bool {
+pub(super) fn is_check(address: &Url, requested: &Url) -> bool {
     let path = address.path().to_ascii_lowercase();
-    detour && ["challenge", "captcha", "verify", "robot"].iter().any(|word| path.contains(word))
-        || ends_in(address, requested, &["challenge", "captcha", "nocookies"])
+    ["challenge", "robot", "verify"].iter().any(|word| path.contains(word)) && is_detour(address, requested)
+        || ends_in(address, requested, &["challenge", "nocookies"])
 }
 
 /// Is this the address of a page that a site shows in place of all others?
@@ -50,7 +50,7 @@ fn ends_in(address: &Url, requested: &Url, words: &[&str]) -> bool {
 fn is_home(url: &Url) -> bool {
     match &segments(url)[..] {
         [] => true,
-        [part] => part.len() == 2 || part.len() == 5 && part.as_bytes()[2] == b'-',
+        [part] => part.len() == 2,
         _ => false,
     }
 }
@@ -88,9 +88,7 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
     }
     let mentioned_in = |text: &Text| words.iter().filter(|word| text.mentions(word)).count();
     // A long page uses many words, so its top counts by itself.
-    words.len() >= 2
-        && all.is_mostly_latin()
-        && (2 * mentioned_in(&all) < words.len() || 4 * mentioned_in(&top) < words.len())
+    words.len() >= 2 && (2 * mentioned_in(&all) < words.len() || 4 * mentioned_in(&top) < words.len())
 }
 
 /// Does the page miss most of what was searched for, or everything that its own address names?
@@ -147,14 +145,6 @@ pub(super) fn names_another(requested: &Url, address: &Url, page: &Page) -> bool
         && !words.iter().any(|word| top.mentions(word))
 }
 
-/// Does the page name the thing its address names?
-pub(super) fn is_named(requested: &Url, page: &Page) -> bool {
-    let path = segments(requested).join(" ");
-    let words = named(&path, requested);
-    let top = Text::new([&page.title, &page.headings]);
-    words.len() >= 2 && 2 * words.iter().filter(|word| top.mentions(word)).count() >= words.len()
-}
-
 /// Does the title name something, apart from the site, that the text never mentions? The title of a whole site can stand
 /// above a text that its address names.
 pub(super) fn ignores_title(requested: &Url, address: &Url, page: &Page) -> bool {
@@ -164,8 +154,8 @@ pub(super) fn ignores_title(requested: &Url, address: &Url, page: &Page) -> bool
     !title.is_empty() && mentioned(&title) == 0 && mentioned(&named(&segments(requested).join(" "), requested)) < 2
 }
 
-/// The parts of a path in plain letters, such as "é" for "%C3%A9", without a last one that only names the program behind
-/// it.
+/// The parts of a path in plain letters, such as "é" for "%C3%A9", without a last one that names no page, such as
+/// `index.html`.
 fn segments(url: &Url) -> Vec<String> {
     let mut parts: Vec<String> = url.path().split('/').filter(|part| !part.is_empty()).map(decode).collect();
     if parts.last().is_some_and(|last| matches!(last.split('.').next(), Some("index" | "default" | "home"))) {

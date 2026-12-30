@@ -188,15 +188,11 @@ impl Obstacle {
 }
 
 pub fn judge(arrival: &Arrival<'_>) -> Finding {
-    let obstacle = match &arrival.body {
-        // An archive keeps pages as they were, checks and refusals included.
-        Body::Html(page) if arrival.headers.get("memento-datetime").is_some() && page.unlinked_letters > 0 => None,
-        body => announced_by_a_header(arrival).or_else(|| match body {
-            Body::Html(page) => obstacle(arrival, page),
-            Body::Text(text) => text_obstacle(arrival, text),
-            Body::Binary => by_status(arrival.status),
-        }),
-    };
+    let obstacle = announced_by_a_header(arrival).or_else(|| match &arrival.body {
+        Body::Html(page) => obstacle(arrival, page),
+        Body::Text(text) => text_obstacle(arrival, text),
+        Body::Binary => by_status(arrival.status),
+    });
     match (obstacle, &arrival.body) {
         (Some(found), _) => fail(found, arrival),
         (None, Body::Html(page)) => Finding::Readable {
@@ -248,8 +244,6 @@ fn announced_by_a_header(arrival: &Arrival<'_>) -> Option<Obstacle> {
         (Reason::Country, Cause::Place, "A response header says that the site blocks this country.");
     for (name, start, by, (reason, cause, finding)) in [
         ("cf-mitigated", "challenge", "Cloudflare", CHECK),
-        ("x-amzn-waf-action", "challenge", "AWS", CHECK),
-        ("x-amzn-waf-action", "captcha", "AWS", CHECK),
         ("x-vercel-mitigated", "challenge", "Vercel", CHECK),
         ("x-vercel-mitigated", "deny", "Vercel", REFUSAL),
         ("sg-captcha", "challenge", "SiteGround", CHECK),
@@ -327,8 +321,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         let finding = "The site sent the visit to a sign-in page.";
         return Some(Obstacle::new(Reason::Login, Cause::Page, Stage::Redirect, finding).quote(address.as_str()));
     }
-    let is_detour = address::is_detour(address, requested);
-    if address::is_check(address, requested, is_detour) {
+    if address::is_check(address, requested) {
         let found = Obstacle::new(Reason::Check, Cause::Client, Stage::Redirect, "The site sent the visit to a check.");
         return Some(found.quote(address.as_str()).scripts(true));
     }
@@ -341,14 +334,11 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         return Some(found);
     }
     if let Some(refusal) = by_status(status) {
-        let is_article = page.paragraph_letters >= MIN_ARTICLE_LETTERS && address::is_named(requested, page);
         let told = if title.is_empty() { page.text.lines().next().unwrap_or_default() } else { title };
-        return (!is_article).then(|| explained(refusal, arrival, &opening(page, MIN_ARTICLE_LETTERS), told));
+        return Some(explained(refusal, arrival, &opening(page, MIN_ARTICLE_LETTERS), told));
     }
 
-    let offer = Offer::find(page);
-    // An article can say that somebody wasn't found.
-    let is_missing = offer.is_none() && says_missing(page);
+    let is_missing = says_missing(page);
     if page.unlinked_letters < MAX_NOTICE_LETTERS && page.links < MAX_NOTICE_LINKS {
         let fits = |wording: &Wording| {
             !is_missing || matches!(wording.reason, Reason::Check | Reason::Country | Reason::Login)
@@ -381,10 +371,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
     }
 
     // The status is fine. Is it the page that was asked for, and all of it?
-    if is_detour
-        || address::leads_elsewhere(requested, address, page)
-        || address::names_another(requested, address, page)
-    {
+    if address::leads_elsewhere(requested, address, page) || address::names_another(requested, address, page) {
         let finding = "The site answered with a page about something else.";
         let found = Obstacle::new(Reason::Empty, Cause::Page, Stage::Redirect, finding).quote(address.as_str());
         let names_a_part_for_scripts = address.fragment().is_some();
@@ -393,6 +380,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
     if let Some(found) = unfinished(page, arrival.end) {
         return Some(found);
     }
+    let offer = Offer::find(page);
     let is_marked = page.is_paid || offer.is_some();
     if (is_marked || is_excerpt(page)) && !is_whole(page, offer.as_ref()) {
         let (finding, line) = match &offer {
@@ -439,7 +427,7 @@ fn says_missing(page: &Page) -> bool {
 
 /// A page without text whose few scripts do one thing, such as a check.
 fn bare(page: &Page) -> Option<Obstacle> {
-    if page.unlinked_letters >= 30 || page.links >= 3 || page.scripts > 3 || page.code.len() > 20_000 {
+    if page.unlinked_letters >= 30 || page.scripts > 3 || page.code.len() > 20_000 {
         return None;
     }
     let added_by_cloudflare_to_ordinary_pages = "challenge-platform";
@@ -471,19 +459,14 @@ fn unfinished(page: &Page, end: End) -> Option<Obstacle> {
 
 /// Is there nothing to read, and why?
 fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
-    let loading: Vec<&str> = page.text.lines().filter(|line| wording::says_loading(line)).collect();
-    let shown = page.unlinked_letters.saturating_sub(letters(&page.headings) + letters(&loading.concat()));
-    let content = shown + page.letters_not_shown();
-    let is_short = content < MIN_CONTENT_LETTERS && !page.lists_links();
-    let ignores_title = address::ignores_title(arrival.requested, arrival.address, page);
-    let can_grow = arrival.browser.is_none() && page.can_still_change();
-    let is_loading = can_grow && !loading.is_empty() && !page.lists_links();
-    let is_blank = if can_grow || arrival.browser.is_some() {
-        is_short && (shown < MIN_CAPTION_LETTERS || page.title.is_empty() || ignores_title)
-            || can_grow && content < MAX_DOUBTFUL_LETTERS && (is_loading || ignores_title)
+    let shown = page.unlinked_letters.saturating_sub(letters(&page.headings));
+    let is_short = shown + page.letters_not_shown() < MIN_CONTENT_LETTERS && !page.lists_links();
+    let lacks_text = if arrival.browser.is_some() || page.can_still_change() {
+        shown < MIN_CAPTION_LETTERS || page.title.is_empty()
     } else {
-        is_short && ignores_title || page.unlinked_letters + page.letters_not_shown() + page.links == 0
+        page.unlinked_letters + page.letters_not_shown() + page.links == 0
     };
+    let is_blank = is_short && (lacks_text || address::ignores_title(arrival.requested, arrival.address, page));
     if !is_blank || page.frames > 0 {
         return None;
     }
@@ -498,12 +481,9 @@ fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
     let title = page.title.trim();
     let cause = if title.is_empty() && !page.can_still_change() { Cause::Unclear } else { Cause::Page };
     let text = page.text.lines().collect::<Vec<_>>().join(" ");
-    let (finding, told) = match loading.first() {
-        Some(line) => ("The page is still loading.", *line),
-        None if !is_short => ("The text doesn't mention what the title says.", title),
-        None => ("The page holds no content.", if text.is_empty() { title } else { &text }),
-    };
-    Some(Obstacle::new(Reason::Empty, cause, Stage::Document, finding).quote(told).scripts(page.can_still_change()))
+    let told = if text.is_empty() { title } else { &text };
+    let found = Obstacle::new(Reason::Empty, cause, Stage::Document, "The page holds no content.").quote(told);
+    Some(found.scripts(page.can_still_change()))
 }
 
 /// A line that offers the rest of the page to readers who pay.
@@ -612,7 +592,6 @@ mod tests {
             (404, r#"{"message": "No such port."}"#, "readable"),
             (401, r#"{"code": 7, "message": "An API key is required."}"#, "Login Page: An API key is required."),
             (403, "", "Refused Unclear, other identity: 403"),
-            (403, r#"{"error": "Members only"}"#, "Login Page: Members only"),
             (403, r#"{"error": "The request needs an API key."}"#, "Login Page: The request needs an API key."),
             (
                 403,
