@@ -369,7 +369,12 @@ fn searches_that_only_scripts_can_run() {
     let found = format!("{manual}<input name=search value=Ice>");
     for (search, browser, html, expected) in [
         ("ice", None, &manual, "Empty Page, scripts"),
+        ("ice9", None, &manual, "Empty Page, scripts"),
         ("ice", None, &found, "readable"),
+        // Where a visitor comes from, and a session.
+        ("20", None, &manual, "readable"),
+        ("r", None, &manual, "readable"),
+        ("823889b656928620d2e9aa37eb4e0940", None, &manual, "readable"),
         ("ice", Some(&RENDERED), &manual, "readable"),
         ("eel", Some(&RENDERED), &manual, "Empty Page, scripts"),
     ] {

@@ -201,12 +201,13 @@ pub(super) fn is_unrelated(requested: &Url, page: &Page) -> bool {
         && !codes(&segments(requested).join(" ")).any(|code| all.mentions(&code))
 }
 
-/// The words that a person typed into the search form of the site.
+/// What a person typed into the search form of the site. The same fields can say where a visitor comes from, as in
+/// Substack's `?s=r`, or hold a session, as in `?s=823889b656928620d2e9aa37eb4e0940` on old forums.
 fn searched(url: &Url) -> Vec<String> {
     const FIELDS: [&str; 8] = ["q", "s", "query", "search", "keyword", "keywords", "term", "terms"];
     let typed = url.query_pairs().filter(|(name, _)| FIELDS.contains(&&*name.to_ascii_lowercase()));
-    let words = typed.flat_map(|(_, value)| runs(&value).collect::<Vec<_>>());
-    words.filter(|run| run.chars().all(char::is_alphabetic)).collect()
+    let typed = typed.flat_map(|(_, value)| runs(&value).collect::<Vec<_>>());
+    typed.filter(|run| (2..32).contains(&run.chars().count()) && run.contains(char::is_alphabetic)).collect()
 }
 
 /// Does the page give its own address as another item of the same site, with another number and another name? Or as the
