@@ -40,7 +40,7 @@ def test_every_version_keeps_its_reference(web: Web, katik: Katik) -> None:
     assert third.incomplete
     assert "Reading number 3" in third.text
     part = katik.open(third.reference, format="raw")
-    assert "The connection ended early, so the text stops there." in part.notes
+    assert "The download didn't finish, so the text stops there." in part.notes
     assert reading(3).startswith(part.text)
     web[GAUGE] = CUT
     assert katik.open(GAUGE, refresh=True).failure["reason"] == "cut"

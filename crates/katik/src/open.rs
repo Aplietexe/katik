@@ -135,7 +135,7 @@ impl View {
             }
         };
         if original.ended_early {
-            self.words.push("The connection ended early, so the text stops there.".into());
+            self.words.push("The download didn't finish, so the text stops there.".into());
         }
         if original.ran_scripts {
             self.words.push("Scripts changed this page after it loaded. auto shows the result.".into());
