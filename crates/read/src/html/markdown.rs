@@ -48,8 +48,9 @@ impl Html {
 
         let article = self.article_in_data();
         if !article.is_empty() {
-            // A line break in the data ends a paragraph.
-            let article = Self::parse(&article.replace('\n', "<p>"));
+            let is_html = article.contains("</p>");
+            let article = if is_html { article } else { article.replace('<', "&lt;").replace('\n', "<p>") };
+            let article = Self::parse(&article);
             let article = reader::read(article.document.root(), address, base);
             if !shows_most_of(&outline, &article) {
                 page.add(&article, 0..article.nodes.len(), &[]);

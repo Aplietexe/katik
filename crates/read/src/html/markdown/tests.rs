@@ -197,9 +197,16 @@ fn hidden_articles_stay_and_hidden_controls_go() {
 #[test]
 fn articles_in_data_fill_gaps() {
     let article = "This sentence is only in the data that the page has for search engines.";
-    let data = format!("<script type=application/ld+json>[{{\"articleBody\":\"{article}\"}}]</script>");
-    check(&format!("<p>Subscribe</p>{data}"), &format!("Subscribe\n\n{article}"));
-    check(&format!("<p>{article}</p>{data}"), article);
+    let with_data = |shown: &str, article: &str| {
+        format!("<p>{shown}</p><script type=application/ld+json>[{{\"articleBody\":\"{article}\"}}]</script>")
+    };
+    check(&with_data("Subscribe", article), &format!("Subscribe\n\n{article}"));
+    check(&with_data(article, article), article);
+    check(
+        &with_data("Subscribe", "A <script> runs.\\nThen it ends."),
+        "Subscribe\n\nA <script> runs.\n\nThen it ends.",
+    );
+    check(&with_data("Subscribe", "<p>A <b>script</b>\\nruns.</p>"), "Subscribe\n\nA **script** runs.");
 }
 
 #[test]
