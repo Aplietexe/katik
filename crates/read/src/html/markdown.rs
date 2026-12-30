@@ -29,22 +29,15 @@ pub struct Markdown {
 
 impl Html {
     pub fn title(&self) -> Option<Remote> {
-        let text = |node: NodeRef<'_>| Some(values::flat(&node.text()));
-        let first = |name: &str, read: &dyn Fn(NodeRef<'_>) -> Option<String>| {
-            self.elements(name).filter_map(read).find(|title| !title.is_empty())
+        let names_drawing = |title: &NodeRef<'_>| {
+            title.parent().is_some_and(|parent| !parent.has_name("head") && !parent.has_name("body"))
         };
-        let in_drawing = |node: NodeRef<'_>| {
-            node.parent().is_some_and(|parent| !parent.has_name("head") && !parent.has_name("body"))
-        };
-        first("title", &|node| if in_drawing(node) { None } else { text(node) })
-            .or_else(|| {
-                first("meta", &|node| {
-                    let named = node.attr("property").is_some_and(|property| &*property == "og:title");
-                    if named { Some(node.attr("content")?.trim().to_owned()) } else { None }
-                })
-            })
-            .or_else(|| first("h1", &text))
-            .map(|title| Remote::new(&title))
+        let is_shared = |meta: &NodeRef<'_>| meta.attr("property").is_some_and(|property| &*property == "og:title");
+        let own = self.elements("title").filter(|title| !names_drawing(title)).map(|title| title.text());
+        let shared = self.elements("meta").filter(is_shared).filter_map(|meta| meta.attr("content"));
+        let headings = self.elements("h1").map(|heading| heading.text());
+        let mut titles = own.chain(shared).chain(headings).map(|title| values::flat(&title));
+        titles.find(|title| !title.is_empty()).map(|title| Remote::new(&title))
     }
 
     /// `address` turns relative links into full ones.

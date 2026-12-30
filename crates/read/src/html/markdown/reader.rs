@@ -1,8 +1,7 @@
 //! Reads the parsed document into an outline. Everything that depends on HTML's names is here.
 
-use super::math;
 use super::outline::{Kind, Node, Outline, Region};
-use super::values;
+use super::{inline, math, values};
 use dom_query::{Element, NodeData, NodeRef};
 use html5ever::tendril::StrTendril;
 use std::borrow::Cow;
@@ -375,7 +374,7 @@ impl<'a> Reader<'a> {
         {
             let title = attribute(element, "title").or_else(|| attribute(element, "aria-label"));
             let title = title.map_or_else(|| address.clone(), |title| values::flat(&title));
-            self.open_with(Kind::Block, Kind::Solid(super::inline::link(&title, &address)));
+            self.open_with(Kind::Block, Kind::Solid(inline::link(&title, &address)));
         } else if name == "object" {
             self.push_children(node);
         }
@@ -534,16 +533,8 @@ fn level(name: &str, element: &Element) -> usize {
 
 /// A URL that can't end a Markdown link early.
 fn destination(url: &Url) -> String {
-    let mut depth = 0_i32;
-    let balanced = url.as_str().chars().all(|c| {
-        depth += i32::from(c == '(') - i32::from(c == ')');
-        depth >= 0
-    }) && depth == 0;
-    let mut text = url.as_str().replace(' ', "%20").replace('<', "%3C").replace('>', "%3E");
-    if !balanced {
-        text = text.replace('(', "%28").replace(')', "%29");
-    }
-    text
+    let text = url.as_str().replace(' ', "%20").replace('<', "%3C").replace('>', "%3E");
+    if inline::is_balanced(&text, '(', ')') { text } else { text.replace('(', "%28").replace(')', "%29") }
 }
 
 /// Pages that load pictures late have the address in another attribute.

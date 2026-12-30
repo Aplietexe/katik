@@ -246,8 +246,7 @@ impl Page {
     }
 
     fn preformatted(&mut self, language: &str, text: &str, links: &[(String, String)]) {
-        let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-        let fence = "`".repeat(longest.max(2) + 1);
+        let fence = crate::fence(text, 3);
         self.put([format!("{fence}{language}").as_str()].into_iter().chain(text.lines()).chain([fence.as_str()]), 0);
         for (text, address) in links {
             self.put([format!("- {}", inline::link(text, address))], 0);
