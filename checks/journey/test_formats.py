@@ -200,7 +200,7 @@ def test_raw_to_the_end(web: Web, katik: Katik) -> None:
     source = article("Log", *(f'<a href="/{n}">Day {n}</a>' for n in range(1, 401)))
     web["https://river.example.org/log"] = answer(source)
     page = katik.open("https://river.example.org/log", format="raw")
-    assert "raw" in page.next_words, "Line numbers differ between formats, so the caller has to keep this one."
+    assert page.next_format == "raw", "Line numbers differ between formats, so the caller has to keep this one."
     lines = dict(page.lines)
     while page.next:
         page = katik.open(page.next, format="raw", max_lines=1000)
