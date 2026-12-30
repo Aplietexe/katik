@@ -104,8 +104,9 @@ fn page_key(url: &Url) -> String {
     let host = url.host_str().unwrap_or_default().trim_end_matches('.');
     let host = host.strip_prefix("www.").unwrap_or(host);
     let path = percent_decode_str(url.path()).decode_utf8_lossy();
-    let path = path.strip_suffix(".html").unwrap_or(&path);
-    let path = path.strip_suffix("/index").unwrap_or(path).trim_end_matches('/');
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".html").unwrap_or(path);
+    let path = path.strip_suffix("/index").unwrap_or(path);
     // LinkedIn adds `trk`, AMP pages add `amp_ga`, and Medium adds `source=post_page-…`.
     let tracking = |name: &str, value: &str| {
         name.starts_with("utm_")
@@ -221,7 +222,7 @@ mod tests {
         ];
         let second = vec![
             hit(
-                "http://www.blog.example/a?utm_source=x#top",
+                "http://www.blog.example/a.html/?utm_source=x#top",
                 "Redirect",
                 &[exact("2023-12-21")],
                 &["Now async FN is stable. Really."],
