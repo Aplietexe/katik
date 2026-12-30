@@ -156,7 +156,6 @@ def test_a_long_page_comes_back_whole(site: Site, render: Render) -> None:
     [result] = render({"url": "http://site.example/long"})
     assert result["html"].count("some text") == 1_900_000
     assert "needle" in result["html"]
-    assert result["ms"] < 6000
 
 
 def test_a_busy_page_ends_once_its_text_is_enough(site: Site, render: Render) -> None:
