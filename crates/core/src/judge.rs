@@ -218,7 +218,7 @@ pub fn judge(arrival: &Arrival<'_>) -> Finding {
                     && page.can_still_change()
                     && page.is_doubtful()
                     && !page.lists_links()
-                    && !is_missing,
+                    && !is_absent(arrival.status),
                 neighbor: address::made_up_neighbor(arrival.requested, arrival.address, &page.title)
                     .filter(|_| !is_missing),
             }

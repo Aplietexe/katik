@@ -541,7 +541,8 @@ fn pages_that_only_look_like_failures() {
     let search = "https://ferry.example/?s=frozen+harbor";
     let nothing =
         "<title>Results for frozen harbor</title><p>No posts found. Try a different search?</p><script></script>";
-    Visit { requested: search, address: search, html: nothing, ..VISIT }.check("readable");
+    // The manual of the Zig language says so before anybody has searched.
+    Visit { requested: search, address: search, html: nothing, ..VISIT }.check("readable, scripts");
     // Library guides put their tabs into a menu.
     let tabs = format!(
         "<title>Winter crossings</title><div role=navigation><p>{}</p></div><script></script>",
