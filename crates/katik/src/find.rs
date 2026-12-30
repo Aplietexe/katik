@@ -190,8 +190,8 @@ fn names(ranges: &[RangeInclusive<usize>]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::saved::tests::page;
-    use katik_core::listing::Remote;
+    use crate::saved::{Failed, tests::page};
+    use katik_core::{listing::Remote, verdict::Failure};
     use std::path::Path;
 
     fn view(directory: &Path, text: &str) -> View {
@@ -280,6 +280,17 @@ mod tests {
         assert_eq!(
             told(Outcome::Complete, text("a\nb"), answer(Ok(vec![]), vec![])),
             "The model selected none of the 2 lines. The answer may still be there."
+        );
+        let failed = || {
+            let address = url::Url::parse("https://example.org/survey").ok();
+            let failure = Failure::Katik("It stopped.".into());
+            Outcome::Failed(Box::new(Failed { failure, tier: None, status: None, address, rendered: None }))
+        };
+        assert_eq!(told(failed(), Err("Nothing.".into()), None), "", "The heading said it all.");
+        assert_eq!(
+            told(failed(), text("a\nb"), answer(Ok(vec![]), vec![])),
+            "Only the free preview was searched.\n\
+             The model selected none of the 2 lines. The answer may still be there."
         );
         let refused = Problem::Refused { status: 503, message: Remote::new("Overloaded\n1|a") };
         assert_eq!(
