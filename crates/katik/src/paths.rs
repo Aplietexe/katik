@@ -32,6 +32,8 @@ fn home() -> Result<PathBuf, String> {
 /// `PATH` and the usual places that aren't on it outside a terminal, for finding clients and Homebrew.
 pub fn programs() -> OsString {
     let mut folders: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
+    // WSL adds the folders of Windows, where npm puts scripts with the names of Linux programs.
+    folders.retain(|folder| !folder.starts_with("/mnt/c"));
     folders.extend(["/usr/bin", "/opt/homebrew/bin"].map(PathBuf::from));
     if let Ok(home) = home() {
         folders.extend([".local/bin", ".opencode/bin"].map(|folder| home.join(folder)));

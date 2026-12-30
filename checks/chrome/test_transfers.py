@@ -5,16 +5,17 @@ import socket
 import ssl
 import struct
 import threading
-import time
 import zlib
 from collections.abc import Callable
 from compression import zstd
+from contextlib import suppress
 from itertools import product
+from queue import Queue
 
 import brotli
 import pytest
 from conftest import Send
-from server import PLAIN, SECURE, SECURE_HTTP1, Answer, Connection, Exchange, Site, head
+from server import SECURE, SECURE_HTTP1, Answer, Connection, Exchange, Site, head
 
 BOTH = pytest.mark.parametrize("who", ["chrome", "katik"])
 TEXT = "".join(f"Line {n}: the river station opened in March {1000 + n * 7919 % 1000}.\n" for n in range(60))
@@ -211,40 +212,54 @@ def test_methods_and_early_answers(site: Site, send: Send, who: str) -> None:
 
 @BOTH
 def test_dropped_transfers_stop_and_the_rest_go_on(site: Site, send: Send, who: str) -> None:
-    release = threading.Event()
+    started, closed, release = Queue[int](), Queue[int](), threading.Event()
 
     def slow(exchange: Exchange) -> None:
+        number = int(exchange.request.path.rpartition("/")[2])
         exchange.send(head(200, [("Content-Length", str(len(BODY)))]) + BODY[:100])
-        release.wait(20)
-        exchange.send(BODY[100:])
+        started.put(number)
+        if number % 2:
+            with suppress(ConnectionError):
+                assert not exchange.socket.recv(1)
+            closed.put(number)
+        else:
+            release.wait(20)
+            exchange.send(BODY[100:])
 
     site.answers |= {f"/slow/{n}": slow for n in range(20)}
-    known = len(site.connections)
+    hosts = ["site.example", "www.site.example", "both.example", "other.example"]
+    orders = [{"who": who, "url": f"http://{hosts[n % 4]}/slow/{n}"} | ({"drop": 300} if n % 2 else {})
+              for n in range(20)]  # fmt: skip
     results: list[dict] = []
-    orders = [{"who": who, "url": f"http://{'site' if n < 6 else 'other' if n < 12 else 'both'}.example/slow/{n}"}
-              | ({"drop": 400} if n % 2 else {}) for n in range(18)]  # fmt: skip
     client = threading.Thread(target=lambda: results.extend(send(*orders)))
     client.start()
-    until = time.monotonic() + 10
-
-    def by_number() -> dict[int, Connection]:
-        return {int(request.path.rpartition("/")[2]): connection
-                for connection in site.connections[known:] for request in connection.requests}  # fmt: skip
-
-    while len(by_number()) < 18:
-        assert time.monotonic() < until, "The requests didn't overlap."
-        time.sleep(0.01)
-    connections = by_number()
-    time.sleep(0.6)
-    # The server learns of it by writing into connections that are gone.
+    # Half of them end at the site while the other half still runs.
+    assert {started.get(timeout=5) for _ in range(20)} == set(range(20))
+    assert {closed.get(timeout=2) for _ in range(10)} == set(range(1, 20, 2))
     release.set()
     client.join()
-    assert connections
     for n, result in enumerate(results):
         if n % 2:
-            assert result.get("dropped"), n
+            assert result["dropped"]
         else:
             assert (result["start"], result["end"]) == (TEXT, "Complete"), n
+
+
+def test_a_dropped_transfer_leaves_the_others_on_its_connection_alone(site: Site, send: Send) -> None:
+    """Chrome's identity shares one HTTP/2 connection between all requests to a host."""
+    known = len(site.connections)
+    site.answers |= {"/quick": Answer(b"quick"), "/rest": Answer(b"rest")}
+    site.answers |= {f"/half/{n}": Answer(LONG, until="/rest") for n in range(20)}
+    base = "https://site.example"
+    results = send(
+        {"url": f"{base}/quick"},
+        *({"url": f"{base}/half/{n}", "after": 200} | ({"drop": 200} if n % 2 else {}) for n in range(20)),
+        {"url": f"{base}/rest", "after": 900},
+    )
+    [connection] = site.connections[known:]
+    assert sorted(connection.dropped) == sorted(f"/half/{n}" for n in range(1, 20, 2))
+    for n, result in enumerate(results[1:-1]):
+        assert result.get("dropped") if n % 2 else (result["length"], result["end"]) == (len(LONG), "Complete"), n
 
 
 @BOTH
@@ -254,4 +269,3 @@ def test_a_body_over_the_limit_is_an_error_of_katiks(site: Site, send: Send, who
     site.answers["/bomb"] = Answer(bomb, [("Content-Encoding", "gzip")])
     [result] = send({"who": who, "url": "http://site.example/bomb"})
     assert "256 MiB" in result["katik"]
-    assert PLAIN == 80

@@ -40,12 +40,16 @@ pub struct Request {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     Document,
+    /// A document that a redirect led to.
+    Redirected,
     Frame,
+    /// With an `Origin` among the request's headers, a module or a script marked `crossorigin`.
     Script,
     Worker,
     Style,
-    /// `fetch` and `XMLHttpRequest`.
+    /// `fetch`, `XMLHttpRequest` and `EventSource`.
     Data,
+    /// Anything a page sends without reading the answer, such as `sendBeacon`.
     Other,
 }
 

@@ -57,8 +57,8 @@ pub fn run() -> ExitCode {
     if let Err(e) = offer_keys_file() {
         problem(e);
     }
-    let registered = clients::ask_all(|client| {
-        if !client.is_installed() || client.knows(&command) {
+    let (registered, _) = clients::ask_all(|client| {
+        if client.knows(&command) {
             return Ok(None);
         }
         client.register(&command).map_err(|e| format!("{client} didn't accept Katik: {e}"))?;

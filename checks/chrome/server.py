@@ -24,6 +24,8 @@ class Request:
     path: str
     headers: Headers
     body: bytes = b""
+    weight: int | None = None
+    """How urgent the client called it, in HTTP/2's first way of saying that."""
 
     def get(self, name: str) -> str | None:
         return next((value for key, value in self.headers if key.lower() == name), None)
@@ -39,7 +41,8 @@ class Connection:
     protocol: str | None = None
     raw: bytes = b""
     requests: list[Request] = field(default_factory=list)
-    closed: threading.Event = field(default_factory=threading.Event)
+    dropped: list[str] = field(default_factory=list)
+    """The paths whose answers the client no longer wanted, over HTTP/2."""
 
 
 @dataclass
@@ -70,6 +73,8 @@ class Answer:
     body: bytes = b""
     headers: Headers = field(default_factory=list)
     status: int = 200
+    until: str | None = None
+    """Over HTTP/2, hold back the end of the body until the client asks for this path."""
 
 
 class Site:
@@ -129,7 +134,6 @@ class Site:
         except OSError:
             pass
         finally:
-            connection.closed.set()
             client.close()
 
     def speak_http1(self, client: socket.socket, connection: Connection) -> None:
@@ -167,16 +171,20 @@ class Site:
         state.initiate_connection()
         client.sendall(state.data_to_send())
         open_requests: dict[int, Request] = {}
+        held: dict[int, tuple[Request, Answer]] = {}
         while data := client.recv(65536):
             connection.raw += data
             for event in state.receive_data(data):
                 if isinstance(event, h2.events.RequestReceived):
                     headers = [(str(name), str(value)) for name, value in event.headers]
                     named = dict(headers)
-                    open_requests[event.stream_id] = Request(named[":method"], named[":path"], headers)
+                    weight = event.priority_updated.weight if event.priority_updated else None
+                    open_requests[event.stream_id] = Request(named[":method"], named[":path"], headers, weight=weight)
                 elif isinstance(event, h2.events.DataReceived):
                     open_requests[event.stream_id].body += event.data
                     state.acknowledge_received_data(event.flow_controlled_length, event.stream_id)
+                elif isinstance(event, h2.events.StreamReset) and event.stream_id in held:
+                    connection.dropped.append(held.pop(event.stream_id)[0].path)
                 elif isinstance(event, h2.events.StreamEnded):
                     request = open_requests.pop(event.stream_id)
                     connection.requests.append(request)
@@ -185,10 +193,22 @@ class Site:
                         raise TypeError(request.path)
                     headers = [(name.lower(), value) for name, value in answer.headers]
                     state.send_headers(event.stream_id, [(":status", str(answer.status)), *headers])
-                    for at in range(0, len(answer.body), 16384):
-                        state.send_data(event.stream_id, answer.body[at : at + 16384])
-                    state.end_stream(event.stream_id)
+                    if answer.until:
+                        state.send_data(event.stream_id, answer.body[:1000])
+                        held[event.stream_id] = (request, answer)
+                    else:
+                        self.finish(state, event.stream_id, answer.body)
+                    for stream, (_, other) in list(held.items()):
+                        if other.until == request.path:
+                            del held[stream]
+                            self.finish(state, stream, other.body[1000:])
             client.sendall(state.data_to_send())
+
+    @staticmethod
+    def finish(state: h2.connection.H2Connection, stream: int, body: bytes) -> None:
+        for at in range(0, len(body), 16384):
+            state.send_data(stream, body[at : at + 16384])
+        state.end_stream(stream)
 
 
 def peek_record(client: socket.socket) -> bytes:

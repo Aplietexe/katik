@@ -108,16 +108,13 @@ fn provider_keys() -> [Check; 2] {
 
 fn clients() -> Vec<Check> {
     let Ok(katik) = paths::command() else { return Vec::new() };
-    let answers = clients::ask_all(|client| (client.to_string(), client.is_installed().then(|| client.knows(&katik))));
-    let mut checks = Vec::new();
-    let mut missing = Vec::new();
-    for (client, knows) in answers {
-        match knows {
-            Some(true) => checks.push(Ok(format!("{client} starts Katik."))),
-            Some(false) => checks.push(Err(format!("{client} doesn't start this Katik. Run katik setup."))),
-            None => missing.push(client),
+    let (mut checks, missing) = clients::ask_all(|client| {
+        if client.knows(&katik) {
+            Ok(format!("{client} starts Katik."))
+        } else {
+            Err(format!("{client} doesn't start this Katik. Run katik setup."))
         }
-    }
+    });
     if !missing.is_empty() {
         checks.push(Ok(format!("Not installed: {}.", missing.join(", "))));
     }
