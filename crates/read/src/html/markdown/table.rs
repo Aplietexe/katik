@@ -56,7 +56,7 @@ pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
     let width = |row: &Row| row.cells.iter().map(|cell| cell.columns).sum();
     let widest = rows.iter().filter(|row| row.cells.len() > 1).map(width).max().unwrap_or(1);
 
-    let mut texts: Vec<String> = Vec::new();
+    let mut cells: Vec<(usize, String)> = Vec::new();
     let mut grid: Vec<Vec<Option<usize>>> = vec![Vec::new(); rows.len()];
     let mut starts_text: Vec<bool> = Vec::new();
     for (y, row) in rows.iter().enumerate() {
@@ -71,13 +71,13 @@ pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
             for line in &mut grid[y..y + high] {
                 line.resize(line.len().max(end), None);
                 for slot in &mut line[x..end] {
-                    slot.get_or_insert(texts.len());
+                    slot.get_or_insert(cells.len());
                 }
             }
             let text = inline::cell(outline, cell.node);
             starts_text.resize(starts_text.len().max(end), false);
             starts_text[x] |= !text.is_empty();
-            texts.push(text);
+            cells.push((cell.node, text));
             x = end;
         }
     }
@@ -90,17 +90,18 @@ pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
     let mut started = false;
     for (row, slots) in rows.iter().zip(&grid) {
         let slot = |x: &usize| slots.get(*x).copied().flatten();
-        let text = |x: &usize| slot(x).map_or("", |text| texts[text].as_str());
+        let text = |x: &usize| slot(x).map_or("", |cell| cells[cell].1.as_str());
         let columns_in_row = &columns_with_text[..columns_with_text.partition_point(|x| *x < slots.len())];
         if columns_in_row.iter().all(|x| text(x).is_empty()) {
             continue;
         }
-        let first = columns_with_text.first().and_then(slot);
-        let is_one_cell_across_the_table =
-            columns_with_text.len() > 1 && first.is_some() && columns_with_text.iter().all(|x| slot(x) == first);
-        if is_one_cell_across_the_table {
-            let text = columns_with_text.first().map_or("", text);
-            lines.push(if started { format!("| {text} |") } else { text.to_owned() });
+        let across_the_table = columns_with_text
+            .first()
+            .and_then(slot)
+            .filter(|first| columns_with_text.len() > 1 && columns_with_text.iter().all(|x| slot(x) == Some(*first)));
+        if let Some(cell) = across_the_table {
+            let (node, text) = &cells[cell];
+            lines.push(if started { format!("| {text} |") } else { inline::one_line(outline, *node, " ") });
             continue;
         }
         let mut line = String::from("|");

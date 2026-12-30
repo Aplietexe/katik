@@ -96,12 +96,17 @@ fn tables_keep_every_value_in_its_column() {
         "<table><tbody><tr><td rowspan=0>a<td>b<tr><td>c<tbody><tr><td>d<td>e</table>",
         "| a | b |\n| a | c |\n| d | e |",
     );
-    check("<table><tr><td>a<td>b</tr><caption>In metres</caption></table>", "In metres\n| a | b |");
+    check(
+        "<table><tr><td colspan=2>Bridges<br>and|or fords<tr><td>a<td>b</tr><caption>In metres</caption></table>",
+        "In metres\nBridges and|or fords\n| a | b |",
+    );
     check("<table><tr><td>a<td>b<tr><td colspan=9999999999999>c<td>d</table>", "| a | b |\n| c | c | d |");
     let article = "A long column of text. ".repeat(100);
     check(
-        &format!("<table role=presentation><tr><td>Menu<td>Home</table><table><tr><td>Menu<td>{article}</table>"),
-        &format!("Menu | Home\n\nMenu\n\n{}", convert(&article).text.unmarked()),
+        &format!(
+            "<table role=presentation><tr><td>Main<br>menu<td>Home</table><table><tr><td>Menu<td>{article}</table>"
+        ),
+        &format!("Main menu | Home\n\nMenu\n\n{}", convert(&article).text.unmarked()),
     );
 }
 
