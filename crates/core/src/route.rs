@@ -32,11 +32,17 @@ pub fn next(known: Method, tried: &[(Method, &Finding)]) -> Option<Method> {
     }
     let Finding::Failed(_, hope) = finding else { return None };
     let could_help = |method: &Method| {
-        let needs_scripts = |(tried, finding): &(Method, &Finding)| {
-            tried.identity == method.identity && matches!(finding, Finding::Failed(_, hope) if hope.scripts)
-        };
         let is_new = tried.iter().all(|(tried, _)| tried != method);
-        is_new && if method.browser { tried.iter().any(needs_scripts) } else { hope.other_identity }
+        let needs_scripts = tried.iter().any(|(tried, finding)| {
+            tried.identity == method.identity && matches!(finding, Finding::Failed(_, hope) if hope.scripts)
+        });
+        is_new
+            && match (last.browser, method.browser) {
+                (_, false) => hope.other_identity,
+                // What one identity fetched says nothing about the check that the other met.
+                (false, true) => needs_scripts,
+                (true, true) => needs_scripts && hope.other_identity,
+            }
     };
     let other = match last.identity {
         Identity::Chrome => Identity::Katik,
@@ -114,7 +120,7 @@ mod tests {
         let check_that_never_clears = failed(Reason::Check, true, false);
         let short = Finding::Readable { paywall: false, scripts: true };
 
-        let cases: [(&str, &[&Finding], &[Method], Method); 13] = [
+        let cases: [(&str, &[&Finding], &[Method], Method); 14] = [
             ("the page arrives at once", &[&readable], &[CHROME], CHROME),
             ("scripts may add to a short page", &[&short, &readable], &[CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS),
             ("a short page is better than none", &[&short, &refused], &[CHROME, CHROME_SCRIPTS], CHROME),
@@ -132,6 +138,12 @@ mod tests {
             (
                 "a check may clear, but the other identity is cheaper to try",
                 &[&anubis, &refused, &readable],
+                &[CHROME, KATIK, CHROME_SCRIPTS],
+                CHROME_SCRIPTS,
+            ),
+            (
+                "whoever passes the check, the site wants an account",
+                &[&anubis, &anubis, &login],
                 &[CHROME, KATIK, CHROME_SCRIPTS],
                 CHROME_SCRIPTS,
             ),
