@@ -193,7 +193,8 @@ impl View {
             self.words.push("The download didn't finish, so the text stops there.".into());
         }
         if original.ran_scripts {
-            self.words.push("Scripts changed this page after it loaded. auto shows the result.".into());
+            let result = if self.saved.failure.is_none() { " auto shows the result." } else { "" };
+            self.words.push(format!("Scripts changed this page after it loaded.{result}"));
         }
         let (file, content_type) = (original.file.clone(), original.content_type.clone());
         let text = move || {

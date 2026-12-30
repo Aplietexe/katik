@@ -73,6 +73,9 @@ def test_a_login_that_replaces_the_page(web: Web, katik: Katik, text: str) -> No
     assert "Log in to continue" in page.rendered.read_text()
     assert page.saved
     assert page.saved.read_text() == sent
+    raw = katik.open(page.reference, format="raw")
+    assert raw.text == sent
+    assert raw.notes == ["Scripts changed this page after it loaded."]
 
 
 PASS = "techaro.lol-anubis-auth"

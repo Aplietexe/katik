@@ -178,7 +178,7 @@ class Katik:
 
     def ran_scripts(self, page: Entry) -> bool:
         notes = self.open(page.reference, format="raw", max_lines=1).notes if page.reference else []
-        return "Scripts changed this page after it loaded. auto shows the result." in notes
+        return any(note.startswith("Scripts changed this page after it loaded.") for note in notes)
 
     def leave(self, seconds: float = 5) -> None:
         assert self.process.stdin
