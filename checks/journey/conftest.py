@@ -40,8 +40,8 @@ def start(web: Web, home: Path) -> Iterator[Callable[..., Katik]]:
     """Starts sessions of the program that share a home directory."""
     sessions: list[Katik] = []
 
-    def start(**environment: str) -> Katik:
-        sessions.append(Katik(home, **environment))
+    def start(*options: str, **environment: str) -> Katik:
+        sessions.append(Katik(home, *options, **environment))
         return sessions[-1]
 
     yield start

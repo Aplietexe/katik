@@ -64,7 +64,7 @@ def test_private_addresses(web: Web, katik: Katik) -> None:
         assert "The gauge read 41 metres." in katik.open(url).text
     for url, entry in blocked.items():
         assert entry.blocked, f"{url} should be a safety error."
-        host = urls[url].split("/")[2]
+        host = urls[url].split("/")[2].strip("[]")
         assert host in entry.blocked or url in {"http://2130706433/", "http://[::ffff:127.0.0.1]/"}
         assert not entry.failure
         assert not entry.reference

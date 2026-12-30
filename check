@@ -7,6 +7,14 @@
 set -eu
 cd "$(dirname "$0")"
 python() { uv run --quiet --project checks "$@"; }
+# Lays out the program the way `katik setup` does.
+install() {
+    cargo build --quiet --release
+    export KATIK_VERSIONS="$PWD/target/installed/versions"
+    mkdir -p "$KATIK_VERSIONS/0.1.0"
+    cp target/release/katik "$KATIK_VERSIONS/0.1.0/"
+    cp -u "$(command -v lightpanda)" "$KATIK_VERSIONS/0.1.0/"
+}
 case "${1-}" in
 "")
     cargo fmt --check
@@ -16,14 +24,14 @@ case "${1-}" in
     wait $!
     ;;
 journey)
-    cargo build --quiet --release
-    versions=$PWD/target/installed/versions
-    mkdir -p "$versions/0.1.0"
-    cp target/release/katik "$versions/0.1.0/"
-    cp -u "$(command -v lightpanda)" "$versions/0.1.0/"
-    export KATIK_VERSIONS="$versions"
+    install
     shift
     python pytest -p no:cacheprovider --tx "8*popen//python=$PWD/checks/inside" --dist worksteal checks/journey "$@"
+    ;;
+pages)
+    install
+    shift
+    python checks/inside checks/pages.py "$@"
     ;;
 chrome)
     cargo build --quiet --package katik-net --example send --example render
@@ -33,10 +41,6 @@ reach)
     # The user whose requests go through the owner's connection can't build. `./check journey` leaves the program ready.
     shift
     checks/.venv/bin/python checks/reach.py "$@"
-    ;;
-pages)
-    echo "Not built yet: $1" >&2
-    exit 1
     ;;
 *)
     sed -n 's/^# //p' "$0" >&2

@@ -138,13 +138,17 @@ type Responder = Answer | Cut | Callable[[Request], Answer | Cut]
 
 
 class Web:
-    """Sites by URL: `web["https://river.example.org/a"] = answer("...")`. Other addresses of a known host give 404."""
+    """Sites by URL: `web["https://river.example.org/a"] = answer("...")`."""
 
     def __init__(self) -> None:
         self.requests: list[Request] = []
         self.connections: list[Connection] = []
         self.names: dict[str, Sequence[str] | Callable[[], Sequence[str]]] = {}
         self.distrusted: set[str] = set()
+        # For other addresses of these hosts.
+        self.missing: Answer | Cut = answer(
+            "<title>Not found</title><h1>Not found</h1><p>There is no such page here.</p>", 404
+        )
         self._pages: dict[str, Responder] = {}
         self._numbers = count(1)
         self._change = threading.Condition()
@@ -257,9 +261,7 @@ class Web:
         with self._change:
             self.requests.append(request)
             self._change.notify_all()
-        page = self._pages.get(request.url) or self._pages.get(request.url.partition("?")[0])
-        if page is None:
-            page = answer("<title>Not found</title><h1>Not found</h1><p>There is no such page here.</p>", 404)
+        page = self._pages.get(request.url) or self._pages.get(request.url.partition("?")[0], self.missing)
         return page if isinstance(page, Answer | Cut) else page(request)
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
