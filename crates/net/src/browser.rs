@@ -28,10 +28,8 @@ use tokio::{
 };
 use url::Url;
 
-/// How many pages run at once.
 const PAGES: usize = 4;
 
-/// Runs each page in a process of its own, which starts in a few milliseconds.
 #[derive(Debug)]
 pub struct Browser {
     program: PathBuf,
@@ -85,7 +83,6 @@ impl Browser {
                     break;
                 }
             }
-            // The page notices that the browser is gone.
             pending::<Infallible>().await
         };
         let visit = Visit { http, who, cookies, until, enough };
@@ -96,7 +93,6 @@ impl Browser {
     }
 }
 
-/// What the page's scripts see of the identity that makes the requests.
 fn identity(who: Identity) -> Value {
     if who == Identity::Katik {
         let version = katik::USER_AGENT.trim_start_matches("Katik/");

@@ -1,5 +1,3 @@
-//! `web_find`.
-
 use crate::{
     open::write_all,
     providers::{Providers, explain},
@@ -22,10 +20,8 @@ use tokio::{task::spawn_blocking, time::Instant};
 
 /// The most characters of a source that a model gets. OpenAI charges twice as much per token for a longer input.
 const INPUT: usize = 800_000;
-/// Room for the line about passages that didn't fit.
 const SHOWING: usize = 60;
 
-/// One reply per source, in their order.
 pub async fn find(args: &Find, session: &Session, providers: &Providers, until: Instant) -> Vec<Reply> {
     let views = join_all(args.sources.iter().map(async |source| {
         let source = source.as_ref().map_err(mistake)?;
@@ -37,7 +33,6 @@ pub async fn find(args: &Find, session: &Session, providers: &Providers, until: 
     aside(move || write_all(&views, View::write)).await
 }
 
-/// Keeps long work from holding up other calls. A panic goes on to whoever waits.
 async fn aside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     spawn_blocking(work).await.unwrap_or_else(|e| resume_unwind(e.into_panic()))
 }
@@ -47,7 +42,6 @@ enum Found {
     Answer { lines: Result<Vec<RangeInclusive<usize>>, Problem>, omitted: Vec<RangeInclusive<usize>> },
 }
 
-/// None without a text to search.
 async fn look(saved: Arc<Saved>, what: &What, providers: &Providers, until: Instant) -> Option<Found> {
     let question = match what {
         What::Patterns(patterns) => {
@@ -84,7 +78,6 @@ impl View {
         if text.total() == 0 {
             return reply;
         }
-        // A result starts with its number, title and address.
         let heading = if self.saved.copy.kind == Kind::Search { 3 } else { 1 };
         let left = |reply: &Reply| room.saturating_sub(reply.len() + SHOWING);
         let passages = match found {
@@ -107,11 +100,9 @@ impl View {
         reply
     }
 
-    /// What callers must know about the text before they trust a count.
     fn warning(&self) -> Option<&str> {
         let failed = self.saved.failure.is_some();
         match &self.saved.text {
-            // The heading explains a failed visit.
             Err(problem) => (!failed).then_some(problem.as_str()),
             Ok(text) if text.total() == 0 => Some("There is no text."),
             Ok(_) if failed => Some("Only the free preview was searched."),
@@ -182,7 +173,6 @@ mod tests {
         view.found = view.saved.text.as_ref().ok().map(|text| Found::Matches(Matches::new(text, &patterns)));
     }
 
-    /// What follows the path of the file.
     fn passages(reply: Reply) -> String {
         let text = reply.into_text();
         text.split_once("Saved ").and_then(|(_, rest)| rest.split_once('\n')).expect("a saved file").1.to_owned()

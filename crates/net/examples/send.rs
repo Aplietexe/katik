@@ -1,6 +1,4 @@
 //! Sends requests, for checks that watch what a site sees.
-//!
-//! Reads one JSON object per line, sends all of them at once and writes a line with each result, in the same order.
 
 use katik_core::{judge::Silence, route::Identity};
 use katik_net::{

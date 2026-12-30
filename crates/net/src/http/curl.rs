@@ -1,5 +1,3 @@
-//! The part of libcurl's C API that Katik uses, behind safe types.
-
 use super::{Request, chrome::sends_body, header};
 use crate::policy::is_public;
 use katik_core::judge::Headers;
@@ -111,20 +109,16 @@ unsafe extern "C" {
     fn curl_multi_info_read(multi: Handle, left: *mut c_int) -> *mut Message;
 }
 
-/// What a transfer has received.
 #[derive(Default)]
 pub struct Incoming {
     pub status: u16,
     pub headers: Headers,
-    /// The final headers are complete.
     pub begun: bool,
     pub http1: bool,
     pub body: Vec<u8>,
-    /// The body went over `MAX_BODY`.
     pub too_long: bool,
 }
 
-/// One request. Owns everything that curl points to.
 #[derive(Debug)]
 pub struct Transfer {
     easy: Handle,
@@ -154,7 +148,6 @@ impl Transfer {
         }
         let mut transfer = Self { easy, lists: Vec::new(), incoming: Box::into_raw(Box::default()) };
         // SAFETY: the handle is live and the name ends with a zero byte.
-        // After an unknown name the request would go out with curl's own signature.
         check(unsafe { curl_easy_impersonate(easy, PROFILE.as_ptr(), 0) }, "the browser's profile")?;
         transfer.text(URL, &c_string(request.url.as_str())?)?;
         transfer.text(PROTOCOLS, c"http,https")?;
@@ -253,7 +246,6 @@ impl Transfer {
         check(result, "a list")
     }
 
-    /// The other side broke the connection off, instead of closing it.
     pub fn reset(&self) -> bool {
         let mut error: c_long = 0;
         // SAFETY: the handle is live, and curl writes this value as a long. It stays zero on failure.
@@ -262,7 +254,6 @@ impl Transfer {
         error.is_ok_and(|error| error.kind() == io::ErrorKind::ConnectionReset)
     }
 
-    /// What arrived. The transfer has ended.
     pub fn take(self) -> Incoming {
         // SAFETY: the transfer is no longer part of a `Multi`, so no callback uses `incoming`.
         std::mem::take(unsafe { &mut *self.incoming })
@@ -302,7 +293,6 @@ impl Drop for List {
     }
 }
 
-/// Runs transfers side by side on the thread that owns it. Each has a tag of the caller's.
 pub struct Multi<T> {
     raw: Arc<Raw>,
     running: Vec<(Transfer, T)>,
@@ -361,14 +351,12 @@ impl<T> Multi<T> {
         }
     }
 
-    /// Stops the transfers whose tag doesn't pass.
     pub fn retain(&mut self, keep: impl Fn(&T) -> bool) {
         while let Some(at) = self.running.iter().position(|(_, tag)| !keep(tag)) {
             self.remove(at);
         }
     }
 
-    /// Does what can be done without waiting. Returns the transfers that ended, with curl's result.
     pub fn work(&mut self) -> Result<Vec<(Transfer, T, c_int)>, String> {
         let (mut running, mut left) = (0, 0);
         // SAFETY: the handle is live and belongs to this thread.
@@ -387,7 +375,6 @@ impl<T> Multi<T> {
         }
     }
 
-    /// Waits for something to do or for a `Waker`.
     pub fn wait(&self) -> Result<(), String> {
         // SAFETY: the handle is live and belongs to this thread. curl shortens the wait to its own next timer.
         check(unsafe { curl_multi_poll(self.raw.0, ptr::null_mut(), 0, c_int::MAX, ptr::null_mut()) }, "to wait")

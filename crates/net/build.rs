@@ -1,5 +1,3 @@
-//! Fetches libcurl-impersonate and tells the linker about it.
-
 use sha2::{Digest, Sha256};
 use std::{
     env,
@@ -27,7 +25,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
         _ => return Err(format!("Katik builds for x86-64 Linux and Apple silicon, not for {target}.").into()),
     };
-    // Outside target/, so that `cargo clean` and new checkouts don't cost another download.
     let folder = cache()?.join(format!("curl-impersonate-{VERSION}-{build}"));
     if !folder.join(LIBRARY).exists() {
         let archive = format!("{RELEASES}/v{VERSION}/libcurl-impersonate-v{VERSION}.{build}.tar.gz");
@@ -69,7 +66,6 @@ fn cache() -> Result<PathBuf, Box<dyn Error>> {
     Ok(base.join("katik-build"))
 }
 
-/// Puts the library into `folder` in one step, so that builds running at the same time never see half of it.
 fn download(archive: &str, sha256: &str, folder: &Path) -> Result<(), Box<dyn Error>> {
     let work = folder.with_extension(std::process::id().to_string());
     fs::create_dir_all(&work)?;
@@ -86,7 +82,6 @@ fn download(archive: &str, sha256: &str, folder: &Path) -> Result<(), Box<dyn Er
     Ok(())
 }
 
-/// Returns what the command printed.
 fn run(command: &mut Command) -> Result<String, Box<dyn Error>> {
     let done = command.stderr(Stdio::inherit()).output().map_err(|e| format!("{command:?} didn't start: {e}"))?;
     if !done.status.success() {

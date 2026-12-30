@@ -10,7 +10,6 @@ use std::{
 };
 use url::{Host, Url};
 
-/// In the order they were first set.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Cookies(Vec<Cookie>);
 
@@ -38,7 +37,6 @@ enum SameSite {
 }
 
 impl Cookies {
-    /// The `Cookie` header for a document.
     pub fn header(&self, url: &Url) -> Option<String> {
         let host = url.host_str()?;
         let fits = |cookie: &&Cookie| {
@@ -57,7 +55,6 @@ impl Cookies {
         (!cookies.is_empty()).then(|| cookies.into_iter().map(text).collect::<Vec<_>>().join("; "))
     }
 
-    /// Takes in the `Set-Cookie` headers of a response.
     pub fn store(&mut self, url: &Url, headers: &Headers) {
         for (_, text) in headers.0.iter().filter(|(name, _)| name == "set-cookie") {
             if let Some(cookie) = Cookie::parse(text, url) {
@@ -66,7 +63,6 @@ impl Cookies {
         }
     }
 
-    /// The cookies that a host gets, changed so that no other host gets them.
     pub fn only_for(&self, host: &str) -> Self {
         let own = |cookie: &Cookie| Cookie { domain: host.into(), ..cookie.clone() };
         Self(self.0.iter().filter(|cookie| cookie.goes_to(host)).map(own).collect())
@@ -80,7 +76,6 @@ impl Cookies {
         self.0.iter()
     }
 
-    /// None if the browser's answer isn't a list of cookies.
     pub(crate) fn from_browser(list: Value) -> Option<Self> {
         let mut cookies: Self = serde_json::from_value(list).ok()?;
         for cookie in &mut cookies.0 {
@@ -89,7 +84,6 @@ impl Cookies {
         Some(cookies)
     }
 
-    /// Adds a cookie or replaces the one with the same name, domain and path.
     fn put(&mut self, cookie: Cookie) {
         let is_same =
             |old: &&mut Cookie| old.name == cookie.name && old.domain == cookie.domain && old.path == cookie.path;
@@ -108,7 +102,6 @@ impl Cookie {
         }
     }
 
-    /// None if a browser would ignore the cookie.
     fn parse(text: &str, url: &Url) -> Option<Self> {
         if text.contains(|c: char| c.is_control() && c != '\t') {
             return None;
@@ -165,7 +158,6 @@ impl Cookie {
     }
 }
 
-/// Whether two addresses belong to the same site: the same scheme and the same registrable domain.
 pub(crate) fn same_site(one: &Url, other: &Url) -> bool {
     let site = |url: &Url| url.domain().and_then(psl::domain_str).or(url.host_str()).map(str::to_owned);
     one.scheme() == other.scheme() && site(one) == site(other)
@@ -175,9 +167,7 @@ fn is_below(host: &str, domain: &str) -> bool {
     host.strip_suffix(domain).is_some_and(|rest| rest.ends_with('.')) && host.parse::<std::net::IpAddr>().is_err()
 }
 
-/// A domain under which anyone can get a name, such as `co.uk` or `github.io`.
 fn is_public_suffix(domain: &str) -> bool {
-    // A dot at the end changes nothing about who can get a name.
     let domain = domain.trim_end_matches('.');
     psl::suffix_str(domain) == Some(domain)
 }
@@ -186,12 +176,11 @@ fn covers(folder: &str, path: &str) -> bool {
     path.strip_prefix(folder).is_some_and(|rest| rest.is_empty() || folder.ends_with('/') || rest.starts_with('/'))
 }
 
-/// Seconds since 1970.
 fn now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64()
 }
 
-/// Reads the many ways in which sites write a date, by the algorithm of RFC 6265. Also in seconds since 1970.
+/// Reads the many ways in which sites write a date, by the algorithm of RFC 6265.
 fn date(text: &str) -> Option<f64> {
     const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
     let (mut time, mut day, mut month, mut year) = (None, None, None, None);
@@ -215,7 +204,6 @@ fn date(text: &str) -> Option<f64> {
     let (hour, minute, second) = time?;
     let date = civil::DateTime::new(year?, month?, day?, hour, minute, second, 0).ok()?;
     let since = date.duration_since(civil::date(1970, 1, 1).into());
-    // Anything earlier is over just the same.
     Some(since.as_secs_f64().max(0.0))
 }
 
@@ -261,7 +249,6 @@ mod tests {
         assert_eq!(sent(&jar, "https://m.www.shop.co.uk/a/b/"), "all=2");
         assert_eq!(sent(&jar, "https://notshop.co.uk/"), "");
 
-        // Anyone can get a name under github.io, so its cookies stay with the host that is one.
         let mut jar = Cookies::default();
         set(&mut jar, "https://someone.github.io/", &["x=1; Domain=github.io", "y=2; Domain=someone.github.io"]);
         assert_eq!(sent(&jar, "https://someone.github.io/"), "y=2");
@@ -290,7 +277,6 @@ mod tests {
 
     #[test]
     fn dates_are_read_in_every_common_form() {
-        // Seconds from `date --date='2026-10-21 07:28:00 UTC' +%s`.
         for text in [
             "Wed, 21 Oct 2026 07:28:00 GMT",
             "Wed, 21-Oct-2026 07:28:00 GMT",

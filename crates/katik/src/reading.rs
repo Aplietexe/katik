@@ -1,5 +1,3 @@
-//! Reads a response once, for the decision about it and for the caller.
-
 use katik_core::{
     judge::{Arrival, Body, Finding, Hope, judge},
     listing::{Listing, Remote},
@@ -25,14 +23,12 @@ pub struct Reading {
     pub notes: Vec<String>,
 }
 
-/// How a document was reached.
 pub struct Request<'a> {
     pub url: &'a Url,
     /// The caller wants the file itself, so that line numbers stay those of the file.
     pub source_file: bool,
 }
 
-/// `rendered` is the same document after its scripts ran.
 pub fn read(request: &Request<'_>, document: &Document, rendered: Option<&Rendered>) -> (Finding, Reading) {
     // The readers meet whatever sites send, and the original is worth saving even if one of them breaks on it.
     catch_unwind(AssertUnwindSafe(|| read_all(request, document, rendered))).unwrap_or_else(|_| {
@@ -43,7 +39,6 @@ pub fn read(request: &Request<'_>, document: &Document, rendered: Option<&Render
     })
 }
 
-/// If the visit failed, callers hear why instead.
 const NOTHING: &str = "This file has no text to search.";
 
 fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Rendered>) -> (Finding, Reading) {
@@ -107,7 +102,6 @@ fn read_all(request: &Request<'_>, document: &Document, rendered: Option<&Render
     (finding, Reading { kind, title, text, notes })
 }
 
-/// Whether the document holds the content or a free preview of it.
 fn has_text(finding: &Finding) -> bool {
     match finding {
         Finding::Readable { .. } => true,
@@ -116,7 +110,6 @@ fn has_text(finding: &Finding) -> bool {
     }
 }
 
-/// The text of a PDF by page.
 pub fn pages(pdf: &Pdf) -> Listing {
     let mut listing = Listing::default();
     for (number, page) in (1..).zip(&pdf.pages) {

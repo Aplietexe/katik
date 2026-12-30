@@ -1,5 +1,3 @@
-//! One MCP session: its saved copies and its downloads in progress.
-
 use crate::{
     lock,
     saved::{Saved, explain},
@@ -26,10 +24,8 @@ use tokio::time::Instant;
 use tokio_util::task::AbortOnDropHandle;
 use url::Url;
 
-/// How long a download may use the network. What's left of a call's 25 seconds is for reading the page and answering.
 const DOWNLOAD: Duration = Duration::from_millis(23_500);
 
-/// How many bytes of saved files a session keeps.
 const SAVED: u64 = 256 << 20;
 
 #[derive(Debug)]
@@ -39,11 +35,9 @@ pub struct Session {
     started: Instant,
 }
 
-/// A source that has a saved copy.
 #[derive(Debug)]
 pub struct Opened {
     pub saved: Arc<Saved>,
-    /// Where the caller asked to start.
     pub place: Place,
     /// The copy was here before this call, and the caller named it by URL.
     pub reused: bool,
@@ -59,7 +53,6 @@ struct Shelf {
     downloads: HashMap<CopyId, WeakShared<Visit>>,
 }
 
-/// A complete reply about a source that can't be opened as asked.
 pub fn mistake(words: impl std::fmt::Display) -> Reply {
     let mut reply = Reply::default();
     reply.say(format_args!("Error: {words}"));
@@ -108,7 +101,6 @@ impl Session {
         let saved = match tokio::time::timeout_at(until, download).await {
             Ok(Some(visited)) => visited?,
             Ok(None) => return failed(Failure::Katik("An unexpected error stopped this visit.".into())),
-            // A download stops using the network before any of its callers runs out of time.
             Err(_) => {
                 let problem = "Time ran out while Katik was reading the response.";
                 return failed(visit::timeout(Stage::Document, problem));
@@ -117,7 +109,6 @@ impl Session {
         Ok(Opened { place: visit::line(address.url(), &saved), saved, reused })
     }
 
-    /// Also tells whether the copy was here already.
     fn download(&self, url: &Url, refresh: bool) -> (Download, bool) {
         let mut shelf = lock(&self.shelf);
         loop {
@@ -129,7 +120,6 @@ impl Session {
                 }
                 Answer::Join(copy) => match shelf.downloads.get(&copy).and_then(WeakShared::upgrade) {
                     Some(download) => return (download, false),
-                    // Its last caller left, so it will never finish.
                     None => shelf.library.abandon(copy),
                 },
                 Answer::Start(copy) => {
@@ -158,7 +148,6 @@ impl Session {
         AbortOnDropHandle::new(task).map(Result::ok).boxed().shared()
     }
 
-    /// `results` holds the URL of each result in the listing.
     pub fn save_search(&self, listing: Listing, results: Vec<Address>) -> Result<Arc<Saved>, String> {
         let copy = lock(&self.shelf).library.number(Kind::Search);
         let files = self.visitor.files(copy);
@@ -181,7 +170,6 @@ impl Session {
         Ok(saved)
     }
 
-    /// Makes room for a file that was added to a copy.
     pub fn grow(&self, copy: CopyId) {
         lock(&self.shelf).library.grow(copy);
     }

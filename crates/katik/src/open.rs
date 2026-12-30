@@ -1,5 +1,3 @@
-//! `web_open`.
-
 use crate::{
     saved::{Original, Saved, grouped},
     session::{Opened, Session, mistake},
@@ -25,7 +23,6 @@ use tokio::{
     time::Instant,
 };
 
-/// How much text one reply holds, all its blocks together.
 pub const ROOM: usize = 32 * 1024;
 
 pub struct Answer {
@@ -33,7 +30,6 @@ pub struct Answer {
     pub image: Option<Image>,
 }
 
-/// One answer per source, in their order.
 pub async fn open(session: &Session, args: &Open, until: Instant) -> Vec<Answer> {
     let views = join_all(args.sources.iter().map(|source| prepare(session, source, args, until))).await;
     let texts = write_all(&views, |view, room| view.write(args.max_lines, room));
@@ -41,7 +37,6 @@ pub async fn open(session: &Session, args: &Open, until: Instant) -> Vec<Answer>
     views.into_iter().zip(texts).map(|(view, text)| Answer { text, image: image(view) }).collect()
 }
 
-/// Writes views so that all of them fit in one reply.
 pub fn write_all<V>(views: &[Result<V, Reply>], write: impl Fn(&V, usize) -> Reply) -> Vec<Reply> {
     let whole = |view: &Result<V, Reply>| view.as_ref().map_or_else(Reply::clone, |view| write(view, ROOM));
     let whole: Vec<Reply> = views.iter().map(whole).collect();
@@ -53,7 +48,6 @@ pub fn write_all<V>(views: &[Result<V, Reply>], write: impl Fn(&V, usize) -> Rep
     views.iter().zip(whole).zip(share(&needs, ROOM)).map(fit).collect()
 }
 
-/// Splits `room` so that whoever needs less than an equal part gets it all, and the rest share what is left.
 fn share(needs: &[usize], room: usize) -> Vec<usize> {
     let mut order: Vec<usize> = (0..needs.len()).collect();
     order.sort_by_key(|at| needs[*at]);
@@ -66,18 +60,13 @@ fn share(needs: &[usize], room: usize) -> Vec<usize> {
     shares
 }
 
-/// What a source shows, before it's known how much of it fits.
 struct View {
     saved: Arc<Saved>,
     reused: bool,
-    /// Katik's words after the heading.
     words: Vec<String>,
-    /// The original in place of the `auto` text.
     raw: Option<Listing>,
-    /// The first line to show. None if there are none.
     from: Option<usize>,
     image: Option<Image>,
-    /// What this reply shows, on disk.
     file: PathBuf,
 }
 
@@ -95,7 +84,6 @@ async fn prepare(
         (Format::Auto, _) => view.auto(place).await,
         (_, None) => Err(mistake("A saved search opens only with format auto.")),
         (Format::Raw, Some(original)) => {
-            // The caller looks behind a block that Katik reported.
             if let Some(Failure::Site { reason, .. }) = &saved.failure
                 && denies(*reason)
             {
@@ -195,7 +183,6 @@ impl View {
         let ending = format!("p{page}.png");
         let file = saved.files.path(&ending);
         let drawing = async {
-            // Drawing can take seconds, so a page that was drawn before is shown again.
             let png = match block_in_place(|| fs::read(&file)) {
                 Ok(png) => png,
                 Err(_) => {
@@ -222,7 +209,6 @@ impl View {
         Ok(self)
     }
 
-    /// Shows the text from `place` on.
     fn start(mut self, place: Place) -> Result<Self, Reply> {
         let Some(text) = self.text() else { return Ok(self) };
         let total = text.total();
@@ -291,7 +277,6 @@ fn no_line(line: NonZeroUsize, text: &Listing) -> Reply {
     mistake(format_args!("There is no line {line}. The text has {}.", text.total()))
 }
 
-/// Room for the range of lines and for what follows the last one.
 const AROUND: usize = 200;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -301,19 +286,16 @@ struct Fit {
     cut: Option<usize>,
 }
 
-/// Which lines fit in `room` bytes, starting with `from`. Always at least the start of one.
 fn fit(text: &Listing, from: usize, most: usize, room: usize) -> Fit {
     let mut left = room;
     let end = from.saturating_add(most - 1).min(text.total());
     for number in from..=end {
         let (Some(Line::Site(line)) | Some(Line::Katik(line))) = text.line(number) else { break };
-        // The number, the mark and the line break.
         let around = number.to_string().len() + 2;
         if around + line.len() <= left {
             left -= around + line.len();
             continue;
         }
-        // A line that fits on the next page waits for it. One that never fits whole is cut, unless little room is left.
         let too_long = around + line.len() > room;
         if number == from || (too_long && left > room / 2) {
             return Fit { last: number, cut: Some(left.saturating_sub(around)) };
@@ -328,7 +310,6 @@ fn read(original: &Original) -> Result<Vec<u8>, String> {
     sent.map_err(|e| format!("Katik couldn't read the saved file: {}.", e.kind()))
 }
 
-/// Makes an image small enough for the caller. A decoder that breaks on the file costs the caller only the image.
 async fn shrink(file: Vec<u8>, doing: &str) -> Result<Image, String> {
     let fitted = spawn_blocking(move || image::fit(&file)).await;
     fitted.unwrap_or_else(|_| Err(format!("An unexpected error stopped Katik while it {doing}.")))
@@ -350,14 +331,12 @@ mod tests {
 
     #[test]
     fn long_lines_are_cut_only_when_they_can_never_fit() {
-        // Each line takes its length, a digit, a mark and a line break.
         let text = listing(&[7, 7, 500, 7]);
         assert_eq!(fit(&text, 1, 9, 20), Fit { last: 2, cut: None });
         assert_eq!(fit(&text, 1, 1, 20), Fit { last: 1, cut: None });
         assert_eq!(fit(&text, 1, 9, 100), Fit { last: 3, cut: Some(77) });
         assert_eq!(fit(&text, 3, 9, 100), Fit { last: 3, cut: Some(97) });
         assert_eq!(fit(&text, 4, 9, 100), Fit { last: 4, cut: None });
-        // Nearly all room is gone, so the long line starts the next reply.
         assert_eq!(fit(&text, 1, 9, 30), Fit { last: 2, cut: None });
         assert_eq!(fit(&listing(&[60, 60]), 1, 9, 100), Fit { last: 1, cut: None });
     }
@@ -390,7 +369,6 @@ mod tests {
             prop_assert!(given <= room);
             let short: Vec<usize> = (0..needs.len()).filter(|at| shares[*at] < needs[*at]).collect();
             prop_assert!(short.is_empty() || given + needs.len() > room, "room is left while someone lacks it");
-            // Nobody who lacks room got clearly less than another source.
             for at in short {
                 prop_assert!(shares.iter().all(|other| *other <= shares[at] + 1));
             }

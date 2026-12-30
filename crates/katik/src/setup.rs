@@ -1,6 +1,3 @@
-//! `katik setup`: installs the running program for this user and registers it with the clients. Every step looks at
-//! what is there and changes only what's missing, so repeating it is safe.
-
 use crate::{clients, doctor, paths};
 use katik_core::{
     judge::{End, Silence},
@@ -24,7 +21,6 @@ use std::{
 use tokio::time::Instant;
 use url::Url;
 
-/// Lightpanda 1.0.11 for this computer: the file's name and SHA-256 in its release on GitHub.
 const BROWSER: (&str, &str) = if cfg!(target_os = "macos") {
     ("lightpanda-aarch64-macos", "0abcfce928daa82d7ff7235351abc5b3f4fe906f5ce7a87d3765cced1e01ca53")
 } else {
@@ -82,16 +78,13 @@ pub fn run() -> ExitCode {
     if complete { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
-/// Puts this program and Lightpanda in a directory of their own and points `~/.local/bin/katik` there.
 fn install() -> Result<PathBuf, String> {
     let program =
         env::current_exe().and_then(fs::read).map_err(|e| format!("Katik can't read its own program: {e}."))?;
-    // Two builds of the same version can differ, and a session may be using the other one.
     let version = format!("{}-{}", env!("CARGO_PKG_VERSION"), &sha256(&program)[..8]);
     let directory = versions()?.join(&version);
     let cannot_write = |e: io::Error| format!("Katik can't write to {}: {e}.", directory.display());
     paths::make_private(&directory).map_err(cannot_write)?;
-    // Another setup that runs at the same time must not take it for an old version.
     let _in_use = paths::hold(&directory).map_err(cannot_write)?;
     place(&directory.join("lightpanda"), &browser()?).map_err(cannot_write)?;
     place(&directory.join("katik"), &program).map_err(cannot_write)?;
@@ -117,7 +110,6 @@ fn versions() -> Result<PathBuf, String> {
     Ok(paths::data()?.join("versions"))
 }
 
-/// Lightpanda from an installed version, or else from GitHub.
 fn browser() -> Result<Vec<u8>, String> {
     let (name, hash) = BROWSER;
     let installed = fs::read_dir(versions()?).into_iter().flatten().flatten();
@@ -159,7 +151,6 @@ fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Puts a complete program in place, unless it's there already.
 fn place(file: &Path, program: &[u8]) -> io::Result<()> {
     if fs::read(file).is_ok_and(|present| present == program) {
         return Ok(());
@@ -191,7 +182,6 @@ fn install_poppler() -> Result<(), String> {
     })
 }
 
-/// Creates a file for the keys that only the owner can read.
 fn offer_keys_file() -> Result<(), String> {
     let path = paths::keys()?;
     let create = || {
@@ -206,7 +196,6 @@ fn offer_keys_file() -> Result<(), String> {
     }
 }
 
-/// Removes every version except those in use and the one that `command` links to.
 fn remove_unused(versions: &Path, command: &Path) -> io::Result<()> {
     let current = command.canonicalize()?;
     for version in fs::read_dir(versions.canonicalize()?)? {

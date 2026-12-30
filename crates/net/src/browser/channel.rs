@@ -1,11 +1,8 @@
-//! Commands to the browser, and what it says.
-
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
-/// Sends commands without waiting, so that the page's events are read at any time.
 #[derive(Debug)]
 pub struct Commands {
     queue: mpsc::UnboundedSender<Message>,
@@ -18,19 +15,16 @@ impl Commands {
         Self { queue, session: None, last: 0 }
     }
 
-    /// Commands go to this page from now on.
     pub fn attach(&mut self, session: String) {
         self.session = Some(session);
     }
 
-    /// Returns the number that the reply will have.
     pub fn send(&mut self, method: &str, parameters: Value) -> u32 {
         self.last += 1;
         let mut command = json!({ "id": self.last, "method": method, "params": parameters });
         if let Some(session) = &self.session {
             command["sessionId"] = json!(session);
         }
-        // Fails only once the connection is gone, which its reader notices.
         let _ = self.queue.send(Message::text(command.to_string()));
         self.last
     }
@@ -40,7 +34,6 @@ impl Commands {
 pub enum Said {
     /// None if the browser refused the command or the page left before it was done.
     Reply(u32, Option<Value>),
-    /// The page wants something and waits.
     Paused(Paused),
     Other,
 }
@@ -58,7 +51,6 @@ pub struct Paused {
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 pub enum Resource {
-    /// The page is about to become another one.
     Document,
     Script,
     /// `fetch`, `XMLHttpRequest` and `EventSource`. The browser loads nothing else.
@@ -69,7 +61,6 @@ pub enum Resource {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Wanted {
-    /// Without its fragment.
     pub url: String,
     #[serde(default)]
     pub url_fragment: String,

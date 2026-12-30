@@ -1,5 +1,3 @@
-//! What opened a URL or host before, shared by every session on this computer. Holds only keyed hashes of addresses.
-
 use crate::{lock, paths};
 use hmac::{Hmac, KeyInit, Mac};
 use katik_core::route::{Identity, Method, USUAL};
@@ -27,17 +25,14 @@ const TABLES: &str = "
     CREATE TABLE methods (place BLOB PRIMARY KEY, katik INTEGER, browser INTEGER, until INTEGER) WITHOUT ROWID;
     CREATE TABLE suspects (url TEXT, why TEXT, until INTEGER, PRIMARY KEY (url, why)) WITHOUT ROWID;";
 
-/// Losing them costs only speed, so a visit goes on without them if anything goes wrong.
 #[derive(Debug)]
 pub struct Notes {
     secret: [u8; 64],
-    /// Never waits for a writer.
     reader: Mutex<Connection>,
     writer: Mutex<Connection>,
 }
 
 impl Notes {
-    /// `directory` is `~/.local/share/katik`.
     pub fn open(directory: &Path) -> Result<Self, String> {
         let open = || -> Result<Self, Box<dyn Error>> {
             paths::make_private(directory)?;
@@ -64,7 +59,6 @@ impl Notes {
         open().map_err(|e| format!("Katik can't use its notes in {}: {e}.", directory.display()))
     }
 
-    /// The method for this URL, or else for its host.
     pub fn known(&self, url: &Url, now: SystemTime) -> Option<Method> {
         let db = lock(&self.reader);
         self.places(url).iter().find_map(|place| {
@@ -77,8 +71,7 @@ impl Notes {
         })
     }
 
-    /// Remembers what opened a page. The usual method clears what was remembered. Can wait for other sessions, so call
-    /// it where blocking is fine.
+    /// Can wait for other sessions, so call it where blocking is fine.
     pub fn learn(&self, url: &Url, method: Method, now: SystemTime) {
         let places = self.places(url);
         self.write(now, |db| {
@@ -96,16 +89,15 @@ impl Notes {
         });
     }
 
-    /// Keeps a URL for 30 days to investigate a possible mistake. Can wait, like `learn`.
+    /// Can wait, like `learn`.
     pub fn suspect(&self, url: &Url, why: &str, now: SystemTime) {
         self.write(now, |db| {
-            // Repeating it doesn't extend the 30 days.
             let new = (url.as_str(), why, seconds(now) + SUSPECT_LASTS);
             db.execute("INSERT OR IGNORE INTO suspects VALUES (?, ?, ?)", new).map(drop)
         });
     }
 
-    /// Deletes what has expired. Can wait, like `learn`.
+    /// Can wait, like `learn`.
     pub fn forget(&self, now: SystemTime) {
         self.write(now, |_| Ok(()));
     }
@@ -125,7 +117,6 @@ impl Notes {
         }
     }
 
-    /// Keyed hashes of the URL and of its host.
     fn places(&self, url: &Url) -> [[u8; 32]; 2] {
         [&url[..Position::AfterQuery], url.host_str().unwrap_or_default()].map(|text| {
             let hash = Hmac::<Sha256>::new(&self.secret.into()).chain_update(text);
@@ -134,7 +125,6 @@ impl Notes {
     }
 }
 
-/// Puts a complete file in place unless another process was faster.
 fn create_once(path: &Path, fill: impl FnOnce(&Path) -> Result<(), Box<dyn Error>>) -> Result<(), Box<dyn Error>> {
     if path.exists() {
         return Ok(());
@@ -174,13 +164,11 @@ mod tests {
         assert_eq!(other.known(&Url::parse("https://example.org/new")?, now), Some(KATIK));
         assert_eq!(other.known(&Url::parse("https://www.example.org/a?b=1")?, now), None);
 
-        // The URL's entry is gone after a day and the host's after 30.
         assert_eq!(other.known(&page, now + 23 * HOUR), Some(SCRIPTS));
         assert_eq!(other.known(&page, now + 25 * HOUR), Some(KATIK));
         assert_eq!(other.known(&page, now + 29 * 24 * HOUR), Some(KATIK));
         assert_eq!(other.known(&page, now + 31 * 24 * HOUR), None);
 
-        // Working again starts the 30 days anew.
         one.learn(&sibling, KATIK, now + 20 * 24 * HOUR);
         assert_eq!(other.known(&page, now + 31 * 24 * HOUR), Some(KATIK));
 

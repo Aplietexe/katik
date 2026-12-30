@@ -1,5 +1,3 @@
-//! Three MCP tools to search the web, open sources and find passages.
-
 mod clients;
 mod directory;
 mod doctor;
@@ -60,7 +58,6 @@ fn serve(windows: bool) -> Result<(), String> {
     let installed = paths::Installed::here()?;
     let shown = if windows { paths::Shown::windows()? } else { paths::Shown::here() };
     let notes = notes::Notes::open(&paths::data()?).inspect_err(|problem| eprintln!("katik: {problem}")).ok();
-    // Outlives everything that writes into it.
     let directory = directory::Directory::claim(&paths::sessions()?)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -77,7 +74,6 @@ fn serve(windows: bool) -> Result<(), String> {
     served
 }
 
-/// A panic while it was locked can't leave what a session shares in a state that matters to later calls.
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }

@@ -38,7 +38,6 @@ unsafe extern "C" {
 pub fn decompress(mut response: Response) -> Result<Response, NoResponse> {
     let names = response.headers.0.iter().filter(|(name, _)| name == "content-encoding");
     let names: Vec<_> = names.flat_map(|(_, names)| names.split(',')).map(|name| name.trim().to_lowercase()).collect();
-    // The one applied last is undone first.
     for name in names.iter().rev() {
         let encoding = match name.as_str() {
             "gzip" | "x-gzip" => GZIP,
@@ -60,13 +59,11 @@ pub fn decompress(mut response: Response) -> Result<Response, NoResponse> {
         }
     }
     if !names.is_empty() {
-        // Both describe the body as it was sent.
         response.headers.0.retain(|(name, _)| name != "content-encoding" && name != "content-length");
     }
     Ok(response)
 }
 
-/// What the body holds and whether that's all of it. None if it's over the limit.
 fn plain(encoding: c_int, body: &[u8]) -> Option<(Vec<u8>, bool)> {
     let mut plain = Vec::new();
     let mut whole = false;

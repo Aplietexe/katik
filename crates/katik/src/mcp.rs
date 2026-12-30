@@ -1,5 +1,3 @@
-//! The MCP server on standard input and output.
-
 use crate::{
     find,
     keys::Keys,
@@ -42,7 +40,6 @@ const OPEN: Duration = Duration::from_secs(25);
 const FIND: Duration = Duration::from_secs(25);
 const ASK: Duration = Duration::from_secs(50);
 
-/// What's left of a call's time to write the answer and send it.
 const DELIVERY: Duration = Duration::from_millis(500);
 
 struct Katik {
@@ -50,7 +47,6 @@ struct Katik {
     providers: Arc<Providers>,
 }
 
-/// Serves one client until its input ends or the system asks Katik to stop.
 pub async fn serve(session: Session, keys: Keys) -> Result<(), String> {
     let providers = Arc::new(Providers::new(&keys));
     let stop = CancellationToken::new();
@@ -72,7 +68,6 @@ pub async fn serve(session: Session, keys: Keys) -> Result<(), String> {
     }
 }
 
-/// Standard input that tells when it ends, so that calls nobody waits for stop at once.
 struct Input<R> {
     inner: R,
     ended: CancellationToken,
@@ -119,7 +114,6 @@ impl ServerHandler for Katik {
             "web_find" => Box::pin(find_in(arguments, session, providers, begun)),
             _ => return Err(ErrorData::invalid_params("Katik's tools are web_search, web_open and web_find.", None)),
         };
-        // Leaving this function drops the handle, which stops the call.
         let call = AbortOnDropHandle::new(tokio::spawn(call));
         let result = tokio::select! {
             () = context.ct.cancelled() => return Err(ErrorData::internal_error("The call was cancelled.", None)),
@@ -136,7 +130,6 @@ impl ServerHandler for Katik {
     }
 }
 
-/// `Err` rejects the whole call.
 type Content = Result<Vec<ContentBlock>, String>;
 
 async fn search_for(
@@ -211,7 +204,6 @@ const STRINGS: &str = "a list of strings";
 const INTEGER: &str = "an integer";
 const FORMAT: &str = "auto, raw or image";
 
-/// The arguments of a call, taken out one by one. An error is a sentence for the caller.
 struct Arguments {
     tool: std::borrow::Cow<'static, str>,
     given: JsonObject,

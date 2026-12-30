@@ -1,5 +1,3 @@
-//! Follows one page until it's done.
-
 use super::{
     Rendered,
     channel::{Commands, Paused, Resource, Said, parse},
@@ -45,7 +43,6 @@ pub struct Visit<'a, F> {
 type Failure = (Url, NoResponse);
 type Answer<'a> = Pin<Box<dyn Future<Output = (Paused, Url, Result<Response, NoResponse>)> + Send + 'a>>;
 
-/// What Katik has asked the browser and waits for.
 #[derive(Debug)]
 enum Question {
     Look,
@@ -61,31 +58,22 @@ struct Shown {
 
 struct Page<'a, F> {
     commands: Commands,
-    /// What page.js goes by in the page. A page can't guess it.
     name: String,
-    /// What the browser calls the page.
     frame: String,
-    /// What it calls the page's workers. The first request of each is for its own file.
     workers: HashSet<String>,
     visit: Visit<'a, F>,
     rendered: Rendered,
-    /// When the document arrived.
     since: Instant,
     reading: Reading,
     answers: FuturesUnordered<Answer<'a>>,
-    /// How many of the requests in flight are for another document.
     leaving: usize,
-    /// The last of those was answered with a redirect.
     redirected: bool,
-    /// How often this visit has left for another document, apart from redirects.
     departures: usize,
-    /// How many requests have been answered.
     answered: u64,
     asked: Option<(u32, Question)>,
     look_at: Option<Instant>,
 }
 
-/// Ends with the page as it was last read.
 pub async fn run<F: FnMut(&Rendered) -> bool>(
     mut commands: Commands,
     mut said: impl Stream<Item = tungstenite::Result<Message>> + Unpin,
@@ -142,7 +130,6 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
     }
 }
 
-/// Opens a page on the document and returns what the browser calls it. None if the browser stopped.
 async fn open<F>(
     commands: &mut Commands,
     said: &mut (impl Stream<Item = tungstenite::Result<Message>> + Unpin),
@@ -239,7 +226,6 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
         self.answered += 1;
     }
 
-    /// The page is another one from now on.
     fn arrives(&mut self, document: Document) {
         self.rendered = Rendered { document, html: String::new(), scripts: Scripts::default() };
         self.since = Instant::now();
@@ -260,7 +246,6 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
         self.asked = Some((self.commands.send("Runtime.evaluate", parameters), question));
     }
 
-    /// Returns whether the page is done.
     fn hears(&mut self, id: u32, value: Option<Value>) -> bool {
         let Some((_, question)) = self.asked.take_if(|(asked, _)| *asked == id) else { return false };
         let look = match question {
@@ -279,7 +264,6 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
                 return true;
             }
         };
-        // The page was leaving, something arrived in the meantime, or another document is about to.
         let Some(look) = look.filter(|_| self.look_at.is_none() && self.leaving == 0) else {
             self.look_at.get_or_insert(Instant::now() + MOMENT);
             return false;
@@ -296,7 +280,6 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
     }
 }
 
-/// None once the browser is gone.
 async fn next(said: &mut (impl Stream<Item = tungstenite::Result<Message>> + Unpin)) -> Option<Said> {
     loop {
         if let Message::Text(text) = said.next().await?.ok()? {
@@ -305,7 +288,6 @@ async fn next(said: &mut (impl Stream<Item = tungstenite::Result<Message>> + Unp
     }
 }
 
-/// None if the browser refused the command.
 async fn reply(
     said: &mut (impl Stream<Item = tungstenite::Result<Message>> + Unpin),
     id: u32,
@@ -320,7 +302,6 @@ async fn reply(
     }
 }
 
-/// None if the page left before it was done.
 fn evaluated<T: DeserializeOwned>(value: Option<Value>) -> Option<T> {
     serde_json::from_value(value?["result"]["value"].take()).ok()
 }
@@ -331,7 +312,6 @@ fn stays(response: &Response) -> bool {
     matches!(response.status, 204 | 205) || disposition.trim_start().to_ascii_lowercase().starts_with("attachment")
 }
 
-/// The page's own request, or None if its address isn't one of the web.
 fn request(paused: &Paused, page: &Url, purpose: Purpose) -> Option<Request> {
     let wanted = &paused.request;
     let url = Url::parse(&format!("{}{}", wanted.url, wanted.url_fragment)).ok();
@@ -343,7 +323,6 @@ fn request(paused: &Paused, page: &Url, purpose: Purpose) -> Option<Request> {
     for (name, value) in &wanted.headers {
         let value = value.as_str()?;
         match name.to_ascii_lowercase().as_str() {
-            // The client writes these itself.
             "user-agent" | "accept-language" | "accept-encoding" => {}
             "accept" if paused.resource == Resource::Document => {}
             name if name.starts_with("sec-ch-ua") => {}

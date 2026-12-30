@@ -1,6 +1,3 @@
-//! The coding agents that can start Katik, on this computer and on the Windows side of WSL. Their own commands read
-//! and change their settings.
-
 use crate::paths;
 use std::{
     env, fmt,
@@ -18,9 +15,7 @@ struct Kind {
     program: &'static str,
     /// Deletes an older entry, for a client that won't replace it.
     remove: Option<&'static str>,
-    /// Goes before the command that starts Katik.
     add: &'static str,
-    /// Prints the entry.
     show: &'static str,
 }
 
@@ -44,7 +39,6 @@ const KINDS: [Kind; 4] = [
     Kind { name: "Antigravity", program: "agy", remove: None, add: "mcp add katik --", show: "mcp list" },
 ];
 
-/// An installed client.
 #[derive(Debug)]
 pub struct Client {
     kind: Kind,
@@ -53,14 +47,10 @@ pub struct Client {
 
 #[derive(Clone, Debug)]
 enum Side {
-    /// The folder of its program.
     Here(PathBuf),
-    /// The WSL system to start Katik in.
     Windows(String),
 }
 
-/// Asks all installed clients at once, because each takes a second or so to answer. Also names those that aren't
-/// installed.
 pub fn ask_all<T: Send>(ask: impl Fn(&Client) -> T + Sync) -> (Vec<T>, Vec<String>) {
     let windows = paths::wsl_name().filter(|_| Path::new(WINDOWS_SHELL).exists());
     let ask = &ask;
@@ -104,12 +94,10 @@ impl fmt::Display for Client {
 }
 
 impl Client {
-    /// Whether it starts `katik`, which is `~/.local/bin/katik`.
     pub fn knows(&self, katik: &Path) -> bool {
         self.ask(self.kind.show, &[]).is_ok_and(|entry| entry.contains(&*katik.to_string_lossy()))
     }
 
-    /// Adds Katik, in place of any other entry with its name. The error is what the client said.
     pub fn register(&self, katik: &Path) -> Result<(), String> {
         if let Some(remove) = self.kind.remove {
             // It complains if there's nothing to remove.

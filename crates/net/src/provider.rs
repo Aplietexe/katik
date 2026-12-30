@@ -15,7 +15,6 @@ const OPEN_AI: &str = "https://api.openai.com/v1/responses";
 const BRAVE: &str = "https://api.search.brave.com/res/v1/web/search";
 const BRAVE_KEY: HeaderName = HeaderName::from_static("x-subscription-token");
 
-/// A connection to one provider. Its `Debug` output hides the key.
 #[derive(Debug)]
 pub struct Provider {
     client: Client,
@@ -25,14 +24,13 @@ pub struct Provider {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Problem {
-    /// The provider answered with an error. The message is empty if the provider gave none.
     Refused {
         status: u16,
         message: Remote,
     },
     Unreachable,
     Timeout,
-    /// The answer isn't what the provider documents. The text contains no remote text.
+    /// The text contains no remote text.
     Unexpected(String),
 }
 

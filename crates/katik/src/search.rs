@@ -1,5 +1,3 @@
-//! `web_search`.
-
 use crate::{
     open::ROOM,
     providers::{Providers, Query, explain},
@@ -21,19 +19,13 @@ use tokio::{join, time::Instant};
 
 /// How many results a reply shows. Callers have opened 99% of theirs from the first ten.
 const RESULTS: usize = 10;
-/// Four queries of a call fill it. A reply for one doesn't grow, since that would cost tokens without showing more.
 const ROOM_PER_QUERY: usize = ROOM / 4;
-/// Bytes for the reference, the count of results and the path of the file.
 const HEADING: usize = 250;
-/// Bytes of a title. The saved search has all of it.
 const TITLE: usize = 300;
-/// Bytes of excerpts for every result, enough to judge it. The first results share what's left.
 const EXCERPTS: usize = 400;
 
-/// One reply per query, in their order.
 pub async fn search(args: &Search, session: &Session, providers: &Providers, until: Instant) -> Vec<Reply> {
     let today = Offset::UTC.to_datetime(Timestamp::now()).date();
-    // The largest number of days that leaves a year after Christ.
     let oldest = args.max_age_days.map(|days| today.saturating_sub(i64::from(days.min(700_000)).days()));
     join_all(args.queries.iter().map(async |query| match query {
         Ok(text) => {
@@ -79,12 +71,10 @@ fn report(reply: &mut Reply, failures: &[Failure]) {
     }
 }
 
-/// Every result with all its excerpts.
 fn listing(hits: &[Hit]) -> Listing {
     let mut listing = Listing::default();
     for (number, hit) in (1..).zip(hits) {
         listing.start_part(&introduce(number, hit));
-        // The line break keeps the line of an empty title.
         listing.push_site(&Remote::new(&format!("{}\n", flat(&hit.title).unmarked())));
         listing.push_site(&address(hit));
         hit.excerpts.iter().for_each(|excerpt| listing.push_site(excerpt));
@@ -92,7 +82,6 @@ fn listing(hits: &[Hit]) -> Listing {
     listing
 }
 
-/// As many whole results as fit, with the start of their excerpts.
 fn write(hits: &[Hit], failures: &[Failure], saved: &Saved) -> Reply {
     let mut end = Reply::default();
     report(&mut end, failures);
@@ -155,12 +144,10 @@ fn excerpts(hit: &Hit) -> String {
     hit.excerpts.iter().map(Remote::unmarked).collect::<Vec<_>>().join("\n")
 }
 
-/// How many bytes a text takes with a mark and a line break around each line.
 fn size(text: &str) -> usize {
     text.len() + 1 + text.lines().count()
 }
 
-/// The start of a text that takes at most `room` bytes when quoted. An ellipsis shows that the saved search has more.
 fn clip(text: &str, room: usize) -> String {
     if size(text) <= room {
         return text.to_owned();
@@ -202,7 +189,6 @@ mod tests {
         }
     }
 
-    /// The reply after its reference and without the line that names the file.
     fn told(hits: &[Hit], failures: &[Failure]) -> String {
         let directory = tempfile::tempdir().expect("a directory");
         let mut saved = page(directory.path(), 4);
@@ -267,7 +253,6 @@ Result 4. No date.
                 .map(|(n, sizes)| hit(n, &[(2020, 5), (2026, 0)], &"t".repeat(title), &sizes.iter().map(words).collect::<Vec<_>>()))
                 .collect();
             let text = told(&hits, &[("OpenAI", Problem::Timeout)]);
-            // The reference and the path are missing.
             prop_assert!(text.len() + 100 <= ROOM_PER_QUERY, "{} bytes", text.len());
             let shown = text.lines().filter(|line| line.starts_with("Result ")).count();
             let range = format!("Results 1-{shown} of {}.", hits.len());
@@ -276,7 +261,6 @@ Result 4. No date.
                 let address = format!("|https://site{number}.example/");
                 prop_assert!(text.lines().any(|line| line == address));
             }
-            // A result is left out only when the reply is nearly full.
             prop_assert!(shown == hits.len().min(RESULTS) || text.len() + 1_300 > ROOM_PER_QUERY);
         }
     }

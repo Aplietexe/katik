@@ -48,11 +48,9 @@
   replace(window, "requestIdleCallback", (original, self, [callback]) => apply(original, self, [callback, { timeout: 1 }]));
 
   const timers = new Map();
-  // A timer or connection that a timer starts carries on its work. `ran` is what that timer has seen of the news.
   let running = null;
   const carry = ran => {
     const task = (running = { ran });
-    // After this task and its promises.
     setTimeout(() => {
       if (running === task) running = null;
     });
@@ -88,7 +86,6 @@
   watch("requestAnimationFrame", "cancelAnimationFrame", () => 0, false);
   watch("requestIdleCallback", "cancelIdleCallback", () => 0, false);
 
-  // Workers that haven't answered yet, and connections that haven't failed yet. How long they take is anyone's guess.
   const silent = new Set();
   const follow = (kind, answers) => {
     window[kind] = cover(window[kind], {
@@ -158,14 +155,12 @@
   const escape = text => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const read = () => {
     const shadow = host => host.shadowRoot || shadows.get(host);
-    // Every element with a shadow tree, a slot or a noscript somewhere below it. The browser can write out the others.
     const special = new Set();
     const mark = node => {
       for (; node && !special.has(node); node = node.parentNode || node.host) special.add(node);
     };
     const search = root => {
       for (const element of root.querySelectorAll("*")) {
-        // Scripts did run.
         if (element.localName === "noscript") mark(element);
         const inside = shadow(element);
         if (inside) {

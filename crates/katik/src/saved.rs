@@ -1,5 +1,3 @@
-//! A saved page or search, with everything needed to show it again without the network.
-
 use crate::{lock, paths::Shown};
 use katik_core::{
     args::Address,
@@ -29,18 +27,14 @@ pub struct Saved {
     pub title: Option<Remote>,
     /// None for a search.
     pub original: Option<Original>,
-    /// Why the response isn't the requested content.
     pub failure: Option<Failure>,
     /// The page that the browser judged, if the visit failed.
     pub rendered: Option<PathBuf>,
     /// The `auto` text, or in Katik's words why there's nothing to search. After a failed visit, only a free preview.
     pub text: Result<Listing, String>,
-    /// Katik's words about the text, such as menus that moved to the end.
     pub notes: Vec<String>,
     pub fetched: Instant,
-    /// What the `Saved` line names with `auto`.
     pub file: PathBuf,
-    /// What a search found, in order.
     pub results: Vec<Address>,
     pub files: Files,
 }
@@ -48,24 +42,19 @@ pub struct Saved {
 /// The response as the site sent it, decompressed.
 #[derive(Debug)]
 pub struct Original {
-    /// After redirects.
     pub address: Url,
     pub status: u16,
     pub file: PathBuf,
     pub bytes: u64,
     pub kind: Type,
     pub content_type: Option<String>,
-    /// The connection ended early.
     pub cut: bool,
-    /// Scripts changed the page afterwards.
     pub scripts: bool,
 }
 
-/// The longest title that a reply shows in full.
 const TITLE: usize = 500;
 
 impl Saved {
-    /// Which copy this is and how its visit ended.
     pub fn introduce(&self, reply: &mut Reply, reused: bool) {
         if self.is_incomplete() {
             reply.say("Incomplete");
@@ -97,7 +86,6 @@ impl Saved {
         }
     }
 
-    /// Where the files are. `file` is what this reply shows.
     pub fn locate(&self, reply: &mut Reply, file: &Path) {
         if let Some(rendered) = &self.rendered {
             reply.say(format_args!("Rendered {}", self.files.shown.path(rendered)));
@@ -105,7 +93,6 @@ impl Saved {
         reply.say(format_args!("Saved {}", self.files.shown.path(file)));
     }
 
-    /// The transfer stopped partway through the content.
     pub fn is_incomplete(&self) -> bool {
         self.ending() == Ending::Partial && self.failure.is_none()
     }
@@ -123,7 +110,6 @@ impl Saved {
     }
 }
 
-/// The failure fields of a visit, whether or not it saved a response. `tier` is 1 for HTTP and 2 for the browser.
 pub fn explain(failure: &Failure, tier: Option<u8>, status: Option<u16>, address: Option<&Url>) -> Reply {
     let mut reply = Reply::default();
     match failure {
@@ -210,7 +196,6 @@ fn age(time: Duration) -> String {
     format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
 }
 
-/// 48211 as "48,211".
 pub fn grouped(number: u64) -> String {
     let digits = number.to_string();
     let mut grouped = String::new();
@@ -223,7 +208,6 @@ pub fn grouped(number: u64) -> String {
     grouped
 }
 
-/// Such as "Page 3" or "Lines 2 to 3, 5 and 7 to 9".
 pub fn name(noun: &str, ranges: &[RangeInclusive<usize>]) -> String {
     let is_one = |range: &RangeInclusive<usize>| range.start() == range.end();
     let word = |range: &RangeInclusive<usize>| {
@@ -238,13 +222,11 @@ pub fn name(noun: &str, ranges: &[RangeInclusive<usize>]) -> String {
     format!("{noun}{ending} {numbers}")
 }
 
-/// The files of one copy, named after it. Dropping this deletes them.
 #[derive(Debug)]
 pub struct Files {
     directory: PathBuf,
     copy: CopyId,
     pub shown: Shown,
-    /// How many bytes each takes.
     written: Mutex<HashMap<PathBuf, u64>>,
 }
 
@@ -257,7 +239,6 @@ impl Files {
         self.directory.join(format!("{}.{ending}", self.copy))
     }
 
-    /// Readers see the whole file or none.
     pub fn write(&self, ending: &str, content: &[u8]) -> io::Result<PathBuf> {
         let path = self.path(ending);
         lock(&self.written).insert(path.clone(), content.len() as u64);
@@ -275,7 +256,6 @@ impl Files {
 impl Drop for Files {
     fn drop(&mut self) {
         for path in lock(&self.written).keys() {
-            // A file whose writing failed isn't there. Whatever else stays behind goes with the session's directory.
             let _ = fs::remove_file(path);
         }
     }
@@ -286,7 +266,6 @@ pub mod tests {
     use super::*;
     use katik_core::{reference::Kind, verdict::Evidence};
 
-    /// A page of two lines, titled "River survey", whose files are in `directory`.
     pub fn page(directory: &Path, number: u32) -> Saved {
         let copy = CopyId { kind: Kind::Page, number };
         let files = Files::new(directory.to_owned(), copy, Shown::here());

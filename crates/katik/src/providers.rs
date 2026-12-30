@@ -1,7 +1,3 @@
-//! What Katik asks OpenAI and Brave, and how it reads their answers.
-//!
-//! Anything can be missing from an answer or have another type. That costs a hit or one of its fields, never the call.
-
 use crate::keys::Keys;
 use katik_core::{
     args::{Address, Sites},
@@ -15,20 +11,17 @@ use tokio::time::Instant;
 
 const MODEL: &str = "gpt-6-luna";
 
-/// Without its key, a provider is only the reason why it can't be asked.
 #[derive(Debug)]
 pub struct Providers {
     open_ai: Result<Provider, String>,
     brave: Result<Provider, String>,
 }
 
-/// A search for one query with the filters of the call.
 #[derive(Clone, Copy, Debug)]
 pub struct Query<'a> {
     pub text: &'a str,
     pub sites: &'a Sites,
     pub today: Date,
-    /// Leave out what is older.
     pub oldest: Option<Date>,
 }
 
@@ -68,7 +61,6 @@ async fn ask(provider: &Result<Provider, String>, question: &Value, until: Insta
     }
 }
 
-/// Finishes a sentence such as "Brave failed: " in which `who` is the provider, and quotes the provider below it.
 pub fn explain(reply: &mut Reply, start: &str, who: &str, problem: &Problem) {
     match problem {
         Problem::Refused { status, message } => {
@@ -169,7 +161,6 @@ fn brave_hits(answer: &Value) -> Result<Vec<Hit>, Problem> {
     Ok(hits.collect())
 }
 
-/// None without a usable address.
 fn hit<'a>(
     result: &'a Value,
     date: Option<When>,
@@ -244,7 +235,6 @@ mod tests {
         Query { text, sites, today: TODAY, oldest: Some(Date::constant(2026, 12, 1)) }
     }
 
-    /// Everything a hit has, as text.
     fn shown(found: Result<Vec<Hit>, Problem>) -> Vec<String> {
         let words = |hit: Hit| {
             let dates: Vec<_> = hit.dates.iter().map(ToString::to_string).collect();
@@ -343,7 +333,6 @@ mod tests {
         let ranges = r#"{"ranges": [{"start": 4, "end": 9}, {"start": -1, "end": 2}, {"start": "1"}, 5, {"start": 7, "end": 7}]}"#;
         assert_eq!(chosen_lines(&said(ranges)), Ok(vec![(4, 9), (7, 7)]));
         assert_eq!(chosen_lines(&said(r#"{"ranges": []}"#)), Ok(vec![]));
-        // An answer that reached its limit stops anywhere.
         assert!(chosen_lines(&said(&ranges[..40])).is_err() && chosen_lines(&json!({"output": []})).is_err());
         let refusal = json!({"output": [{"type": "message", "content": [{"type": "refusal", "refusal": "No."}]}]});
         assert!(chosen_lines(&refusal).is_err());

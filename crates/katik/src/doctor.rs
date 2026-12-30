@@ -1,5 +1,3 @@
-//! `katik doctor`: what works, what doesn't and what to do about it.
-
 use crate::{
     clients,
     keys::{self, Keys},
@@ -13,14 +11,12 @@ use std::{
     process::{Command, ExitCode},
 };
 
-/// What works, or else the problem and what to do.
 type Check = Result<String, String>;
 
 pub fn run() -> ExitCode {
     let checks = checks();
     let mut out = io::stdout().lock();
     let program = running().unwrap_or_default();
-    // Nothing is left to do if the terminal is gone.
     let _ = writeln!(out, "Katik {}, {}", env!("CARGO_PKG_VERSION"), program.display());
     for check in &checks {
         let _ = match check {
@@ -64,7 +60,6 @@ fn browser() -> Check {
     }
 }
 
-/// Reads PDF files.
 pub fn poppler() -> Check {
     for program in ["pdftotext", "pdftoppm", "pdfinfo"] {
         if version(Command::new(program).arg("-v").env("PATH", paths::programs())).is_none() {
@@ -74,7 +69,6 @@ pub fn poppler() -> Check {
     Ok("Poppler starts.".into())
 }
 
-/// The first line that a program prints about its version.
 fn version(command: &mut Command) -> Option<String> {
     let done = command.output().ok().filter(|done| done.status.success())?;
     let said = if done.stdout.is_empty() { done.stderr } else { done.stdout };

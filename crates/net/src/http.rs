@@ -1,5 +1,3 @@
-//! One request and its answer, as Chrome or under Katik's own name.
-
 mod body;
 pub(crate) mod chrome;
 mod curl;
@@ -20,7 +18,6 @@ use std::{net::IpAddr, sync::Arc};
 use tokio::time::{Instant, timeout_at};
 use url::{Host, Url};
 
-/// The longest body that Katik keeps, before and after decompression.
 const MAX_BODY: usize = 256 << 20;
 
 #[derive(Debug)]
@@ -42,16 +39,12 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
-/// What the response is for. Chrome's headers depend on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     Document,
-    /// A document that a redirect led to.
     Redirected,
     Script,
-    /// A worker's own file.
     Worker,
-    /// `fetch`, `XMLHttpRequest` and `EventSource`.
     Data,
 }
 
@@ -64,7 +57,6 @@ pub struct Response {
     pub end: End,
 }
 
-/// Why there's no response.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoResponse {
     Site(Silence),
@@ -85,7 +77,6 @@ impl NoResponse {
 }
 
 impl Response {
-    /// Where the response sends the visitor.
     pub(crate) fn redirect(&self) -> Option<&str> {
         self.headers.get("location").filter(|_| matches!(self.status, 301..=303 | 307 | 308))
     }
@@ -148,12 +139,10 @@ fn authorities() -> Vec<CertificateDer<'static>> {
     found
 }
 
-/// Whether nothing in the headers of an HTTP/1 response says where its body ends.
 fn is_open_ended(headers: &Headers) -> bool {
     headers.get("content-length").is_none() && headers.get("transfer-encoding").is_none()
 }
 
-/// Reads a header as it arrived.
 fn header(name: &[u8], value: &[u8]) -> (String, String) {
     let name = String::from_utf8_lossy(name).to_ascii_lowercase();
     let value = if name == "location" {
@@ -174,7 +163,6 @@ mod tests {
         time::Duration,
     };
 
-    /// `Http::send` stops such requests earlier, so no other check would notice a client that lets one through.
     #[tokio::test]
     async fn each_client_refuses_to_connect_to_this_computer() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -195,7 +183,6 @@ mod tests {
         let katik = http.katik.send(request, until).await;
         assert!(matches!(katik, Err(NoResponse::Site(Silence::Unreachable(_)))), "{katik:?}");
         assert!(listener.accept().is_err(), "a client connected");
-        // Proves that the listener notices connections.
         let _visitor = TcpStream::connect(here).unwrap();
         assert!(listener.accept().is_ok());
     }

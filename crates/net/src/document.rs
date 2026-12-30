@@ -1,5 +1,3 @@
-//! Follows redirects to a document.
-
 use crate::{
     cookies::Cookies,
     http::{Http, NoResponse, Purpose, Request, Response},
@@ -15,12 +13,10 @@ const REDIRECTS: usize = 20;
 /// A redirect that leads nowhere is a document of its own: one to something other than HTTP, or the last of too many.
 #[derive(Clone, Debug)]
 pub struct Document {
-    /// After redirects.
     pub address: Url,
     pub response: Response,
 }
 
-/// An error comes with the address that gave no response.
 pub async fn fetch(
     http: &Http,
     who: Identity,
@@ -49,7 +45,6 @@ pub async fn fetch(
     }
 }
 
-/// Where a redirect leads.
 fn target(address: &Url, response: &Response) -> Option<Url> {
     let mut target =
         address.join(response.redirect()?).ok().filter(|target| matches!(target.scheme(), "http" | "https"))?;

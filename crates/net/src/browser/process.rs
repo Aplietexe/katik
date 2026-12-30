@@ -17,7 +17,6 @@ exec 2>&-
 read -r _
 kill -9 $!"#;
 
-/// Every address is blocked, so a request that Katik doesn't answer goes nowhere.
 const ARGUMENTS: [&str; 12] = [
     "serve",
     "--block-private-networks",
@@ -28,7 +27,6 @@ const ARGUMENTS: [&str; 12] = [
     // Some checks calculate in workers.
     "--load-resources",
     "worker",
-    // Enough for the longest body that Katik keeps, in base64.
     "--cdp-max-message-size",
     "400000000",
     "--disable-metrics",

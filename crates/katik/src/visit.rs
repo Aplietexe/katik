@@ -1,5 +1,3 @@
-//! One visit, from the request to a saved copy.
-
 use crate::{
     directory::Directory,
     lock,
@@ -33,10 +31,8 @@ use std::{
 use tokio::{sync::Semaphore, task::block_in_place, time::Instant};
 use url::Url;
 
-/// How many visits one host gets at the same time.
 const TURNS: usize = 2;
 
-/// Opens pages for one session.
 #[derive(Debug)]
 pub struct Visitor {
     pub session: Session,
@@ -46,16 +42,12 @@ pub struct Visitor {
     browser: Browser,
     /// None if they can't be opened, which costs only speed.
     notes: Option<Arc<Notes>>,
-    /// By host.
     turns: Mutex<HashMap<String, Arc<Semaphore>>>,
-    /// By host, the cookies of a check that the browser passed as Chrome.
     passes: Mutex<HashMap<String, Cookies>>,
 }
 
-/// One way of opening the page, and what came of it.
 struct Attempt {
     method: Method,
-    /// Where it ended, even if nothing arrived from there.
     address: Url,
     finding: Finding,
     arrived: Option<Arrived>,
@@ -64,7 +56,6 @@ struct Attempt {
 struct Arrived {
     document: Document,
     reading: Reading,
-    /// The page after its scripts ran.
     rendered: Option<String>,
 }
 
@@ -81,7 +72,6 @@ impl Visitor {
         Files::new(self.directory.clone(), copy, self.shown.clone())
     }
 
-    /// The error is a complete reply about a visit that saved nothing.
     pub async fn visit(&self, copy: CopyId, url: &Url, until: Instant) -> Result<Arc<Saved>, Reply> {
         if let Some(file) = raw_file(url)
             && let Ok(attempt) = self.reach(&Request { url: &file, source_file: true }, until).await
@@ -94,7 +84,6 @@ impl Visitor {
         self.save(copy, attempt, until).await
     }
 
-    /// Tries one method after another and returns the attempt to report.
     async fn reach(&self, request: &Request<'_>, until: Instant) -> Result<Attempt, Reply> {
         let turns = self.turns(request.url);
         let Ok(Ok(_turn)) = tokio::time::timeout_at(until, turns.acquire()).await else {
@@ -116,7 +105,6 @@ impl Visitor {
             let cookies = cookies.entry(method.identity).or_default();
             let attempt = self.attempt(method, request, &tried, cookies, until).await?;
             if method == USUAL && reason(&attempt.finding) == Some(Reason::Check) {
-                // They no longer help, wherever the check stands.
                 let mut passes = lock(&self.passes);
                 for url in [request.url, &attempt.address] {
                     passes.remove(url.host_str().unwrap_or_default());
@@ -144,7 +132,6 @@ impl Visitor {
         if matches!(attempt.finding, Finding::Readable { .. })
             && attempt.arrived.as_ref().is_some_and(|arrived| arrived.document.response.end == End::Complete)
         {
-            // With the cookies of a passed check, a plain visit says nothing about the next session.
             if (noted.is_some() || method != USUAL) && !passed(&attempt.address) {
                 let url = request.url.clone();
                 self.with_notes(move |notes| notes.learn(&url, method, SystemTime::now()));
@@ -157,7 +144,6 @@ impl Visitor {
         Ok(attempt)
     }
 
-    /// The browser runs the scripts of the document that the same identity fetched before.
     async fn attempt(
         &self,
         method: Method,
@@ -260,13 +246,11 @@ impl Visitor {
         Ok(Arc::new(saved))
     }
 
-    /// Keeps a URL to look into a possible mistake.
     pub fn suspect(&self, url: &Url, why: &'static str) {
         let url = url.clone();
         self.with_notes(move |notes| notes.suspect(&url, why, SystemTime::now()));
     }
 
-    /// Writing can wait for the disk, so nothing waits for it.
     fn with_notes(&self, write: impl FnOnce(&Notes) + Send + 'static) {
         if let Some(notes) = self.notes.clone() {
             tokio::task::spawn_blocking(move || write(&notes));
@@ -307,7 +291,6 @@ fn reason(finding: &Finding) -> Option<Reason> {
     }
 }
 
-/// Whether a site kept the page from this caller, rather than failing to deliver it.
 pub fn denies(reason: Reason) -> bool {
     use Reason::{Check, Country, Login, Payment, RateLimit, Refused};
     matches!(reason, Check | Refused | RateLimit | Login | Payment | Country)
@@ -324,19 +307,16 @@ pub fn timeout(stage: Stage, finding: &str) -> Failure {
     }
 }
 
-/// Where GitHub serves the file that a link shows.
 fn raw_file(url: &Url) -> Option<Url> {
     if url.host_str() != Some("github.com") {
         return None;
     }
     let mut parts = url.path().strip_prefix('/')?.splitn(4, '/');
     let (owner, repository, blob, file) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-    // The rest is a branch or commit and a path.
     let named = blob == "blob" && file.split_once('/').is_some_and(|(_, path)| !path.is_empty());
     named.then(|| Url::parse(&format!("https://raw.githubusercontent.com/{owner}/{repository}/{file}")).ok())?
 }
 
-/// The line that a link to a file on GitHub names, if the copy is that file.
 pub fn line(url: &Url, saved: &Saved) -> Place {
     let line = || {
         let file = raw_file(url)?;

@@ -1,5 +1,3 @@
-//! The session's own directory. It goes when the session ends, or when the next one starts if this one was killed.
-
 use katik_core::reference::Session;
 use std::{
     fs::{self, DirBuilder, File},
@@ -19,7 +17,6 @@ pub struct Directory {
 }
 
 impl Directory {
-    /// Removes what killed sessions left in `sessions` and creates a directory for this one.
     pub fn claim(sessions: &Path) -> Result<Self, String> {
         let claim = || {
             // Without this, another start could remove a directory between its creation and its lock.

@@ -3,7 +3,6 @@
 use if_addrs::{IfAddr, get_if_addrs};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-/// False for this computer, its networks and any address that isn't globally reachable.
 pub fn is_public(address: IpAddr) -> bool {
     let address = unwrapped(address);
     is_global(address) && !is_nearby(address)
@@ -74,7 +73,6 @@ fn is_global_v6(address: Ipv6Addr) -> bool {
 mod tests {
     use super::*;
 
-    /// The first and last address of each range that isn't public, with the public neighbours on both sides.
     #[test]
     fn ranges_end_where_the_registry_says() {
         let v4 = [
@@ -94,15 +92,12 @@ mod tests {
             ("223.255.255.255", "224.0.0.0", "255.255.255.255", ""),
         ];
         let v6 = [
-            // Unspecified, loopback, and addresses that only look like IPv4.
             ("", "::", "::fffe:ffff:ffff", ""),
             ("", "64:ff9b:1::", "1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "2000::"),
-            // Teredo and benchmarking are inside.
             ("2000:ffff::", "2001::", "2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff", "2001:200::"),
             ("2001:db7:ffff::", "2001:db8::", "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff", "2001:db9::"),
             ("2001:ffff::", "2002::", "2002:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "2003::"),
             ("3ffe:ffff::", "3fff::", "3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff", "3fff:1000::"),
-            // Private, link-local and multicast are inside.
             ("3fff:ffff::", "4000::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", ""),
         ];
         let is_global = |text: &str| is_global(unwrapped(text.parse().unwrap()));
@@ -112,7 +107,6 @@ mod tests {
             assert!(!is_global(last), "{last}");
             assert!(after.is_empty() || is_global(after), "{after}");
         }
-        // The IPv4 address inside decides.
         for (public, wrapped) in [
             (true, ["::ffff:93.184.216.34", "64:ff9b::93.184.216.34"]),
             (false, ["::ffff:127.0.0.1", "64:ff9b::127.0.0.1"]),

@@ -1,5 +1,3 @@
-//! Looks up host names with the system's resolver.
-
 use std::{
     collections::HashMap,
     net::IpAddr,
@@ -16,7 +14,6 @@ const FRESH: Duration = Duration::from_mins(1);
 pub struct Names(Mutex<HashMap<String, (Instant, Vec<IpAddr>)>>);
 
 impl Names {
-    /// Empty if the name has no address or can't be looked up.
     pub async fn addresses(&self, name: &str) -> Vec<IpAddr> {
         if let Some((_, addresses)) = self.known().get(name).filter(|(since, _)| since.elapsed() < FRESH) {
             return addresses.clone();

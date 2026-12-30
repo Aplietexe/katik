@@ -1,12 +1,10 @@
-//! The owner's provider keys.
-
 use crate::paths;
 use std::{env, fs, io::ErrorKind};
 
 pub const OPEN_AI: &str = "OPENAI_API_KEY";
 pub const BRAVE: &str = "BRAVE_API_KEY";
 
-/// Read from the environment first and then from `~/.config/katik/keys.env`. Without `Debug`, they can't get into a log.
+/// Without `Debug`, they can't get into a log.
 pub struct Keys {
     pub open_ai: Option<String>,
     pub brave: Option<String>,
@@ -19,7 +17,6 @@ impl Keys {
         Self { open_ai: from_environment(OPEN_AI).or(file.open_ai), brave: from_environment(BRAVE).or(file.brave) }
     }
 
-    /// Only what every client gets. Some don't pass on keys from the environment.
     pub fn from_file() -> Self {
         let file = read_file().unwrap_or_else(|problem| {
             eprintln!("{problem}");
@@ -37,7 +34,6 @@ fn read_file() -> Result<String, String> {
     }
 }
 
-/// The last line `NAME=value` counts. The value may be in quotes, and a comment may follow it.
 fn find(file: &str, name: &str) -> Option<String> {
     let value = file.lines().rev().find_map(|line| {
         let (found, value) = line.split_once('=')?;

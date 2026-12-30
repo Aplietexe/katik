@@ -1,7 +1,4 @@
 //! Opens pages in the browser, for checks that watch what a site sees and what a caller gets.
-//!
-//! Reads one JSON object per line, opens all pages at once in one browser and writes a line with each result, in the
-//! same order.
 
 use katik_core::route::Identity;
 use katik_net::{

@@ -1,5 +1,3 @@
-//! Requests under Katik's own name.
-
 use super::{MAX_BODY, NoResponse, Request, Response, header, is_open_ended, names::Names};
 use crate::policy::is_public;
 use katik_core::judge::{End, Headers, Silence};
@@ -13,7 +11,6 @@ use rustls::pki_types::CertificateDer;
 use std::{error::Error, io, iter, net::SocketAddr, sync::Arc};
 use tokio::time::{Instant, timeout_at};
 
-// What a page's scripts read has to agree with this.
 pub(crate) const USER_AGENT: &str = "Katik/0.1";
 
 #[derive(Debug)]
@@ -94,7 +91,6 @@ fn causes<'a>(error: &'a (dyn Error + 'static)) -> impl Iterator<Item = &'a (dyn
     })
 }
 
-/// Gives the client only the public addresses of a name.
 struct Public(Arc<Names>);
 
 impl Resolve for Public {
