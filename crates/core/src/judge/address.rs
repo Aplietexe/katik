@@ -9,11 +9,29 @@ fn host(url: &Url) -> &str {
     host.strip_prefix("www.").unwrap_or(host)
 }
 
-pub(super) fn is_login(url: &Url) -> bool {
-    let host = url.host_str().unwrap_or_default().split('.').next().unwrap_or_default();
-    let words: Vec<String> = runs(host).chain(runs(url.path())).collect();
+fn subdomain(url: &Url) -> &str {
+    url.host_str().unwrap_or_default().split('.').next().unwrap_or_default()
+}
+
+/// Does an address speak of signing in? Those of sign-in forms do, and so do those of the pages about them.
+pub(super) fn mentions_login(url: &Url) -> bool {
+    let words: Vec<String> = runs(subdomain(url)).chain(runs(url.path())).collect();
     words.iter().any(|word| matches!(&**word, "login" | "signin"))
         || words.windows(2).any(|pair| matches!((&*pair[0], &*pair[1]), ("sign" | "log", "in")))
+}
+
+/// Is a sign-in form all that an address names?
+fn is_login(url: &Url) -> bool {
+    let is_form = |part: &str| {
+        let name: String = runs(part.split('.').next().unwrap_or_default()).collect();
+        matches!(&*name, "login" | "signin")
+    };
+    is_form(subdomain(url)) || segments(url).last().is_some_and(|last| is_form(last))
+}
+
+/// Does a redirect lead from a page to a sign-in form?
+pub(super) fn leads_to_login(requested: &Url, address: &Url) -> bool {
+    !is_login(requested) && (is_login(address) || mentions_login(address) && is_detour(address, requested))
 }
 
 /// Does an address keep the requested one for later? Those of checks and sign-in forms do, and those of the pages that
@@ -46,11 +64,11 @@ fn ends_in(address: &Url, requested: &Url, words: &[&str]) -> bool {
     words.contains(&name) && !requested.path().to_ascii_lowercase().contains(name)
 }
 
-/// The front page of a site, perhaps in one of its languages.
+/// The front page of a site, perhaps in one of its languages, such as `en` or `en-US`.
 fn is_home(url: &Url) -> bool {
     match &segments(url)[..] {
         [] => true,
-        [part] => part.len() == 2,
+        [part] => part.len() == 2 || part.len() == 5 && matches!(part.as_bytes()[2], b'-' | b'_'),
         _ => false,
     }
 }
@@ -64,18 +82,22 @@ fn numbered_parameters(url: &Url) -> Vec<String> {
 
 /// After a redirect, is the final page about something other than what was asked for?
 pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bool {
-    if address == requested {
+    if address == requested || mentions_login(requested) && mentions_login(address) {
         return false;
     }
     let (from, to) = (segments(requested), segments(address));
     let last = from.last().map_or("", String::as_str);
-    let path = to.join(" ");
+    let path = to.join(" ") + " " + address.fragment().unwrap_or_default();
     let words = named(last, requested);
+    let mut asked: Vec<String> = words.iter().cloned().chain(codes(last)).chain(searched(requested)).collect();
+    if asked.is_empty() {
+        // Some names are as short as `fmt`.
+        asked.extend(runs(last).filter(|run| !is_in_host(run, requested)));
+    }
     let is_parent = from.starts_with(&to) && address.fragment().is_none();
     let is_shallower = to.len() < from.len() && (to.len() <= 1 || is_parent) && !is_home(requested);
     let near = Text::new([&path, &page.title]);
-    let asked = || words.iter().cloned().chain(codes(last)).chain(searched(requested));
-    if is_shallower && !asked().any(|word| near.mentions(&word)) {
+    if is_shallower && !asked.iter().any(|word| near.mentions(word)) {
         return true;
     }
     let top = Text::new([&path, &page.title, &page.headings]);
@@ -83,7 +105,7 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
     let all = Text::new([&path, &query, &page.title, &page.headings, &page.text, &page.text_elsewhere]);
     let names_item = |part: &str| codes(part).next().is_some();
     let is_section = to.last().is_none_or(|part| runs(part).count() <= 1 && !names_item(part));
-    if is_section && names_item(last) && !asked().any(|word| all.mentions(&word)) {
+    if is_section && names_item(last) && !asked.iter().any(|word| all.mentions(word)) {
         return true;
     }
     let mentioned_in = |text: &Text| words.iter().filter(|word| text.mentions(word)).count();
@@ -105,7 +127,7 @@ pub(super) fn is_unrelated(requested: &Url, page: &Page) -> bool {
     // A sign-in form rarely names itself.
     page.unlinked_letters < MAX_DOUBTFUL_LETTERS
         && words.len() >= 3
-        && !is_login(requested)
+        && !mentions_login(requested)
         && all.is_mostly_latin()
         && !words.iter().any(|word| all.mentions(word))
         && !codes(&path).any(|code| all.mentions(&code))
@@ -143,6 +165,16 @@ pub(super) fn names_another(requested: &Url, address: &Url, page: &Page) -> bool
         && !asked.iter().any(|number| given.contains(number))
         && !words.is_empty()
         && !words.iter().any(|word| top.mentions(word))
+}
+
+/// Does a title name what the address names? A single word of it can be the name of a whole section, such as "forum".
+pub(super) fn is_named_by(requested: &Url, title: &str) -> bool {
+    let path = segments(requested).join(" ");
+    let title = Text::new([title]);
+    let (words, codes) = (named(&path, requested), codes(&path).collect::<HashSet<_>>());
+    let mentioned = |asked: &HashSet<String>| asked.iter().filter(|word| title.mentions(word)).count();
+    let (named_words, named_codes) = (mentioned(&words), mentioned(&codes));
+    (named_codes > 0 || named_words > 1) && 2 * (named_words + named_codes) >= words.len() + codes.len()
 }
 
 /// Does the title name something, apart from the site, that the text never mentions? The title of a whole site can stand
@@ -184,8 +216,11 @@ fn codes(path: &str) -> impl Iterator<Item = String> + '_ {
 
 /// The words that a page about them would mention, apart from the name of the site.
 fn words(text: &str, url: &Url) -> HashSet<String> {
-    let host: String = runs(host(url)).collect();
-    runs(text).filter(|run| is_word(run) && !host.contains(&**run) && run != "html").collect()
+    runs(text).filter(|run| is_word(run) && !is_in_host(run, url) && run != "html").collect()
+}
+
+fn is_in_host(run: &str, url: &Url) -> bool {
+    runs(host(url)).collect::<String>().contains(run)
 }
 
 /// The words of a path, or of a part of it, and of a query that's a single name, such as `?1936-winter-crossings`.

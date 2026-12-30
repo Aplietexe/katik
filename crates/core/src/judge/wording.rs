@@ -10,6 +10,16 @@ pub(super) struct Wording {
     phrases: &'static [&'static str],
 }
 
+impl Wording {
+    pub(super) fn is_in(&self, line: &str) -> bool {
+        self.occurs_in(&words(line))
+    }
+
+    fn occurs_in(&self, words: &[String]) -> bool {
+        self.phrases.iter().any(|phrase| says(words, phrase))
+    }
+}
+
 /// Only a person can answer such a check.
 pub(super) const CAPTCHA: &str = "The page asks for a CAPTCHA or a click.";
 
@@ -34,7 +44,7 @@ pub(super) const NOTICES: [Wording; 12] = [
         cause: Cause::Client,
         finding: "The page checks the visitor.",
         phrases: &[
-            "verif*|confirm|prove|sure|show .. human*|robot*|bot|bots|program",
+            "verif*|confirm|prove|sure|show .. human*|robot*|bot|bots",
             "verify|verifying|checking|validating|ensuring .. browser|connection|request",
             "browser|connection|request .. being verified",
             "security|bot|robot|browser|human|client check*|verification|challenge",
@@ -65,7 +75,7 @@ pub(super) const NOTICES: [Wording; 12] = [
         reason: Reason::RateLimit,
         cause: Cause::Client,
         finding: "The site says there were too many requests.",
-        phrases: &["too many requests", "rate limit*"],
+        phrases: &["too many requests", "rate limited", "rate limit* exceeded|reached", "exceeded .. rate limit*"],
     },
     Wording {
         reason: Reason::Refused,
@@ -75,7 +85,7 @@ pub(super) const NOTICES: [Wording; 12] = [
             "you|your .. blocked|banned|rejected",
             "from your .. ip|network",
             "blocked .. automated|bot|robot",
-            "automated tool*|access|request*",
+            "automated tool*",
             "unusual activity",
         ],
     },
@@ -138,7 +148,7 @@ const REST: [&str; 2] = [
 const FOR_READERS_WHO_PAY: [&str; 5] = [
     "only|exclusive*|reserved .. for|to .. subscribers",
     "is .. for|to .. subscribers|members only",
-    "end|viewing of|a preview",
+    "viewing a preview",
     "access to the full version|text|article",
     "unlock the|this|all full|entire|whole|complete article|story|solution|document|report",
 ];
@@ -158,7 +168,9 @@ pub(super) fn sells(line: &str) -> bool {
     let rest = || says(&words, "subscri*") && REST.iter().any(|phrase| says(&words, phrase));
     // The popup of every blog on WordPress.com.
     let popup = || says(&words, "keep reading and get access to the full archive");
-    (rest() || FOR_READERS_WHO_PAY.iter().any(|phrase| says(&words, phrase))) && !popup()
+    // Course Hero writes only that. Hugging Face goes on with "Expand in Data Studio".
+    let is_end = words == ["end", "of", "preview"];
+    is_end || (rest() || FOR_READERS_WHO_PAY.iter().any(|phrase| says(&words, phrase))) && !popup()
 }
 
 /// Does a line ask readers who already have a subscription to sign in?
@@ -197,7 +209,7 @@ pub(super) fn notice<'a>(
 ) -> Option<(&'static Wording, &'a str)> {
     let lines: Vec<(&str, Vec<String>)> = lines.map(|line| (line, words(line))).collect();
     NOTICES.iter().filter(|wording| fits(wording)).find_map(|wording| {
-        let (line, _) = lines.iter().find(|(_, words)| wording.phrases.iter().any(|phrase| says(words, phrase)))?;
+        let (line, _) = lines.iter().find(|(_, words)| wording.occurs_in(words))?;
         Some((wording, *line))
     })
 }
@@ -208,12 +220,10 @@ pub(super) fn names_login(title: &str) -> bool {
     [" login ", " log in ", " sign in "].iter().any(|name| title.starts_with(name) || title.ends_with(name))
 }
 
-/// Does the site say that what was asked for isn't there?
-pub(super) fn says_missing<'a>(mut lines: impl Iterator<Item = &'a str>) -> bool {
-    lines.any(|line| {
-        let words = words(line);
-        MISSING.iter().any(|phrase| says(&words, phrase))
-    })
+/// Does a line say that something isn't there?
+pub(super) fn says_missing(line: &str) -> bool {
+    let words = words(line);
+    MISSING.iter().any(|phrase| says(&words, phrase))
 }
 
 fn words(line: &str) -> Vec<String> {

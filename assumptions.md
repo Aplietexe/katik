@@ -8,7 +8,7 @@ One person controls the machine. Local programs and agents don't deliberately ta
 
 ## Sites and providers
 
-When judging whether the requested page arrived, assume sites may resist automation but don't study Katik's rules to fool it. An ordinary site can still return a convincing substitute at the right URL. A notice in place of a page stands near its top, in English or with a status, header or script that gives it away. Search results mention at least half of the words searched for.
+When judging whether the requested page arrived, assume sites may resist automation but don't study Katik's rules to fool it. An ordinary site can still return a convincing substitute at the right URL. A notice in place of a page stands near its top, in English or with a status, header or script that gives it away. Its title doesn't name what the address asks for. Search results mention at least half of the words searched for.
 
 For safety and privacy, treat all remote input as hostile, including redirects, scripts, downloads and provider replies. The exception is that nobody builds a page to use up this computer's memory or processor time.
 

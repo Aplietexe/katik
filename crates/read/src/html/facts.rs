@@ -114,12 +114,12 @@ impl<'a> Reader<'a> {
 
     /// Returns the context of the node's children, and whether the node starts and ends a block.
     fn enter(&mut self, node: &NodeRef<'_>, context: Context) -> (Context, bool) {
-        node.query_or((context, false), |node| match &node.data {
+        node.query_or((context, false), |data| match &data.data {
             NodeData::Text { contents } => {
                 self.text(contents, context);
                 (context, false)
             }
-            NodeData::Element(element) => self.element(element, context),
+            NodeData::Element(element) => self.element(node, element, context),
             _ => (context, false),
         })
     }
@@ -195,7 +195,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn element(&mut self, element: &Element, mut context: Context) -> (Context, bool) {
+    fn element(&mut self, node: &NodeRef<'_>, element: &Element, around: Context) -> (Context, bool) {
+        let mut context = around;
         let name: &str = &element.name.local;
         let attribute =
             |name: &str| element.attrs.iter().find(|a| &a.name.local == name).map(|a| a.value.as_ref() as &str);
@@ -212,7 +213,7 @@ impl<'a> Reader<'a> {
             // Some sites hide the whole page until a script has run.
             "body" | "html" => Place::Main,
             // Before what is hidden, because a closed dialog is no part of the article.
-            _ if is_dialog(role, id) => Place::Aside,
+            _ if role.contains("dialog") || asks_for_consent(node, id) => Place::Aside,
             _ if attribute("hidden").is_some()
                 || is("aria-hidden", "true")
                 || attribute("style").is_some_and(hides) =>
@@ -249,7 +250,9 @@ impl<'a> Reader<'a> {
             _ => {}
         }
         add(&mut page.code, id);
-        (context, is_block(name))
+        // The hidden name of an icon says nothing about the line it stands in.
+        let is_hidden_part = place == Place::Hidden && around.place < Place::Hidden;
+        (context, is_block(name) || is_hidden_part)
     }
 }
 
@@ -273,9 +276,10 @@ fn is_menu(name: &str, role: &str, in_article: bool) -> bool {
         || matches!(role, "banner" | "contentinfo")
 }
 
-fn is_dialog(role: &str, id: &str) -> bool {
+/// The documentation of cookies has such ids too, but the heading of the page as well.
+fn asks_for_consent(node: &NodeRef<'_>, id: &str) -> bool {
     let id = id.to_ascii_lowercase();
-    role.contains("dialog") || id.contains("cookie") || id.contains("consent")
+    (id.contains("cookie") || id.contains("consent")) && !node.descendants_it().any(|inside| inside.has_name("h1"))
 }
 
 fn is_block(name: &str) -> bool {

@@ -202,6 +202,7 @@ fn accounts_and_payments() {
     for offer in [
         OFFER,
         "<p>This post is for paying subscribers only</p>",
+        "<p>You're viewing a preview of this log.</p>",
         "<p>End of preview</p>",
         "<p>Unlock the full solution</p>",
         "<p>Get access to the full version of this content by using one of the options below.</p>",
@@ -214,6 +215,8 @@ fn accounts_and_payments() {
         "<p>The next entry is from 18 January. In between, the islanders walked across, and the postmaster charged…</p>
         <p>Already a subscriber? Sign in</p>";
     check(&format!("{}{ends}", article(3)), "Payment Page");
+    // Nobody sells a page that doesn't exist.
+    check(&format!("<h1>A lost hat</h1><p>It couldn't be found.</p>{OFFER}"), "Payment Page");
 
     // What is hidden can be something else.
     check(&format!("{}{OFFER}<div hidden>{}</div>", article(14), article(12)), "Payment Page");
@@ -236,6 +239,10 @@ fn pages_without_the_requested_content() {
         <div id=root></div><script src=/static/js/main.js></script>";
     check(shell, "Empty Page, scripts");
     Visit { status: 404, html: shell, ..VISIT }.check("Empty Page, scripts");
+    check(
+        "<title>404 crossings of the harbor</title><div id=root></div><script src=/main.js></script>",
+        "Empty Page, scripts",
+    );
     let topic = "https://ferry.example/forum/index.php?/topic/1936-letters-from-the-crossings/";
     Visit { requested: topic, address: topic, html: shell, ..VISIT }.check("Empty Page, scripts");
     let consent =
@@ -455,9 +462,27 @@ fn pages_that_only_look_like_failures() {
         .check("readable");
 
     let login = "https://ferry.example/join/login-popup/";
-    let form = "<title>Log in</title><h1>Log in</h1><p>Welcome back to the crew.</p><input type=password>";
+    let form = "<title>Log in</title><h1>Log in to continue</h1><p>Welcome back to the crew.</p><input type=password>";
     Visit { requested: login, address: login, html: form, ..VISIT }.check("readable");
 
+    // The address names the same error, or the same way to sign in.
+    let report =
+        "<title>The export stops: database error 41 · Issue #1936</title><h1>The export stops: database error 41</h1>
+        <p>I get a database error with every log since January.</p>";
+    let issue = "https://ferry.example/logs/export-stops-database-error-41";
+    Visit { requested: issue, address: issue, html: report, ..VISIT }.check("readable");
+    let [old, new] = ["", "social-sign-in/"].map(|part| format!("https://ferry.example/guides/{part}auth-harbor"));
+    let guide = "<title>Harbor accounts</title><p>Register your ferry at the harbor library first.</p>";
+    Visit { requested: &old, address: &new, html: guide, ..VISIT }.check("readable");
+    let [old, new] = ["go.example/pkg/fmt/", "pkg.go.example/fmt"].map(|rest| format!("https://{rest}"));
+    let package = "<title>fmt package</title><p>Package fmt prints and scans text.</p>";
+    Visit { requested: &old, address: &new, html: package, ..VISIT }.check("readable");
+
+    check(&format!("<section id=module-cookies>{}</section>", article(2)), "readable");
+    check(
+        "<title>High tides</title><p><i aria-hidden=true>schedule</i> The next high tide is at noon, at the north pier.</p>",
+        "readable",
+    );
     let dialog = "<div role=dialog><p>Before you continue, choose how we may use your data.</p></div>";
     let quote = "<script>const link = 'https://news.example/?__cf_chl_tk=qEqjAsdQ4wLl'</script>";
     check(&format!("{dialog}<div aria-hidden=true>{}</div>{quote}", article(8)), "readable");

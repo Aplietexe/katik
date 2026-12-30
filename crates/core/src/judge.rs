@@ -196,13 +196,13 @@ pub fn judge(arrival: &Arrival<'_>) -> Finding {
     match (obstacle, &arrival.body) {
         (Some(found), _) => fail(found, arrival),
         (None, Body::Html(page)) => Finding::Readable {
-            paywall: page.is_paid || Offer::find(page).is_some(),
+            paywall: is_sold(page),
             scripts: arrival.browser.is_none()
                 && page.can_still_change()
                 && page.is_doubtful()
                 && !page.lists_links()
                 && !is_absent(arrival.status)
-                && !says_missing(page),
+                && !says_missing(page, arrival.requested),
         },
         (None, _) => Finding::Readable { paywall: false, scripts: false },
     }
@@ -273,16 +273,35 @@ fn by_status(status: u16) -> Option<Obstacle> {
 
 fn text_obstacle(arrival: &Arrival<'_>, text: &str) -> Option<Obstacle> {
     let status = arrival.status;
+    let is_json = text.trim_start().starts_with(['{', '[']);
+    // The strings of JSON count as lines.
+    let lines: Vec<&str> = text[..text.floor_char_boundary(2000)].split(if is_json { '"' } else { '\n' }).collect();
     if let Some(refusal) = by_status(status) {
-        let short = &text[..text.floor_char_boundary(2000)];
-        // The strings of JSON count as lines.
-        let lines: Vec<&str> =
-            short.split(if short.trim_start().starts_with(['{', '[']) { '"' } else { '\n' }).collect();
         let told = lines.iter().filter(|line| line.trim().contains(' ')).max_by_key(|line| line.len());
         return Some(explained(refusal, arrival, &lines, told.unwrap_or(&"")));
     }
-    let empty = text.trim().is_empty() && !is_absent(status);
-    empty.then(|| Obstacle::new(Reason::Empty, Cause::Unclear, Stage::Document, "The response is empty."))
+    // Some APIs send their errors with a status that says all is well.
+    let fits = |wording: &Wording| matches!(wording.reason, Reason::Login | Reason::RateLimit);
+    if is_json
+        && letters(text) < MAX_NOTICE_LETTERS
+        && let Some(found) = wording::notice(lines.iter().copied(), fits)
+    {
+        return Some(Obstacle::noticed(found, &lines));
+    }
+    if !text.trim().is_empty() || is_absent(status) {
+        return None;
+    }
+    let (reason, finding) = shortfall(arrival.end).unwrap_or((Reason::Empty, "The response is empty."));
+    Some(Obstacle::new(reason, Cause::Unclear, Stage::Document, finding))
+}
+
+/// Why a transfer brought nothing, if it ended early.
+fn shortfall(end: End) -> Option<(Reason, &'static str)> {
+    match end {
+        End::Complete => None,
+        End::Late => Some((Reason::Timeout, "Time ran out before any requested content arrived.")),
+        End::Cut => Some((Reason::Cut, "The site closed the connection before any requested content arrived.")),
+    }
 }
 
 /// What a site says can explain more than the status it sent. Otherwise `told` goes with the status.
@@ -317,7 +336,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
     let Arrival { requested, address, status, .. } = *arrival;
     let title = page.title.trim();
 
-    if address::is_login(address) && !address::is_login(requested) {
+    if address::leads_to_login(requested, address) {
         let finding = "The site sent the visit to a sign-in page.";
         return Some(Obstacle::new(Reason::Login, Cause::Page, Stage::Redirect, finding).quote(address.as_str()));
     }
@@ -330,7 +349,9 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         let found = Obstacle::new(Reason::SiteError, Cause::Page, Stage::Redirect, finding);
         return Some(found.quote(if title.is_empty() { address.as_str() } else { title }));
     }
-    if let Some(found) = bare(page) {
+    if !is_absent(status)
+        && let Some(found) = bare(page)
+    {
         return Some(found);
     }
     if let Some(refusal) = by_status(status) {
@@ -338,10 +359,15 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         return Some(explained(refusal, arrival, &opening(page, MIN_ARTICLE_LETTERS), told));
     }
 
-    let is_missing = says_missing(page);
+    let is_missing = says_missing(page, requested);
     if page.unlinked_letters < MAX_NOTICE_LETTERS && page.links < MAX_NOTICE_LINKS {
-        let fits = |wording: &Wording| {
-            !is_missing || matches!(wording.reason, Reason::Check | Reason::Country | Reason::Login)
+        let topic = topic(page, requested);
+        let asks_for_login = address::mentions_login(requested);
+        let fits = |wording: &Wording| match wording.reason {
+            _ if wording.is_in(topic) => false,
+            Reason::Login => !asks_for_login,
+            Reason::Check | Reason::Country => true,
+            _ => !is_missing,
         };
         let lines = opening(page, MAX_LETTERS_BEFORE_A_NOTICE);
         if let Some(found) = wording::notice(lines.iter().copied(), fits) {
@@ -350,7 +376,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
             let scripts = found.scripts || may_pass && page.can_still_change();
             return Some(found.scripts(scripts));
         }
-        if !address::is_login(requested) && wording::names_login(title) {
+        if !asks_for_login && topic.is_empty() && wording::names_login(title) {
             let found = Obstacle::new(Reason::Login, Cause::Page, Stage::Document, "The page is a sign-in form.");
             return Some(found.quote(title));
         }
@@ -366,7 +392,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         return Some(Obstacle::new(Reason::Empty, Cause::Page, Stage::Document, finding).scripts(true));
     }
     let is_shell = page.unlinked_letters <= 15 && arrival.browser.is_none() && page.can_still_change();
-    if is_missing || is_absent(status) && !is_shell {
+    if (is_missing || is_absent(status)) && !is_shell {
         return None;
     }
 
@@ -420,9 +446,18 @@ fn opening(page: &Page, within: usize) -> Vec<&str> {
     std::iter::once(page.title.trim()).chain(first).collect()
 }
 
-fn says_missing(page: &Page) -> bool {
+/// The title if it names what was asked for. An error in it is what the page is about, as in the report of a bug.
+fn topic<'a>(page: &'a Page, requested: &Url) -> &'a str {
+    let title = page.title.trim();
+    if address::is_named_by(requested, title) { title } else { "" }
+}
+
+/// Does the site say that what was asked for isn't there? It doesn't sell what's missing.
+fn says_missing(page: &Page, requested: &Url) -> bool {
     let within = if page.unlinked_letters < MAX_NOTICE_LETTERS { MAX_LETTERS_BEFORE_A_NOTICE } else { 0 };
-    wording::says_missing(opening(page, within).into_iter())
+    opening(page, within).into_iter().any(wording::says_missing)
+        && !wording::says_missing(topic(page, requested))
+        && !is_sold(page)
 }
 
 /// A page without text whose few scripts do one thing, such as a check.
@@ -439,17 +474,14 @@ fn bare(page: &Page) -> Option<Obstacle> {
     let signs = ["reload(", "submit(", "challenge", "verif", "captcha", "incapsula", "/tspd/"];
     signs.iter().any(|sign| code.contains(sign)).then(|| {
         let finding = "The page holds only the code of a check.";
-        Obstacle::new(Reason::Check, Cause::Client, Stage::Document, finding).quote(page.title.trim()).scripts(true)
+        let found = Obstacle::new(Reason::Check, Cause::Client, Stage::Document, finding);
+        found.quote(page.title.trim()).scripts(page.can_still_change())
     })
 }
 
 /// The start of a page counts if it holds a paragraph, mostly text without links, or more than a menu.
 fn unfinished(page: &Page, end: End) -> Option<Obstacle> {
-    let (reason, finding) = match end {
-        End::Complete => return None,
-        End::Late => (Reason::Timeout, "Time ran out before any requested content arrived."),
-        End::Cut => (Reason::Cut, "The site closed the connection before any requested content arrived."),
-    };
+    let (reason, finding) = shortfall(end)?;
     let all = letters(&page.text);
     let paragraphs = page.paragraph_letters + page.letters_not_shown();
     let is_mostly_unlinked = page.unlinked_letters >= MIN_CONTENT_LETTERS && 2 * page.unlinked_letters > all;
@@ -484,6 +516,11 @@ fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
     let told = if text.is_empty() { title } else { &text };
     let found = Obstacle::new(Reason::Empty, cause, Stage::Document, "The page holds no content.").quote(told);
     Some(found.scripts(page.can_still_change()))
+}
+
+/// Do readers pay for this page, or for the rest of it?
+fn is_sold(page: &Page) -> bool {
+    page.is_paid || Offer::find(page).is_some()
 }
 
 /// A line that offers the rest of the page to readers who pay.
@@ -569,10 +606,9 @@ mod tests {
         }
     }
 
-    fn visit(status: u16, body: Body<'_>) -> String {
+    fn visit(status: u16, end: End, body: Body<'_>) -> String {
         let address = Url::parse("https://api.example.org/v1/tides?port=north").unwrap();
         let headers = Headers::default();
-        let end = End::Complete;
         told(judge(&Arrival {
             requested: &address,
             address: &address,
@@ -588,6 +624,7 @@ mod tests {
     fn answers_without_html() {
         for (status, body, expected) in [
             (200, r#"{"error": "none", "tides": [1.2, 0.4]}"#, "readable"),
+            (200, r#"{"Error": "A valid API key is required."}"#, "Login Page: A valid API key is required."),
             (200, " \n", "Empty Unclear, other identity: "),
             (404, r#"{"message": "No such port."}"#, "readable"),
             (401, r#"{"code": 7, "message": "An API key is required."}"#, "Login Page: An API key is required."),
@@ -606,10 +643,11 @@ mod tests {
             ),
             (502, "upstream timed out", "SiteError Page: upstream timed out"),
         ] {
-            assert_eq!(visit(status, Body::Text(body)), expected);
+            assert_eq!(visit(status, End::Complete, Body::Text(body)), expected);
         }
-        assert_eq!(visit(200, Body::Binary), "readable");
-        assert_eq!(visit(403, Body::Binary), "Refused Unclear, other identity: 403");
+        assert_eq!(visit(200, End::Cut, Body::Text("")), "Cut Unclear, other identity: ");
+        assert_eq!(visit(200, End::Complete, Body::Binary), "readable");
+        assert_eq!(visit(403, End::Complete, Body::Binary), "Refused Unclear, other identity: 403");
     }
 
     #[test]
