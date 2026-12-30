@@ -9,6 +9,7 @@ use reqwest::{
     header::{ACCEPT_ENCODING, HeaderMap, HeaderName, HeaderValue},
     redirect, retry,
 };
+use rustls::pki_types::CertificateDer;
 use std::{
     cell::Cell,
     error::Error,
@@ -32,10 +33,7 @@ task_local! {
 pub struct Katik(Client);
 
 impl Katik {
-    pub fn new(names: Arc<Names>) -> Result<Self, String> {
-        // The verifiers of some systems fetch more certificates from addresses that a site chooses. This one doesn't use
-        // the network.
-        let authorities = rustls_native_certs::load_native_certs().certs;
+    pub fn new(names: Arc<Names>, authorities: &[CertificateDer<'_>]) -> Result<Self, String> {
         let authorities = authorities.iter().filter_map(|authority| Certificate::from_der(authority).ok());
         let layer = MapFutureLayer::new(|connection| async move {
             // Fails if the request took another connection and this one is only being kept for later.
@@ -57,7 +55,7 @@ impl Katik {
             .connector_layer(layer)
             .build()
             .map(Self)
-            .map_err(|_| "Katik's HTTP client didn't start. Check this computer's certificate authorities.".into())
+            .map_err(|_| "Katik's HTTP client didn't start.".into())
     }
 
     pub async fn send(&self, request: Request, until: Instant) -> Result<Response, NoResponse> {

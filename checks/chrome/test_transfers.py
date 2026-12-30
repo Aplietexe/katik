@@ -72,22 +72,28 @@ def test_a_cut_body_keeps_what_arrived(site: Site, send: Send, who: str) -> None
     def chunked(body: bytes) -> list[bytes]:
         return [head(200, [("Transfer-Encoding", "chunked")]), f"{len(body):x}\r\n".encode() + body + b"\r\n"]
 
-    def packed(name: str) -> Callable[[bytes], list[bytes]]:
+    def packed(name: str, *, noticeable: bool) -> Callable[[bytes], list[bytes]]:
+        """Send half of what the headers promise, or promise only half, as a cache may do after a failure."""
+
         def parts(body: bytes) -> list[bytes]:
             data = PACKED[name](body)
-            return [head(200, [("Content-Length", str(len(data))), ("Content-Encoding", name)]), data[: len(data) // 2]]
+            half = data[: len(data) // 2]
+            length = str(len(data if noticeable else half))
+            return [head(200, [("Content-Length", length), ("Content-Encoding", name)]), half]
 
         return parts
 
     site.answers["/cut/counted"] = cut(counted, BODY)
     site.answers["/cut/chunked"] = cut(chunked, BODY)
     for name in PACKED:
-        site.answers[f"/cut/{name}"] = cut(packed(name), LONG)
+        site.answers[f"/cut/{name}"] = cut(packed(name, noticeable=True), LONG)
+        site.answers[f"/cut/quietly/{name}"] = cut(packed(name, noticeable=False), LONG)
     bases = ("http://site.example", "https://site.example:8443")
     for base in bases:
         for result in send(*({"who": who, "url": f"{base}/cut/{name}"} for name in ("counted", "chunked"))):
             assert (result["status"], result["end"], result["start"]) == (200, "Cut", TEXT), result["address"]
-        for result in send(*({"who": who, "url": f"{base}/cut/{name}"} for name in PACKED)):
+        paths = [f"{folder}/{name}" for folder in ("cut", "cut/quietly") for name in PACKED]
+        for result in send(*({"who": who, "url": f"{base}/{path}"} for path in paths)):
             assert (result["status"], result["end"]) == (200, "Cut"), result["address"]
             assert result["start"].encode() == LONG[:4096], result["address"]
             assert 0.3 < result["length"] / len(LONG) < 0.6, result["address"]

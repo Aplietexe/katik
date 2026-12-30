@@ -6,12 +6,13 @@ use super::{
     names::Names,
 };
 use crate::cookies::same_site;
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use katik_core::judge::{End, Silence};
+use rustls::pki_types::CertificateDer;
 use std::{
     ffi::{CStr, c_int},
     fmt,
     net::IpAddr,
-    path::Path,
     sync::{Arc, mpsc},
     thread,
 };
@@ -23,9 +24,10 @@ use url::Url;
 
 /// The network signature. Chrome 154 to 159 share it.
 const PROFILE: &CStr = c"chrome154";
-const PLATFORM: &str = if cfg!(target_os = "macos") { r#""macOS""# } else { r#""Linux""# };
-const BRANDS: &str = r#""Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159""#;
-const USER_AGENT: &str = if cfg!(target_os = "macos") {
+// What a page's scripts read has to agree with these.
+pub(crate) const PLATFORM: &str = if cfg!(target_os = "macos") { r#""macOS""# } else { r#""Linux""# };
+pub(crate) const BRANDS: &str = r#""Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159""#;
+pub(crate) const USER_AGENT: &str = if cfg!(target_os = "macos") {
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
 } else {
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
@@ -62,18 +64,13 @@ impl Drop for Nudge {
 }
 
 impl Chrome {
-    pub fn new(names: Arc<Names>) -> Result<Self, String> {
-        // Where Debian, Fedora and macOS keep all authorities in one file.
-        let certificates =
-            [c"/etc/ssl/certs/ca-certificates.crt", c"/etc/pki/tls/certs/ca-bundle.crt", c"/etc/ssl/cert.pem"]
-                .into_iter()
-                .find(|file| file.to_str().is_ok_and(|file| Path::new(file).exists()))
-                .ok_or("Katik found no list of certificate authorities. Install the package ca-certificates.")?;
+    pub fn new(names: Arc<Names>, authorities: &[CertificateDer<'_>]) -> Result<Self, String> {
+        let authorities: String = authorities.iter().map(|authority| pem(authority)).collect();
         let (multi, waker) = Multi::new(CONNECTIONS_PER_HOST)?;
         let (orders, inbox) = mpsc::channel();
         thread::Builder::new()
             .name("katik-chrome".into())
-            .spawn(move || run(multi, certificates, &inbox))
+            .spawn(move || run(multi, authorities.as_bytes(), &inbox))
             .map_err(|e| format!("Katik's HTTP client didn't start: {e}."))?;
         Ok(Self { names, orders, nudge: Nudge(waker) })
     }
@@ -104,8 +101,14 @@ impl fmt::Debug for Chrome {
     }
 }
 
+/// The text form of a certificate, the only one that curl reads.
+fn pem(certificate: &[u8]) -> String {
+    let lines: String = certificate.chunks(48).map(|bytes| BASE64_STANDARD.encode(bytes) + "\n").collect();
+    format!("-----BEGIN CERTIFICATE-----\n{lines}-----END CERTIFICATE-----\n")
+}
+
 /// Ends when `Chrome` is gone or curl can't go on. Whoever still waits then sees that the sender is gone.
-fn run(mut multi: Multi<(String, oneshot::Sender<Answer>)>, certificates: &CStr, inbox: &mpsc::Receiver<Order>) {
+fn run(mut multi: Multi<(String, oneshot::Sender<Answer>)>, authorities: &[u8], inbox: &mpsc::Receiver<Order>) {
     loop {
         multi.retain(|(_, answer)| !answer.is_closed());
         loop {
@@ -114,7 +117,7 @@ fn run(mut multi: Multi<(String, oneshot::Sender<Answer>)>, certificates: &CStr,
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => return,
             };
-            match transfer(&request, &addresses, certificates, until) {
+            match transfer(&request, &addresses, authorities, until) {
                 Ok(transfer) => {
                     let host = request.url.host_str().unwrap_or_default().to_owned();
                     multi.add(transfer, (host, answer));
@@ -133,7 +136,7 @@ fn run(mut multi: Multi<(String, oneshot::Sender<Answer>)>, certificates: &CStr,
     }
 }
 
-fn transfer(request: &Request, addresses: &[IpAddr], certificates: &CStr, until: Instant) -> Result<Transfer, String> {
+fn transfer(request: &Request, addresses: &[IpAddr], authorities: &[u8], until: Instant) -> Result<Transfer, String> {
     let port = request.url.port_or_known_default().unwrap_or_default();
     Transfer::new(&Outgoing {
         profile: PROFILE,
@@ -143,7 +146,7 @@ fn transfer(request: &Request, addresses: &[IpAddr], certificates: &CStr, until:
         weight: priority(request.purpose).1,
         body: &request.body,
         host: request.url.domain().map(|name| (name, port, addresses)),
-        certificates,
+        authorities,
         time: until.saturating_duration_since(Instant::now()),
     })
 }
