@@ -49,19 +49,21 @@ pub enum Said {
 #[serde(rename_all = "camelCase")]
 pub struct Paused {
     pub request_id: String,
-    pub resource_type: String,
+    /// What the browser calls the page or worker that asks.
+    pub frame_id: String,
+    #[serde(rename = "resourceType")]
+    pub resource: Resource,
     pub request: Wanted,
 }
 
-impl Paused {
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub enum Resource {
     /// The page is about to become another one.
-    pub fn navigates(&self) -> bool {
-        self.resource_type == "Document"
-    }
-
-    pub fn is_data(&self) -> bool {
-        matches!(self.resource_type.as_str(), "XHR" | "Fetch" | "EventSource")
-    }
+    Document,
+    Script,
+    /// `fetch`, `XMLHttpRequest` and `EventSource`. The browser loads nothing else.
+    #[serde(other)]
+    Data,
 }
 
 #[derive(Debug, Deserialize)]

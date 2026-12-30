@@ -1,8 +1,9 @@
 """The world and Katik's client in it."""
 
+import contextlib
 import json
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from pathlib import Path
 
 import pytest
@@ -12,8 +13,10 @@ from server import NAMES, SILENT, Site
 from web import furnish
 
 type Send = Callable[..., list[dict]]
+type Render = Callable[..., list[dict]]
 
 EXAMPLES = Path(__file__).parents[2] / "target/debug/examples"
+BROWSER = "/usr/local/bin/lightpanda"
 
 
 @pytest.fixture(scope="session")
@@ -36,3 +39,29 @@ def send(site: Site) -> Send:
         return [json.loads(line) for line in done.stdout.splitlines()]
 
     return send
+
+
+@pytest.fixture(scope="session")
+def render(site: Site) -> Render:
+    """Open pages in one browser, all at once. The results come in the same order."""
+    assert site
+
+    def render(*orders: dict) -> list[dict]:
+        with rendering(*orders) as program:
+            out, _ = program.communicate(timeout=60)
+        assert program.returncode == 0
+        return [json.loads(line) for line in out.splitlines()]
+
+    return render
+
+
+@contextlib.contextmanager
+def rendering(*orders: dict) -> Generator[subprocess.Popen[str]]:
+    with subprocess.Popen(
+        [EXAMPLES / "render"], env={"BROWSER": BROWSER}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    ) as program:
+        assert program.stdin
+        program.stdin.write("".join(json.dumps(order) + "\n" for order in orders))
+        program.stdin.close()
+        program.stdin = None
+        yield program

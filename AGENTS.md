@@ -66,7 +66,7 @@ Try the installed tools in all four clients on the owner's computers. Measure la
 
 The release check looks for false successes, where Katik calls a page readable but the requested content is missing. Since pages on one site often share a layout, reserve whole sites for release and leave them out of tuning and routine runs.
 
-1. Check that the saved pages are complete, then run `./check pages` on the reserved sites.
+1. Check that the saved pages are complete, then run `./check pages FOLDER` on the folder with the reserved sites.
 2. Draw 300 pages at random from those Katik called readable. If 1% were false successes, the chance of missing them all would be under 5%.
 3. Mix in failed visits. Give an independent reader the requests and captured pages without Katik's decisions. Ask which pages answered the request.
 4. Score the original 300 without replacing any. Check that callers can read the requested content in Katik's output, including any continuation. Inspect the shortest replies separately to catch empty shells the sample might miss.

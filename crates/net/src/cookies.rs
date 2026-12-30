@@ -151,6 +151,8 @@ fn is_below(host: &str, domain: &str) -> bool {
 
 /// A domain under which anyone can get a name, such as `co.uk` or `github.io`.
 fn is_public_suffix(domain: &str) -> bool {
+    // A dot at the end changes nothing about who can get a name.
+    let domain = domain.trim_end_matches('.');
     psl::suffix_str(domain) == Some(domain)
 }
 
@@ -237,6 +239,8 @@ mod tests {
         let mut jar = Cookies::default();
         set(&mut jar, "https://someone.github.io/", &["x=1; Domain=github.io", "y=2; Domain=someone.github.io"]);
         assert_eq!(sent(&jar, "https://someone.github.io/"), "y=2");
+        set(&mut jar, "https://shop.com./", &["dot=1; Domain=com."]);
+        assert_eq!(sent(&jar, "https://bank.com./"), "");
         set(&mut jar, "http://93.184.216.34/", &["ip=1", "ip2=1; Domain=184.216.34"]);
         assert_eq!(sent(&jar, "http://93.184.216.34/"), "ip=1");
         set(&mut jar, "http://plain.example/", &["secure=1; Secure"]);

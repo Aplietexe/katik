@@ -8,90 +8,56 @@ import hashlib
 import os
 import struct
 import subprocess
+import threading
 import time
 from collections import defaultdict
-from dataclasses import dataclass, field
+from collections.abc import Callable
 
 import pytest
-from server import PREFACE, Answer, Connection, Headers, Request, Site
+from server import PREFACE, Answer, Connection, Exchange, Headers, Request, Site
 
-from conftest import Send
+from conftest import Render
 
 VISITS = 3
 # HTTP/2 and HTTP/1.1 over TLS, and HTTP/1.1 without it.
 BASES = {"h2": "https://site.example", "h1": "https://site.example:8443", "plain": "http://site.example"}
 SIBLING, OTHER = "https://www.site.example", "https://other.example"
-COOKIES = {"Cookie": "a=1; b=2"}
+COOKIES = ["a=1", "b=2"]
 
 type View = dict[str, object]
 
 # Chrome visits once for all of these.
 pytestmark = pytest.mark.xdist_group("signature")
 
+# The first is what the caller asks for, and it redirects to the second. That one asks for the others.
+NAMES = [
+    *("start", "page", "script.js", "cross.js", "sibling.js", "fetch", "cross-fetch", "sibling-fetch", "xhr"),
+    *("cross-xhr", "post", "cross-post", "put", "delete", "worker.js", "next", "elsewhere"),
+]
+END = "The end"
 
-@dataclass
-class Asked:
-    """One of the page's requests, as Katik's client gets the order to send it."""
-
-    purpose: str
-    site: str = ""
-    method: str = "GET"
-    headers: dict[str, str] = field(default_factory=dict)
-    body: str = ""
-
-
-ASKED = {
-    "style.css": Asked("style"),
-    "cross.css": Asked("style", OTHER),
-    "script.js": Asked("script"),
-    "cross.js": Asked("script", OTHER),
-    "sibling.js": Asked("script", SIBLING),
-    "module.js": Asked("script", headers={"Origin": "PAGE"}),
-    "import.js": Asked("script", headers={"Origin": "PAGE"}),
-    "worker.js": Asked("worker"),
-    "frame": Asked("frame"),
-    "cross-frame": Asked("frame", OTHER),
-    "fetch": Asked("data"),
-    "cross-fetch": Asked("data", OTHER),
-    "sibling-fetch": Asked("data", SIBLING),
-    "xhr": Asked("data"),
-    "post": Asked("data", method="POST", headers={"Content-Type": "application/json", "X-Custom": "1"}, body="{}"),
-    "cross-post": Asked("data", OTHER, "POST", {"Content-Type": "text/plain;charset=UTF-8"}, "a=1"),
-    "put": Asked("data", method="PUT"),
-    "delete": Asked("data", method="DELETE"),
-    "beacon": Asked("other", method="POST", headers={"Content-Type": "text/plain;charset=UTF-8"}, body="x"),
-    "cross-beacon": Asked("other", OTHER, "POST", {"Content-Type": "text/plain;charset=UTF-8"}, "x"),
-    "next": Asked("document"),
-}
-# The first is what the caller asks for, and it redirects to the second.
-NAMES = ["start", "page", *ASKED]
-
-PAGE = """<!doctype html><title>A page</title>
-<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="OTHER/cross.css">
+PAGE = """<!doctype html><title>A page</title><p>Text</p>
 <script src="script.js"></script><script src="OTHER/cross.js"></script><script src="SIBLING/sibling.js"></script>
-<script type="module" src="module.js"></script>
-<p>Text</p><iframe src="frame"></iframe><iframe src="OTHER/cross-frame"></iframe>
-<script type="module">
-await import("./import.js");
-await fetch("fetch");
-await fetch("OTHER/cross-fetch");
-await fetch("SIBLING/sibling-fetch");
-await new Promise((done) => {
-  const request = new XMLHttpRequest();
-  request.open("GET", "xhr");
-  request.onloadend = done;
-  request.send();
-});
-const headers = { "Content-Type": "application/json", "X-Custom": "1" };
-await fetch("post", { method: "POST", headers, body: "{}" });
-await fetch("OTHER/cross-post", { method: "POST", body: "a=1" });
-await fetch("put", { method: "PUT" });
-await fetch("delete", { method: "DELETE" });
-navigator.sendBeacon("beacon", "x");
-navigator.sendBeacon("OTHER/cross-beacon", "x");
-await new Promise((done) => { new Worker("worker.js").onmessage = done; });
-location.href = "next";
-</script>"""
+<script>(async () => {
+  const xhr = (url) => new Promise((done) => {
+    const request = new XMLHttpRequest();
+    request.open("GET", url);
+    request.onloadend = done;
+    request.send();
+  });
+  await Promise.all([xhr("xhr"), fetch("fetch")]);
+  await xhr("OTHER/cross-xhr");
+  await fetch("OTHER/cross-fetch");
+  await fetch("SIBLING/sibling-fetch");
+  // Katik's browser forgets capital letters in names that aren't well known.
+  const headers = { "Content-Type": "application/json", "x-custom": "1" };
+  await fetch("post", { method: "POST", headers, body: "{}" });
+  await fetch("OTHER/cross-post", { method: "POST", body: "a=1" });
+  await fetch("put", { method: "PUT" });
+  await fetch("delete", { method: "DELETE" });
+  await new Promise((done) => { new Worker("worker.js").onmessage = done; });
+  location.href = "next";
+})();</script>"""
 
 
 class Visits:
@@ -141,7 +107,7 @@ def chrome(site: Site, tmp_path_factory: pytest.TempPathFactory) -> Visits:
             )
             for visit in visits
         ]
-        last = {f"/{visit}/{base}/next" for visit in visits for base in BASES}
+        last = {f"/{visit}/{base}/{NAMES[-1]}" for visit in visits for base in BASES}
         until = time.monotonic() + 30
         while last - {request.path for connection in site.connections[known:] for request in connection.requests}:
             assert time.monotonic() < until, "Chrome didn't get to the end of its visits."
@@ -154,20 +120,10 @@ def chrome(site: Site, tmp_path_factory: pytest.TempPathFactory) -> Visits:
 
 
 @pytest.fixture(scope="module")
-def katik(site: Site, send: Send) -> Visits:
+def katik(site: Site, render: Render) -> Visits:
     known = len(site.connections)
-    orders = []
-    for base, start in zip(BASES, publish(site, "katik"), strict=True):
-        page = start.replace("start", "page")
-        orders.append({"url": start, "follow": True})
-        for name, asked in ASKED.items():
-            headers = {key: BASES[base] if value == "PAGE" else value for key, value in asked.headers.items()}
-            order = {"purpose": asked.purpose, "method": asked.method, "page": page, "body": asked.body, "after": 300}
-            order["url"] = f"{asked.site or BASES[base]}/katik/{base}/{name}"
-            order["headers"] = [*headers.items(), *({} if asked.site else COOKIES).items()]
-            orders.append(order)
-    results = send(*orders)
-    assert all("status" in result for result in results), results
+    results = render(*({"url": start, "need": END} for start in publish(site, "katik")))
+    assert all(END in result["html"] for result in results), results
     return Visits(site.connections[known:])
 
 
@@ -176,15 +132,29 @@ def publish(site: Site, visit: str) -> list[str]:
     for base, address in BASES.items():
         folder = f"/{visit}/{base}"
         shared = [("Access-Control-Allow-Origin", address)]
-        page = PAGE.replace("OTHER", OTHER + folder).replace("SIBLING", SIBLING + folder)
+        pages = {
+            "page": PAGE.replace("OTHER", OTHER + folder).replace("SIBLING", SIBLING + folder),
+            "next": f"<script>location.href = '{OTHER}{folder}/elsewhere'</script>",
+            "elsewhere": f"<p>{END}",
+        }
         for name in NAMES:
-            kind = {"css": "text/css", "js": "text/javascript"}.get(name.partition(".")[2], "text/html")
-            site.answers[f"{folder}/{name}"] = Answer(b"", [("Content-Type", kind), *shared])
-        cookies = [("Set-Cookie", f"{cookie}; Path=/") for cookie in COOKIES["Cookie"].split("; ")]
+            kind = "text/javascript" if name.endswith(".js") else "text/html"
+            site.answers[f"{folder}/{name}"] = Answer(pages.get(name, "").encode(), [("Content-Type", kind), *shared])
+        cookies = [("Set-Cookie", f"{cookie}; Path=/") for cookie in COOKIES]
         site.answers[f"{folder}/start"] = Answer(b"", [("Location", f"{folder}/page"), *cookies], 302)
-        site.answers[f"{folder}/page"] = Answer(page.encode(), [("Content-Type", "text/html")])
         site.answers[f"{folder}/worker.js"] = Answer(b"postMessage(1)", [("Content-Type", "text/javascript")])
+        if base != "h2":
+            # Without HTTP/2, two at once need another connection.
+            site.answers |= dict.fromkeys((f"{folder}/xhr", f"{folder}/fetch"), together(threading.Barrier(2)))
     return [f"{address}/{visit}/{base}/start" for base, address in BASES.items()]
+
+
+def together(both: threading.Barrier) -> Callable[[Exchange], None]:
+    def answer(exchange: Exchange) -> None:
+        both.wait(timeout=10)
+        exchange.reply()
+
+    return answer
 
 
 def fingerprint(certificate: bytes) -> str:

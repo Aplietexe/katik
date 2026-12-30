@@ -5,12 +5,29 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// False for this computer, its networks and any address that isn't globally reachable.
 pub fn is_public(address: IpAddr) -> bool {
+    let address = unwrapped(address);
     is_global(address) && !is_nearby(address)
+}
+
+/// The IPv4 address in an IPv6 one that only stands for it: another way to write it, or the way to reach it through the
+/// NAT64 gateway of a network without IPv4.
+fn unwrapped(address: IpAddr) -> IpAddr {
+    let IpAddr::V6(v6) = address else { return address };
+    match v6.segments() {
+        [0, 0, 0, 0, 0, 0xffff, high, low] | [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
+            Ipv4Addr::from(u32::from(high) << 16 | u32::from(low)).into()
+        }
+        _ => address,
+    }
 }
 
 /// Whether one of this computer's networks holds the address. With IPv6, devices at home have global addresses too.
 fn is_nearby(address: IpAddr) -> bool {
-    let holds = |network: &IfAddr| match (network, address.to_canonical()) {
+    let holds = |network: &IfAddr| match (network, address) {
+        _ if network.ip() == address => true,
+        // Some tunnels report no mask. They hold only their own address.
+        (IfAddr::V4(own), _) if own.netmask.is_unspecified() => false,
+        (IfAddr::V6(own), _) if own.netmask.is_unspecified() => false,
         (IfAddr::V4(own), IpAddr::V4(address)) => own.ip & own.netmask == address & own.netmask,
         (IfAddr::V6(own), IpAddr::V6(address)) => own.ip & own.netmask == address & own.netmask,
         _ => false,
@@ -45,10 +62,6 @@ fn is_global_v4(address: Ipv4Addr) -> bool {
 
 fn is_global_v6(address: Ipv6Addr) -> bool {
     match address.segments() {
-        // An IPv4 address, written as IPv6 or reached through the NAT64 gateway of a network without IPv4.
-        [0, 0, 0, 0, 0, 0xffff, high, low] | [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
-            is_global_v4(Ipv4Addr::from(u32::from(high) << 16 | u32::from(low)))
-        }
         // Protocol assignments with Teredo and benchmarking, documentation, 6to4, and documentation again.
         [0x2001, 0..=0x1ff | 0xdb8, ..] | [0x2002, ..] | [0x3fff, 0..=0xfff, ..] => false,
         // Only this eighth of all addresses is handed out for public use.
@@ -91,7 +104,7 @@ mod tests {
             // Private, link-local and multicast are inside.
             ("3fff:ffff::", "4000::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", ""),
         ];
-        let is_global = |text: &str| is_global(text.parse().unwrap());
+        let is_global = |text: &str| is_global(unwrapped(text.parse().unwrap()));
         for (before, first, last, after) in v4.into_iter().chain(v6) {
             assert!(before.is_empty() || is_global(before), "{before}");
             assert!(!is_global(first), "{first}");

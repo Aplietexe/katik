@@ -143,7 +143,8 @@ def furnish(authority: trustme.CA, hosts: str = "") -> None:
     (etc / "ssl/certs/ca-certificates.crt").write_bytes(authority.cert_pem.bytes())
     for place in (*SITES, *RESERVED):
         subprocess.run(["ip", "route", "replace", "local", place, "dev", "lo"], check=True)
-    for address in OWN:
+    # Some tunnels have an address without a mask, like the last one. Public sites have to stay within reach.
+    for address in (*OWN, "10.8.0.2/0"):
         subprocess.run(["ip", "address", "replace", address, "dev", "lo"], check=True)
 
 

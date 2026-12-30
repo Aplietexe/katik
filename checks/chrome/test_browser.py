@@ -8,50 +8,19 @@ import re
 import signal
 import subprocess
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import pytest
 from server import Answer, Exchange, Headers, Site
 
-from conftest import EXAMPLES
-
-type Render = Callable[..., list[dict]]
-
-BROWSER = "/usr/local/bin/lightpanda"
+from conftest import BROWSER, Render, rendering
 
 HTML = [("Content-Type", "text/html; charset=utf-8")]
 SCRIPT = [("Content-Type", "text/javascript")]
 # The checks look for the word in HTML that includes the script, so the script never has it in one piece.
 WRITE = """const write = (text = "nee" + "dle") =>
   document.body.append(Object.assign(document.createElement("p"), { textContent: text }));"""
-
-
-@pytest.fixture(scope="session")
-def render(site: Site) -> Render:
-    """Open pages in one browser, all at once. The results come in the same order."""
-    assert site
-
-    def render(*orders: dict) -> list[dict]:
-        with rendering(*orders) as program:
-            out, _ = program.communicate(timeout=60)
-        assert program.returncode == 0
-        return [json.loads(line) for line in out.splitlines()]
-
-    return render
-
-
-@contextlib.contextmanager
-def rendering(*orders: dict) -> Generator[subprocess.Popen[str]]:
-    with subprocess.Popen(
-        [EXAMPLES / "render"], env={"BROWSER": BROWSER}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
-    ) as program:
-        assert program.stdin
-        program.stdin.write("".join(json.dumps(order) + "\n" for order in orders))
-        program.stdin.close()
-        program.stdin = None
-        yield program
 
 
 def page(script: str = "", body: str = "", headers: Headers | None = None, status: int = 200) -> Answer:
@@ -266,15 +235,15 @@ def test_no_browser_outlives_its_page_or_katik(site: Site) -> None:
 
 
 def test_every_request_of_a_page_comes_from_katik(site: Site, render: Render) -> None:
-    """Katik's client sends them all, with the purpose that Chrome would give."""
+    """Katik's client sends them all, with the purpose that Chrome would give and the referrer that the page allows."""
     both = """
         const attempt = action => { try { Promise.resolve(action()).catch(() => {}); } catch {} };
-        const base = "https://site.example/direct/";
+        const base = "https://site.example/PAGE/";
         attempt(() => fetch(base + "fetch"));
         attempt(() => fetch(base + "post", { method: "POST", body: "x", mode: "no-cors" }));
         attempt(() => { const r = new XMLHttpRequest(); r.open("GET", base + "xhr"); r.send(); });
         attempt(() => new EventSource(base + "events"));
-        attempt(() => new WebSocket("wss://site.example/direct/socket"));
+        attempt(() => new WebSocket("wss://site.example/PAGE/socket"));
         attempt(() => import(base + "module.js"));"""
     page_only = """
         navigator.sendBeacon(base + "beacon", "x");
@@ -287,18 +256,24 @@ def test_every_request_of_a_page_comes_from_katik(site: Site, render: Render) ->
         }
         attempt(() => new Worker(base + "worker.js"));
         attempt(() => window.open(base + "popup"));"""
-    site.answers |= {
-        "/tries": page(f"{both}{page_only} new Worker('/tries.js').onmessage = message => write(message.data)"),
-        "/tries.js": Answer(f"{both} setTimeout(() => postMessage('needle'), 500)".encode(), SCRIPT),
-    }
-    [tried] = render({"url": "http://site.example/tries", "within": 8000})
-    assert "needle" in tried["html"]
+    policies = {"open": [], "closed": [("Referrer-Policy", "no-referrer")]}
+    for name, policy in policies.items():
+        script = f"{both}{page_only} new Worker('/PAGE.js').onmessage = message => write(message.data)"
+        worker = f"{both} setTimeout(() => postMessage('needle'), 500)"
+        site.answers[f"/{name}"] = page(script.replace("PAGE", name), headers=policy)
+        site.answers[f"/{name}.js"] = Answer(worker.replace("PAGE", name).encode(), SCRIPT)
+    for tried in render(*({"url": f"https://site.example/{name}", "within": 8000} for name in policies)):
+        assert "needle" in tried["html"]
     requests = [request for connection in site.connections for request in connection.requests]
-    direct = [request for request in requests if request.path.startswith("/direct/")]
-    assert not [request for request in direct if "Chrome/" not in (request.get("user-agent") or "")]
-    purposes = {request.path.removeprefix("/direct/"): request.get("sec-fetch-dest") for request in direct}
     data = dict.fromkeys(["fetch", "post", "xhr", "events"], "empty")
-    assert purposes == data | {"module.js": "script", "script": "script", "worker.js": "worker"}
+    for name, policy in policies.items():
+        direct = [request for request in requests if request.path.startswith(f"/{name}/")]
+        assert not [request for request in direct if "Chrome/" not in (request.get("user-agent") or "")]
+        purposes = {request.path.removeprefix(f"/{name}/"): request.get("sec-fetch-dest") for request in direct}
+        assert purposes == data | {"module.js": "script", "script": "script", "worker.js": "worker"}
+        referrers = {request.get("referer") for request in direct if request.get("sec-fetch-dest") != "worker"}
+        asking = {f"https://site.example/{name}", f"https://site.example/{name}.js"}
+        assert referrers == ({None} if policy else asking)
 
 
 def test_a_page_stays_where_chrome_stays(site: Site, render: Render) -> None:
