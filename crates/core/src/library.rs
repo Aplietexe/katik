@@ -69,7 +69,6 @@ impl<T> Library<T> {
                 return Answer::Join(*copy);
             }
         }
-        self.make_room();
         let copy = self.next_id(Kind::Page);
         self.running_urls.insert(copy, url.to_owned());
         Answer::Start(copy)
@@ -98,6 +97,7 @@ impl<T> Library<T> {
     pub fn add(&mut self, copy: CopyId, content: T) {
         self.copies.insert(copy, Entry { content, last_use: 0 });
         self.touch(copy);
+        self.make_room();
     }
 
     pub fn get(&mut self, copy: CopyId) -> Option<&T> {
@@ -105,7 +105,7 @@ impl<T> Library<T> {
         self.copies.get(&copy).map(|entry| &entry.content)
     }
 
-    /// Frees space before a download. The least recently used copies go first, and those that a call is showing stay.
+    /// The least recently used copies go first, and those that a call is showing stay.
     fn make_room(&mut self) {
         let bytes = |entry: &Entry<T>| (self.bytes_of)(&entry.content);
         while self.copies.values().map(bytes).sum::<u64>() > self.most_bytes {
@@ -211,8 +211,6 @@ mod tests {
                             Answer::Start(copy) => {
                                 prop_assert!(copy.number > started, "numbers are never reused");
                                 started = copy.number;
-                                let kept: u64 = library.copies.keys().map(|copy| facts[copy].1).sum();
-                                prop_assert!(kept <= 100, "{kept} bytes are left before a download");
                                 prop_assert!(refresh || best.is_none() && running.iter().all(|(u, _)| *u != url));
                                 running.push((url, copy));
                             }
@@ -224,7 +222,9 @@ mod tests {
                         library.finish(copy, ending, fact.clone(), now);
                         facts.insert(copy, fact);
                         history.finished.push((url, copy, ending, now));
-                        prop_assert!(library.get(copy).is_some(), "a copy stays until the next download");
+                        prop_assert!(library.get(copy).is_some(), "a copy stays at least until the next one");
+                        let kept: u64 = library.copies.keys().map(|copy| facts[copy].1).sum();
+                        prop_assert!(kept <= 100, "{kept} bytes are left after a download");
                     }
                     Act::Abandon { which } if !running.is_empty() => {
                         library.abandon(running.remove(which % running.len()).1);
@@ -281,13 +281,14 @@ mod tests {
     #[test]
     fn the_least_recently_used_copy_that_no_call_shows_goes_first() {
         let mut library = Library::new(10, |bytes| *bytes, |bytes| *bytes == 3);
-        let copies = [3, 4, 4].map(|bytes| {
+        let add = |library: &mut Library<u64>, bytes| {
             let copy = library.next_id(Kind::Search);
             library.add(copy, bytes);
             copy
-        });
-        library.get(copies[1]);
-        start(&mut library, false, Now::ZERO);
-        assert_eq!(copies.map(|copy| library.get(copy).is_some()), [true, true, false]);
+        };
+        let first = [3, 2, 2].map(|bytes| add(&mut library, bytes));
+        library.get(first[1]);
+        add(&mut library, 4);
+        assert_eq!(first.map(|copy| library.get(copy).is_some()), [true, true, false]);
     }
 }

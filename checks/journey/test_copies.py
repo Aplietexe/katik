@@ -155,12 +155,14 @@ def test_the_oldest_copies_make_room(web: Web, katik: Katik) -> None:
     for number in (2, 3, 0):
         assert not katik.open(pages[number].reference).error
     web[GAUGE] = answer(reading(1))
-    assert "Reading number 1" in katik.open(GAUGE).text
+    new, oldest = katik.open_all(GAUGE, pages[1].reference)
+    assert "Reading number 1" in new.text
+    assert not oldest.error, "A call gets the copies that it names."
     assert sum(file.stat().st_size for file in katik.files()) <= 256 << 20
     for number, page in enumerate(pages):
         assert page.saved
-        kept = number != 1
-        assert page.saved.exists() == kept, "The least recently used copy goes first, with its file."
+        kept = number != 2
+        assert page.saved.exists() == kept, "The least recently used of the other copies goes, with its file."
         assert bool(katik.open(page.reference).error) != kept
         if kept:
             assert page.saved.read_bytes()[:2] == bytes([number, 0xFF])
