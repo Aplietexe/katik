@@ -1,6 +1,6 @@
 //! Requests under Katik's own name.
 
-use super::{MAX_BODY, NoResponse, Request, Response, header, names::Names};
+use super::{MAX_BODY, NoResponse, Request, Response, header, is_open_ended, names::Names};
 use crate::policy::is_public;
 use katik_core::judge::{End, Headers, Silence};
 use reqwest::{
@@ -91,10 +91,13 @@ impl Katik {
         let status = answer.status().as_u16();
         let headers =
             Headers(answer.headers().iter().map(|(name, value)| header(name.as_ref(), value.as_bytes())).collect());
+        let open_ended = is_open_ended(&headers);
         let mut body = Vec::new();
         let end = loop {
             match timeout_at(until, answer.chunk()).await {
                 Err(_) => break End::Late,
+                // As in the other client, an end without a farewell counts as the end.
+                Ok(Err(error)) if open_ended && broken(&error, &[io::ErrorKind::UnexpectedEof]) => break End::Complete,
                 Ok(Err(_)) => break End::Cut,
                 Ok(Ok(None)) => break End::Complete,
                 Ok(Ok(Some(chunk))) if body.len() + chunk.len() > MAX_BODY => return Err(NoResponse::too_long()),
@@ -114,13 +117,17 @@ fn no_response(host: &str, error: &reqwest::Error) -> NoResponse {
             return NoResponse::bad_certificate();
         }
     }
-    let kinds: Vec<_> = causes(error).filter_map(|e| e.downcast_ref::<io::Error>()).map(io::Error::kind).collect();
     let closed = [io::ErrorKind::ConnectionReset, io::ErrorKind::UnexpectedEof, io::ErrorKind::BrokenPipe];
-    NoResponse::Site(if error.is_connect() && !kinds.iter().any(|kind| closed.contains(kind)) {
+    let in_handshake = causes(error).any(|cause| cause.is::<rustls::Error>());
+    NoResponse::Site(if error.is_connect() && !in_handshake && !broken(error, &closed) {
         Silence::Unreachable("The site didn't accept a connection.".into())
     } else {
         Silence::Cut
     })
+}
+
+fn broken(error: &reqwest::Error, how: &[io::ErrorKind]) -> bool {
+    causes(error).filter_map(|cause| cause.downcast_ref::<io::Error>()).any(|error| how.contains(&error.kind()))
 }
 
 /// The error and what's behind it. An `io::Error` hides the error it wraps from `source`.

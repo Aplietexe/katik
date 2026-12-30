@@ -6,6 +6,7 @@ use katik_core::judge::Headers;
 use socket2::{Domain, Protocol, SockAddr, SockAddrStorage, Socket, Type};
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_void},
+    io,
     net::IpAddr,
     os::fd::IntoRawFd,
     ptr, slice,
@@ -42,7 +43,6 @@ const OPEN_SOCKET_DATA: c_int = 10_164;
 const COPY_POST_FIELDS: c_int = 10_165;
 const RESOLVE: c_int = 10_203;
 const PATH_AS_IS: c_int = 234;
-const PIPE_WAIT: c_int = 237;
 const PROTOCOLS: c_int = 10_318;
 const SPLIT_COOKIES: c_int = 1_023;
 const WRITE_FUNCTION: c_int = 20_011;
@@ -51,7 +51,8 @@ const OPEN_SOCKET_FUNCTION: c_int = 20_163;
 const POST_FIELD_SIZE: c_int = 30_120;
 const MAX_HOST_CONNECTIONS: c_int = 7;
 
-const PRETRANSFER_TIME: c_int = 0x60_0000 + 53;
+const REQUEST_SIZE: c_int = 0x20_0000 + 12;
+const OS_ERROR: c_int = 0x20_0000 + 25;
 const GLOBAL_ALL: c_long = 3;
 const DONE: c_int = 1;
 const BAD_SOCKET: c_int = -1;
@@ -116,6 +117,8 @@ pub struct Incoming {
     pub headers: Headers,
     /// The final headers are complete.
     pub begun: bool,
+    /// Only the end of the connection marks the end of the body.
+    pub open_ended: bool,
     pub body: Vec<u8>,
     /// The body went over `MAX_BODY`.
     pub too_long: bool,
@@ -156,7 +159,6 @@ impl Transfer {
         self.text(CA_FILE, outgoing.certificates)?;
         self.number(NO_SIGNAL, 1)?;
         self.number(PATH_AS_IS, 1)?;
-        self.number(PIPE_WAIT, 1)?;
         self.number(SPLIT_COOKIES, 1)?;
         // Zero would mean no limit.
         self.number(TIMEOUT_MS, c_long::try_from(outgoing.time.as_millis()).unwrap_or(c_long::MAX).max(1))?;
@@ -232,12 +234,22 @@ impl Transfer {
         check(result, "a list")
     }
 
-    /// True once the request could go out, over a new connection or an old one.
-    pub fn connected(&self) -> bool {
-        let mut microseconds: i64 = 0;
-        // SAFETY: the handle is live, and this value is written as curl's 64-bit integer.
-        let result = unsafe { curl_easy_getinfo(self.easy, PRETRANSFER_TIME, &raw mut microseconds) };
-        result == OK && microseconds > 0
+    /// The request went out, so there was a connection.
+    pub fn sent(&self) -> bool {
+        self.info(REQUEST_SIZE) > 0
+    }
+
+    /// The other side broke the connection off, instead of closing it.
+    pub fn reset(&self) -> bool {
+        let error = i32::try_from(self.info(OS_ERROR)).map(io::Error::from_raw_os_error);
+        error.is_ok_and(|error| error.kind() == io::ErrorKind::ConnectionReset)
+    }
+
+    fn info(&self, info: c_int) -> c_long {
+        let mut value: c_long = 0;
+        // SAFETY: the handle is live, and curl writes every value asked for here as a long. It stays zero on failure.
+        unsafe { curl_easy_getinfo(self.easy, info, &raw mut value) };
+        value
     }
 
     /// What arrived. The transfer has ended.
@@ -420,10 +432,12 @@ extern "C" fn read_header(data: *const u8, _: usize, length: usize, incoming: *m
     if line.starts_with(b"HTTP/") {
         // An answer with a status below 200 announces another one.
         incoming.headers.0.clear();
+        incoming.open_ended = line.starts_with(b"HTTP/1");
         let status = line.split(|byte| *byte == b' ').nth(1).and_then(|status| std::str::from_utf8(status).ok());
         incoming.status = status.and_then(|status| status.parse().ok()).unwrap_or(0);
     } else if line.is_empty() {
         incoming.begun = incoming.status >= 200;
+        incoming.open_ended &= super::is_open_ended(&incoming.headers);
     } else if let Some(colon) = line.iter().position(|byte| *byte == b':') {
         incoming.headers.0.push(header(&line[..colon], line[colon + 1..].trim_ascii_start()));
     }
