@@ -34,6 +34,8 @@ pub struct Page {
     pub code: String,
     /// The part of `text` outside links and buttons.
     pub unlinked_letters: usize,
+    /// The part of `unlinked_letters` in headings.
+    pub heading_letters: usize,
     pub paragraph_letters: usize,
     pub hidden_paragraph_letters: usize,
     /// The article as the site gives it to search engines.
@@ -518,7 +520,7 @@ fn unfinished(page: &Page, end: End) -> Option<Obstacle> {
 
 /// Is there nothing to read, and why?
 fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
-    let shown = page.unlinked_letters.saturating_sub(letters(&page.headings));
+    let shown = page.unlinked_letters - page.heading_letters;
     let is_short = shown + page.letters_not_shown() < MIN_CONTENT_LETTERS && !page.lists_links();
     let lacks_text = if arrival.browser.is_some() || page.can_still_change() {
         shown < MIN_CAPTION_LETTERS || page.title.is_empty()

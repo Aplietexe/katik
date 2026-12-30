@@ -155,6 +155,7 @@ impl<'a> Reader<'a> {
         match context.place {
             Place::Main => {
                 page.unlinked_letters += unlinked;
+                page.heading_letters += if context.in_heading { unlinked } else { 0 };
                 page.paragraph_letters += in_paragraph;
                 add(&mut page.text, &text);
                 if unlinked == 0 {
