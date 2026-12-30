@@ -65,6 +65,13 @@ pub fn make_private(directory: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(directory)
 }
 
+/// Marks the directory of a version as in use until the file is dropped or the process ends, however it ends.
+pub fn hold(directory: &Path) -> io::Result<File> {
+    let file = File::open(directory)?;
+    file.lock_shared()?;
+    Ok(file)
+}
+
 /// The directory of the running version. While this exists, `katik setup` won't remove that version.
 #[derive(Debug)]
 pub struct Installed {
@@ -78,9 +85,7 @@ impl Installed {
         let find = || {
             let program = env::current_exe()?.canonicalize()?;
             let directory = program.parent().ok_or(io::ErrorKind::NotFound)?.to_owned();
-            let in_use = File::open(&directory)?;
-            in_use.lock_shared()?;
-            Ok(Self { directory, _in_use: in_use })
+            Ok(Self { _in_use: hold(&directory)?, directory })
         };
         find().map_err(|e: io::Error| format!("Katik can't find its own program: {e}."))
     }
