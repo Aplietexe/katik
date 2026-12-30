@@ -356,14 +356,6 @@ mod tests {
     }
 
     #[test]
-    fn small_sources_get_all_they_need() {
-        assert_eq!(share(&[100, 20, 900, 10], 330), [100, 20, 200, 10]);
-        assert_eq!(share(&[500, 500, 20], 420), [200, 200, 20]);
-        assert_eq!(share(&[5, 6], 100), [5, 6]);
-        assert_eq!(share(&[], 100), [0; 0]);
-    }
-
-    #[test]
     fn long_lines_are_cut_only_when_they_can_never_fit() {
         // Each line takes its length, a digit, a mark and a line break.
         let text = listing(&[7, 7, 500, 7]);

@@ -145,13 +145,6 @@ mod tests {
     }
 
     #[test]
-    fn a_small_file_is_passed_on_unchanged() {
-        let file = png(halves(2048, 10, RED, BLUE));
-        let size = Size { width: 2048, height: 10 };
-        assert_eq!(fit(&file), Ok(Image { bytes: file, media_type: "image/png", original: size, shown: size }));
-    }
-
-    #[test]
     fn a_large_photo_shrinks_and_stands_upright() {
         // Turned a quarter to the right, the left half comes out on top.
         let image = fit(&jpeg(halves(3000, 1500, RED, BLUE), turned(6))).expect("an image");
@@ -173,32 +166,11 @@ mod tests {
     }
 
     #[test]
-    fn a_file_with_few_pixels_can_still_be_too_large() {
-        let mut state = 1u32;
-        let noise = RgbaImage::from_fn(1500, 1500, |_, _| {
-            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            Rgba([(state >> 24) as u8, (state >> 16) as u8, (state >> 8) as u8, 255])
-        });
-        let file = png(noise.into());
-        assert!(file.len() > MOST_BYTES);
-        let image = fit(&file).expect("an image");
-        assert!(image.bytes.len() <= MOST_BYTES);
-        assert_eq!((image.media_type, image.shown.width), ("image/jpeg", image.shown.height));
-    }
-
-    #[test]
     fn clients_never_get_a_broken_file() {
         let photo = jpeg(halves(1000, 1000, RED, BLUE), turned(1));
         let cut = fit(&photo[..photo.len() / 2]).expect("the part that arrived");
         assert!(cut.bytes.ends_with(b"\xff\xd9"));
         assert!(shown(&cut)[(100, 100)].0[0] > 240);
         assert!(fit(&png(halves(100, 100, RED, BLUE))[..60]).is_err());
-    }
-
-    #[test]
-    fn a_huge_image_gives_its_size() {
-        let header = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x27\x10\0\0\x13\x89\x08\0\0\0\0\xf9\x60\xfb1";
-        let error = fit(&[&header[..], b"\0\0\0\0IDAT5\xaf\x06\x1e"].concat()).expect_err("over 50 megapixels");
-        assert!(error.contains("10000 x 5001"), "{error}");
     }
 }

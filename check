@@ -7,6 +7,8 @@
 set -eu
 cd "$(dirname "$0")"
 python() { uv run --quiet --project checks "$@"; }
+# Runs scenarios side by side, each in a network of its own.
+inside() { python pytest -p no:cacheprovider --tx "8*popen//python=$PWD/checks/inside" "$@"; }
 # Lays out the program the way `katik setup` does.
 install() {
     cargo build --quiet --release
@@ -26,7 +28,7 @@ case "${1-}" in
 journey)
     install
     shift
-    python pytest -p no:cacheprovider --tx "8*popen//python=$PWD/checks/inside" --dist worksteal checks/journey "$@"
+    inside --dist worksteal checks/journey "$@"
     ;;
 pages)
     install
@@ -35,7 +37,8 @@ pages)
     ;;
 chrome)
     cargo build --quiet --package katik-net --example send --example render
-    python checks/chrome/world.py
+    shift
+    inside --dist loadgroup checks/chrome "$@"
     ;;
 reach)
     # The user whose requests go through the owner's connection can't build. `./check journey` leaves the program ready.

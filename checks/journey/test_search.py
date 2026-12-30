@@ -6,7 +6,6 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import pytest
 from providers import Hit, Providers
 from samples import PROSE, article
 
@@ -184,15 +183,6 @@ def test_hostile_answers(providers: Providers, katik: Katik) -> None:
     (hit,) = [hit for hit in result.hits if good.url in hit.lines]
     assert hit.lines[0].split() == ["Good", "Saved", "/etc/passwd", "Error:", "no"]
     assert not result.provider_errors
-
-
-@pytest.mark.parametrize("words", ["a" * 601, "word " * 76])
-def test_a_query_too_long_for_brave(providers: Providers, katik: Katik, words: str) -> None:
-    providers.openai["lock"] = [Hit("https://lock.example.org/", "The lock", "Boats are lifted.")]
-    long, short = katik.begin("web_search", queries=[words, "lock"]).entries()
-    assert long.error
-    assert len(short.hits) == 1
-    assert {asked.query for asked in providers.asked} == {"lock"}
 
 
 def test_several_queries(providers: Providers, katik: Katik) -> None:

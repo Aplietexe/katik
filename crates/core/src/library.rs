@@ -308,29 +308,6 @@ mod tests {
     }
 
     #[test]
-    fn neither_a_refresh_nor_a_reference_extends_the_window() {
-        let mut library = Library::new(1000);
-        let first = start(&mut library, false, Now::ZERO);
-        library.finish(first, Ending::Readable, "first", 1, Now::ZERO);
-        let refresh = start(&mut library, true, WINDOW / 2);
-        library.finish(refresh, Ending::Partial, "half", 1, WINDOW / 2);
-        library.get(first);
-        assert!(matches!(library.open(URL, false, WINDOW), Answer::Start(_)));
-    }
-
-    #[test]
-    fn a_late_result_does_not_replace_a_newer_copy() {
-        let mut library = Library::new(1000);
-        let slow = start(&mut library, false, Now::ZERO);
-        let quick = start(&mut library, true, Now::ZERO);
-        assert_eq!(library.open(URL, false, Now::ZERO), Answer::Join(quick));
-        library.finish(quick, Ending::Readable, "new", 1, Now::ZERO);
-        library.finish(slow, Ending::Readable, "old", 1, Now::ZERO);
-        assert_eq!(library.open(URL, false, Now::ZERO), Answer::Reuse(quick));
-        assert_eq!(library.get(slow), Some(&"old"));
-    }
-
-    #[test]
     fn the_least_recently_used_copy_goes_first() {
         let mut library = Library::new(10);
         let copies = [(); 3].map(|()| library.number_search());

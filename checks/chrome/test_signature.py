@@ -11,11 +11,11 @@ import subprocess
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import pytest
-from conftest import Send
 from server import PREFACE, Answer, Connection, Headers, Request, Site
+
+from conftest import Send
 
 VISITS = 3
 # HTTP/2 and HTTP/1.1 over TLS, and HTTP/1.1 without it.
@@ -24,6 +24,9 @@ SIBLING, OTHER = "https://www.site.example", "https://other.example"
 COOKIES = {"Cookie": "a=1; b=2"}
 
 type View = dict[str, object]
+
+# Chrome visits once for all of these.
+pytestmark = pytest.mark.xdist_group("signature")
 
 
 @dataclass
@@ -115,9 +118,9 @@ class Visits:
 
 
 @pytest.fixture(scope="module")
-def chrome(site: Site) -> Visits:
+def chrome(site: Site, tmp_path_factory: pytest.TempPathFactory) -> Visits:
     """Visit the pages with new profiles of Chrome, side by side on a screen that nobody sees."""
-    world = Path(os.environ["WORLD"])
+    profiles = tmp_path_factory.mktemp("chrome")
     known = len(site.connections)
     visits = [f"chrome{n}" for n in range(VISITS)]
     screen = subprocess.Popen(["Xvfb", "-displayfd", "1"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -125,13 +128,13 @@ def chrome(site: Site) -> Visits:
     display = f":{int(screen.stdout.readline())}"
     options = [
         *("--no-sandbox", "--no-first-run", "--no-default-browser-check", "--disable-features=HttpsUpgrades"),
-        f"--ignore-certificate-errors-spki-list={trusted(world)}",
+        f"--ignore-certificate-errors-spki-list={fingerprint(site.certificate)}",
     ]
     running = [screen]
     try:
         running += [
             subprocess.Popen(
-                ["google-chrome", *options, f"--user-data-dir={world / visit}", *publish(site, visit)],
+                ["google-chrome-stable", *options, f"--user-data-dir={profiles / visit}", *publish(site, visit)],
                 env=os.environ | {"DISPLAY": display},
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -184,10 +187,10 @@ def publish(site: Site, visit: str) -> list[str]:
     return [f"{address}/{visit}/{base}/start" for base, address in BASES.items()]
 
 
-def trusted(world: Path) -> str:
+def fingerprint(certificate: bytes) -> str:
     """Name the site's key in the form that Chrome takes, since it doesn't read the system's authorities."""
-    make = "openssl x509 -in site.pem -pubkey -noout | openssl pkey -pubin -outform der"
-    key = subprocess.run(["sh", "-c", make], cwd=world, check=True, capture_output=True).stdout
+    make = "openssl x509 -pubkey -noout | openssl pkey -pubin -outform der"
+    key = subprocess.run(["sh", "-c", make], input=certificate, check=True, capture_output=True).stdout
     return base64.b64encode(hashlib.sha256(key).digest()).decode()
 
 

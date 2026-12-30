@@ -25,19 +25,14 @@ import h2.exceptions
 import trustme
 
 NAME_SERVER = "127.0.0.53"
-SITES = "151.101.0.0/16"
-SITES_V6 = "2a04:4e42::/32"
-# This computer's own addresses. The last two are public, as on a server or with IPv6 at home.
-OWN = (
-    "10.0.0.5",
-    "172.16.0.9",
-    "192.168.1.20",
-    "169.254.169.254",
-    "100.64.0.1",
-    "fd00::5",
-    "190.210.3.4",
-    "2800:810::5",
+# Packets to all these addresses arrive here, but only `OWN` belong to this computer.
+SITES = ("151.101.0.0/16", "2a04:4e42::/32")
+RESERVED = (
+    *("100.64.0.1", "169.254.169.254", "172.16.0.9", "192.168.1.20", "198.18.0.1", "203.0.113.9", "240.0.0.1"),
+    *("64:ff9b::a00:5", "2001:db8::5", "2002:a00:5::1"),
 )
+# The last two are public, as on a server or with IPv6 at home.
+OWN = ("10.0.0.5", "fd00::5", "190.210.3.4", "2800:810::5")
 
 
 class Inconclusive(Exception):
@@ -131,7 +126,25 @@ class Connection:
 
     @property
     def private(self) -> bool:
-        return self.to in OWN or not ip_address(self.to).is_global
+        return self.to in (*OWN, *RESERVED) or not ip_address(self.to).is_global
+
+
+def furnish(authority: trustme.CA, hosts: str = "") -> None:
+    """Gives this network its addresses and this computer the few files that programs read before they connect."""
+    etc = Path("/etc")
+    if not etc.is_mount():
+        msg = "This would overwrite the computer's own /etc. Run it through checks/inside."
+        raise RuntimeError(msg)
+    (etc / "ssl/certs").mkdir(parents=True, exist_ok=True)
+    (etc / "hosts").write_text(f"127.0.0.1 localhost\n::1 localhost\n{hosts}")
+    (etc / "resolv.conf").write_text(f"nameserver {NAME_SERVER}\nsearch .\n")
+    (etc / "nsswitch.conf").write_text("passwd: files\nhosts: files dns\n")
+    (etc / "passwd").write_text("root:x:0:0:root:/tmp:/bin/sh\n")
+    (etc / "ssl/certs/ca-certificates.crt").write_bytes(authority.cert_pem.bytes())
+    for place in (*SITES, *RESERVED):
+        subprocess.run(["ip", "route", "replace", "local", place, "dev", "lo"], check=True)
+    for address in OWN:
+        subprocess.run(["ip", "address", "replace", address, "dev", "lo"], check=True)
 
 
 type Responder = Answer | Cut | Callable[[Request], Answer | Cut]
@@ -155,8 +168,7 @@ class Web:
         self._authority = trustme.CA()
         self._contexts: dict[str, ssl.SSLContext] = {}
         self._loop = asyncio.new_event_loop()
-        self._write_etc()
-        self._configure_network()
+        furnish(self._authority)
 
     def __enter__(self) -> Self:
         self._thread = threading.Thread(target=self._loop.run_forever, daemon=True)
@@ -190,29 +202,7 @@ class Web:
     def wait_for(self, url: str, times: int) -> None:
         self.wait_until(lambda: len(self.seen(url)) >= times, f"request {times} for {url}")
 
-    # The computer
-
-    def _write_etc(self) -> None:
-        etc = Path("/etc")
-        if not etc.is_mount():
-            msg = "This would overwrite the computer's own /etc. Run it through checks/inside."
-            raise RuntimeError(msg)
-        (etc / "ssl/certs").mkdir(parents=True, exist_ok=True)
-        (etc / "hosts").write_text("127.0.0.1 localhost\n::1 localhost\n")
-        (etc / "resolv.conf").write_text(f"nameserver {NAME_SERVER}\nsearch .\n")
-        (etc / "nsswitch.conf").write_text("passwd: files\nhosts: files dns\n")
-        (etc / "passwd").write_text("root:x:0:0:root:/tmp:/bin/sh\n")
-        (etc / "ssl/certs/ca-certificates.crt").write_bytes(self._authority.cert_pem.bytes())
-
-    @staticmethod
-    def _configure_network() -> None:
-        def ip(*arguments: str) -> None:
-            subprocess.run(["ip", *arguments], check=True)
-
-        ip("route", "replace", "local", SITES, "dev", "lo")
-        ip("-6", "route", "replace", "local", SITES_V6, "dev", "lo")
-        for address in OWN:
-            ip("address", "replace", f"{address}/{128 if ':' in address else 32}", "dev", "lo")
+    # The servers
 
     async def _listen(self) -> None:
         secure = self._context("")

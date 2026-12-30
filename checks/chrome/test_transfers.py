@@ -1,4 +1,7 @@
-"""What Katik's client makes of answers that are compressed, slow, cut or missing, as Chrome and under its own name."""
+"""What Katik's client makes of redirects and of answers that are compressed, slow, cut or missing.
+
+It has one way to connect as Chrome and another under its own name.
+"""
 
 import gzip
 import socket
@@ -14,8 +17,9 @@ from queue import Queue
 
 import brotli
 import pytest
+from server import OTHER, SECURE, SECURE_HTTP1, Answer, Connection, Exchange, Site, head
+
 from conftest import Send
-from server import SECURE, SECURE_HTTP1, Answer, Connection, Exchange, Site, head
 
 BOTH = pytest.mark.parametrize("who", ["chrome", "katik"])
 TEXT = "".join(f"Line {n}: the river station opened in March {1000 + n * 7919 % 1000}.\n" for n in range(60))
@@ -154,7 +158,7 @@ def test_time_runs_out(site: Site, send: Send, who: str) -> None:
 def test_sites_that_do_not_answer(site: Site, send: Send, who: str) -> None:
     def greet(client: socket.socket, connection: Connection) -> bool:
         """Port 443 of one address hangs up in different ways, one after the other."""
-        if connection.to != "151.101.1.140":
+        if connection.to != OTHER:
             return False
         if connection.port == SECURE:
             client.recv(1)
@@ -268,10 +272,59 @@ def test_a_dropped_transfer_leaves_the_others_on_its_connection_alone(site: Site
         assert result.get("dropped") if n % 2 else (result["length"], result["end"]) == (len(LONG), "Complete"), n
 
 
+def redirect(to: str, status: int = 302, *cookies: str) -> Answer:
+    return Answer(b"moved", [("Location", to), *(("Set-Cookie", cookie) for cookie in cookies)], status)
+
+
 @BOTH
-def test_a_body_over_the_limit_is_an_error_of_katiks(site: Site, send: Send, who: str) -> None:
+def test_redirects_lead_to_the_document(site: Site, send: Send, who: str) -> None:
+    def gate(exchange: Exchange) -> None:
+        """Send visitors in a circle until they bring the cookie back."""
+        if "pass=1" in (exchange.request.get("cookie") or ""):
+            exchange.reply(b"inside")
+        else:
+            exchange.reply(headers=[("Location", "/gate"), ("Set-Cookie", "pass=1; Path=/gate")], status=302)
+
+    site.answers |= {
+        "/start": redirect("next?a=b#part", 301, "seen=1; Path=/", "elsewhere=1; Domain=other.example"),
+        "/next": redirect("//www.site.example/last", 307, "near=1", "all=1; Domain=site.example"),
+        "/last": lambda exchange: exchange.reply((exchange.request.get("cookie") or "none").encode()),
+        "/gate": gate,
+        "/circle": redirect("/circle"),
+        "/app": redirect("intent://open#Intent;end"),
+        "/odd-bytes": redirect("/caf\u00e9?q=\u00e9"),
+        "/broken": redirect("http://[oops/"),
+        "/nowhere": Answer(b"where to?", status=302),
+        "/choices": Answer(b"pick one", [("Location", "/last")], 300),
+    }
+    pages = ["start", "start#mine", "gate", "circle", "app", "odd-bytes", "broken", "nowhere", "choices"]
+    known = len(site.connections)
+    results = send(*({"who": who, "url": f"http://site.example/{page}", "follow": True} for page in pages))
+    got = {
+        page: (result["address"], result.get("status"), result.get("start"))
+        for page, result in zip(pages, results, strict=True)
+    }
+    assert got == {
+        "start": ("http://www.site.example/last#part", 200, "all=1"),
+        "start#mine": ("http://www.site.example/last#part", 200, "all=1"),
+        "gate": ("http://site.example/gate", 200, "inside"),
+        "circle": ("http://site.example/circle", 302, "moved"),
+        "app": ("http://site.example/app", 302, "moved"),
+        # Latin-1 bytes reach the site as they were.
+        "odd-bytes": ("http://site.example/caf%E9?q=%E9", 404, ""),
+        "broken": ("http://site.example/broken", 302, "moved"),
+        "nowhere": ("http://site.example/nowhere", 302, "where to?"),
+        "choices": ("http://site.example/choices", 300, "pick one"),
+    }
+    asked = [request for connection in site.connections[known:] for request in connection.requests]
+    assert sum(request.path == "/circle" for request in asked) == 21
+    assert {request.get("cookie") for request in asked if request.path == "/next?a=b"} == {"seen=1"}
+
+
+def test_a_body_over_the_limit_as_katik(site: Site, send: Send) -> None:
+    """A caller can't tell this one apart, since another attempt explains the failure."""
     packer = zlib.compressobj(level=9, wbits=31)
     bomb = b"".join(packer.compress(bytes(1 << 20)) for _ in range(257)) + packer.flush()
     site.answers["/bomb"] = Answer(bomb, [("Content-Encoding", "gzip")])
-    [result] = send({"who": who, "url": "http://site.example/bomb"})
+    [result] = send({"who": "katik", "url": "http://site.example/bomb"})
     assert "256 MiB" in result["katik"]

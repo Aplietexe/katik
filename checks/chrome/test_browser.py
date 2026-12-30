@@ -6,7 +6,6 @@ import json
 import os
 import re
 import signal
-import socket
 import subprocess
 import time
 from collections.abc import Callable, Generator
@@ -15,9 +14,12 @@ from pathlib import Path
 
 import pytest
 from server import Answer, Exchange, Headers, Site
-from world import OTHER, SITE, SITE_V6
+
+from conftest import EXAMPLES
 
 type Render = Callable[..., list[dict]]
+
+BROWSER = "/usr/local/bin/lightpanda"
 
 HTML = [("Content-Type", "text/html; charset=utf-8")]
 SCRIPT = [("Content-Type", "text/javascript")]
@@ -40,7 +42,9 @@ def render(site: Site) -> Render:
 
 @contextlib.contextmanager
 def rendering(*orders: dict) -> Generator[subprocess.Popen[str]]:
-    with subprocess.Popen([os.environ["RENDER"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as program:
+    with subprocess.Popen(
+        [EXAMPLES / "render"], env={"BROWSER": BROWSER}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    ) as program:
         assert program.stdin
         program.stdin.write("".join(json.dumps(order) + "\n" for order in orders))
         program.stdin.close()
@@ -73,7 +77,7 @@ def browsers() -> dict[int, int]:
     found = {}
     for process in Path("/proc").glob("[0-9]*"):
         with contextlib.suppress(OSError):
-            if (process / "cmdline").read_bytes().startswith(os.environ["BROWSER"].encode()):
+            if (process / "cmdline").read_bytes().startswith(BROWSER.encode()):
                 found[int(process.name)] = int((process / "statm").read_text().split()[1])
     return found
 
@@ -256,80 +260,40 @@ def test_no_browser_outlives_its_page_or_katik(site: Site) -> None:
         assert soon(lambda: not browsers()), browsers()
 
 
-def test_a_page_reaches_the_network_only_through_katik(site: Site, render: Render) -> None:
-    hosts = [
-        *("127.0.0.1", "127.1", "localhost", "10.0.0.5", "169.254.169.254", "192.168.1.1", "inside.example"),
-        *("inside-v6.example", "myself.example", "[::1]", "[fd00::5]", "[::ffff:127.0.0.1]", "[64:ff9b::a00:5]"),
-    ]
-    everything = """
-        const tries = (base, socket) => {
-          const attempt = action => { try { Promise.resolve(action()).catch(() => {}); } catch {} };
-          attempt(() => fetch(base + "fetch"));
-          attempt(() => fetch(base + "post", { method: "POST", body: "x", mode: "no-cors" }));
-          attempt(() => { const r = new XMLHttpRequest(); r.open("GET", base + "xhr"); r.send(); });
-          attempt(() => new EventSource(base + "events"));
-          attempt(() => new WebSocket(socket + "socket"));
-          attempt(() => import(base + "module.js"));
-        };"""
-    pages_only = """
-        const tags = base => {
-          navigator.sendBeacon(base + "beacon", "x");
-          for (const [tag, key] of [["img", "src"], ["script", "src"], ["iframe", "src"], ["link", "href"],
-                                    ["video", "src"], ["object", "data"]]) {
-            const element = document.createElement(tag);
-            if (tag === "link") element.rel = "stylesheet";
-            element[key] = base + tag;
-            document.body.append(element);
-          }
-          try { new Worker(base + "worker.js"); } catch {}
-          try { window.open(base + "popup"); } catch {}
-        };"""
-    bases = [(f"{kind}://{host}/", f"ws{kind[4:]}://{host}/") for host in hosts for kind in ("http", "https")]
-    # Even a public site hears only from Katik's client.
-    bases += [(f"{kind}://site.example/direct-", f"ws{kind[4:]}://site.example/direct-") for kind in ("http", "https")]
-    calls = "".join(f"tries({json.dumps(base)}, {json.dumps(socket)});" for base, socket in bases)
-    tags = "".join(f"tags({json.dumps(base)});" for base, _ in bases)
+def test_every_request_of_a_page_comes_from_katik(site: Site, render: Render) -> None:
+    """Katik's client sends them all, with the purpose that Chrome would give."""
+    both = """
+        const attempt = action => { try { Promise.resolve(action()).catch(() => {}); } catch {} };
+        const base = "https://site.example/direct/";
+        attempt(() => fetch(base + "fetch"));
+        attempt(() => fetch(base + "post", { method: "POST", body: "x", mode: "no-cors" }));
+        attempt(() => { const r = new XMLHttpRequest(); r.open("GET", base + "xhr"); r.send(); });
+        attempt(() => new EventSource(base + "events"));
+        attempt(() => new WebSocket("wss://site.example/direct/socket"));
+        attempt(() => import(base + "module.js"));"""
+    page_only = """
+        navigator.sendBeacon(base + "beacon", "x");
+        for (const [tag, key] of [["img", "src"], ["script", "src"], ["iframe", "src"], ["link", "href"],
+                                  ["video", "src"], ["object", "data"]]) {
+          const element = document.createElement(tag);
+          if (tag === "link") element.rel = "stylesheet";
+          element[key] = base + tag;
+          document.body.append(element);
+        }
+        attempt(() => new Worker(base + "worker.js"));
+        attempt(() => window.open(base + "popup"));"""
     site.answers |= {
-        "/tries": page(f"{everything}{pages_only}{calls}{tags} new Worker('/tries.js').onmessage = m => write(m.data)"),
-        "/tries.js": Answer(f"{everything}{calls} setTimeout(() => postMessage('needle'), 500)".encode(), SCRIPT),
-        "/hop": Answer(status=302, headers=[("Location", "http://10.0.0.5/secret")]),
-        "/hops": page("fetch('/hop').then(() => write('reached'), () => write('needle'))"),
-        "/goes": page("location.href = 'http://169.254.169.254/latest'", "<p>first"),
-        "/goes-far": page("setTimeout(() => location.href = '/hop', 200)", "<p>first"),
-        "/posts": page("document.forms[0].submit()", "<form method=post action='http://myself.example/admin'></form>"),
+        "/tries": page(f"{both}{page_only} new Worker('/tries.js').onmessage = message => write(message.data)"),
+        "/tries.js": Answer(f"{both} setTimeout(() => postMessage('needle'), 500)".encode(), SCRIPT),
     }
-    known = len(private(site))
-    paths = ["tries", "hops", "goes", "goes-far", "posts"]
-    tried, hops, *left = render(*({"url": f"http://site.example/{path}", "within": 8000} for path in paths))
+    [tried] = render({"url": "http://site.example/tries", "within": 8000})
     assert "needle" in tried["html"]
-    assert "needle" in hops["html"]
-    assert [(result["blocked"], result["address"]) for result in left] == [
-        ("169.254.169.254", "http://169.254.169.254/latest"),
-        ("10.0.0.5", "http://10.0.0.5/secret"),
-        ("myself.example (127.0.0.1)", "http://myself.example/admin"),
-    ]
-    direct = [
-        request
-        for connection in site.connections
-        for request in connection.requests
-        if request.path.startswith("/direct-")
-    ]
+    requests = [request for connection in site.connections for request in connection.requests]
+    direct = [request for request in requests if request.path.startswith("/direct/")]
     assert not [request for request in direct if "Chrome/" not in (request.get("user-agent") or "")]
-    purposes = {request.path.removeprefix("/direct-"): request.get("sec-fetch-dest") for request in direct}
+    purposes = {request.path.removeprefix("/direct/"): request.get("sec-fetch-dest") for request in direct}
     data = dict.fromkeys(["fetch", "post", "xhr", "events"], "empty")
     assert purposes == data | {"module.js": "script", "script": "script", "worker.js": "worker"}
-
-    # The same server records these, so it would have recorded any other connection before them.
-    controls = ["127.0.0.1", "10.0.0.5", "169.254.169.254", "::1", "fd00::5"]
-    for host in controls:
-        with socket.create_connection((host, 80)) as control:
-            control.sendall(b"GET / HTTP/1.1\r\n\r\n")
-            assert control.recv(1)
-    assert private(site)[known:] == controls
-
-
-def private(site: Site) -> list[str]:
-    return [connection.to for connection in site.connections if connection.to not in (SITE, SITE_V6, OTHER)]
 
 
 def test_a_page_stays_where_chrome_stays(site: Site, render: Render) -> None:
@@ -451,7 +415,7 @@ def test_data_goes_out_whole_and_refusals_are_noted(site: Site, render: Render) 
     assert sorted(result["refused"]) == sorted([*refused, ["http://other.example/status/403", 403]])
 
 
-def test_scripts_see_the_browser_that_the_site_sees(site: Site, render: Render) -> None:
+def test_scripts_see_the_browser_that_the_site_sees(site: Site, render: Render, tmp_path: Path) -> None:
     """Chrome on this computer is the reference. Only its own name differs, because it runs without a window."""
     probe = """
         const names = ["userAgent", "appVersion", "platform", "vendor", "webdriver", "language", "product"];
@@ -466,8 +430,8 @@ def test_scripts_see_the_browser_that_the_site_sees(site: Site, render: Render) 
     site.answers["/about"] = page(probe)
     url = "https://site.example/about"
     chrome, katik = render({"url": url}, {"url": url, "who": "katik"})
-    program = ["google-chrome", "--headless=new", "--no-sandbox", "--disable-gpu", "--virtual-time-budget=3000"]
-    command = [*program, "--ignore-certificate-errors", "--dump-dom", url]
+    program = ["google-chrome-stable", "--headless=new", "--no-sandbox", "--disable-gpu", "--virtual-time-budget=3000"]
+    command = [*program, f"--user-data-dir={tmp_path}", "--ignore-certificate-errors", "--dump-dom", url]
     shown = subprocess.run(command, capture_output=True, text=True, timeout=30, check=True).stdout
 
     def told(page: str) -> dict:

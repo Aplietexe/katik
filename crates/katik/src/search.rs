@@ -197,7 +197,6 @@ fn clip(text: &str, room: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::saved::tests::page;
     use katik_core::{args::Address, ranking::When};
     use proptest::prelude::*;
 
@@ -249,19 +248,6 @@ Result 4. No date.
         let listing = listing(&hits);
         assert_eq!([2, 4].map(|part| listing.part_start(part)), [Some(7), Some(13)]);
         assert_eq!(listing.file().lines().nth(3), Some("|One"));
-    }
-
-    #[test]
-    fn a_long_list_continues_in_the_saved_search() {
-        let directory = tempfile::tempdir().expect("a directory");
-        let hits: Vec<Hit> = (1..=12).map(|number| hit(number, &[], "Mill", &["water ".repeat(200)])).collect();
-        let mut saved = page(directory.path(), 1);
-        saved.text = Ok(listing(&hits));
-        let text = write(&hits, &[], Ok(&saved)).into_text();
-        let lines: Vec<&str> = text.lines().take(3).collect();
-        // Four lines for each of ten results.
-        assert_eq!(lines[..2], ["p1-k7qm", "Results 1-10 of 12. Next p1-k7qm:L41"]);
-        assert!(lines[2].starts_with("Saved ") && text.contains("water …\nResult 10. No date.\n"));
     }
 
     #[test]

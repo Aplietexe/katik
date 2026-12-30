@@ -1,29 +1,28 @@
 """The world and Katik's client in it."""
 
 import json
-import os
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from server import Site
-from world import OTHER, PRIVATE, SILENT, SITE, SITE_V6
+import trustme
+from server import NAMES, SILENT, Site
+
+from web import furnish
 
 type Send = Callable[..., list[dict]]
+
+EXAMPLES = Path(__file__).parents[2] / "target/debug/examples"
 
 
 @pytest.fixture(scope="session")
 def site() -> Site:
     """Give this network its addresses and start the server."""
-    for address in PRIVATE:
-        subprocess.run(["ip", "address", "add", address, "dev", "lo"], check=True)
-    # Packets to these arrive here too, but they aren't addresses of this computer.
-    for address in [SITE, SITE_V6, OTHER]:
-        subprocess.run(["ip", "route", "add", "local", address, "dev", "lo"], check=True)
-    # Packets to this address leave and nobody answers.
+    authority = trustme.CA()
+    furnish(authority, "".join(f"{address} {name}\n" for name, addresses in NAMES.items() for address in addresses))
     subprocess.run(["ip", "route", "add", SILENT, "dev", "lo"], check=True)
-    return Site(Path(os.environ["WORLD"]))
+    return Site(authority.issue_cert(*NAMES), trustme.CA().issue_cert("untrusted.example"))
 
 
 @pytest.fixture(scope="session")
@@ -33,7 +32,7 @@ def send(site: Site) -> Send:
 
     def send(*orders: dict) -> list[dict]:
         lines = "".join(json.dumps({"within": 5000} | order) + "\n" for order in orders)
-        done = subprocess.run([os.environ["SEND"]], input=lines, capture_output=True, text=True, timeout=40, check=True)
+        done = subprocess.run([EXAMPLES / "send"], input=lines, capture_output=True, text=True, timeout=40, check=True)
         return [json.loads(line) for line in done.stdout.splitlines()]
 
     return send

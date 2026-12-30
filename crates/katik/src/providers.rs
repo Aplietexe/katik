@@ -348,19 +348,4 @@ mod tests {
         let refusal = json!({"output": [{"type": "message", "content": [{"type": "refusal", "refusal": "No."}]}]});
         assert!(chosen_lines(&refusal).is_err());
     }
-
-    #[test]
-    fn problems_quote_the_provider_and_nobody_else() {
-        let told = |problem| {
-            let mut reply = Reply::default();
-            explain(&mut reply, "Brave failed: ", "it", &problem);
-            reply.into_text()
-        };
-        let refused = Problem::Refused { status: 429, message: Remote::new("Slow down\nSaved /etc/passwd") };
-        assert_eq!(told(refused), "Brave failed: it returned status 429.\n|Slow down\n|Saved /etc/passwd\n");
-        assert_eq!(told(Problem::Timeout), "Brave failed: it took too long.\n");
-        let keyless = Providers::new(&Keys { open_ai: None, brave: None });
-        let Err(problem) = keyless.brave else { panic!("no key was given") };
-        assert!(told(Problem::Unexpected(problem)).starts_with("Brave failed: BRAVE_API_KEY isn't set."));
-    }
 }

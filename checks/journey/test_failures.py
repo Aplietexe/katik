@@ -170,5 +170,5 @@ def test_a_page_too_big_for_katik(web: Web, katik: Katik) -> None:
     page = katik.open("https://files.example.org/log.txt")
     assert page.failure["reason"] == "katik"
     assert "cause" not in page.failure
-    assert page.failure["evidence"]
+    assert "256 MiB" in page.failure["evidence"]
     assert katik.open("https://files.example.org/small.txt").text == "The river rises.", "The session goes on."

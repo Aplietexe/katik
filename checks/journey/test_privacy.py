@@ -64,5 +64,7 @@ def test_what_stays_after_a_session(
         clock.pass_minutes(days * 24 * 60)
         katik = start(**clock.environment)
         assert "Reading number 1." in katik.open(GAUGE).text
+        if still:  # Another look doesn't start the 30 days again.
+            katik.open(katik.open(INSPECTED).reference, format="raw")
         katik.leave()
         assert kept() == still, "They last 30 days."

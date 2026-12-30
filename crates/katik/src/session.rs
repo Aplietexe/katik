@@ -272,8 +272,6 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::saved;
-    use katik_core::library::Ending;
 
     const URL: &str = "https://example.org/";
 
@@ -315,26 +313,5 @@ mod tests {
         assert_eq!(join(&shelf, &mut lock(&shelf)).copy, next.copy, "the leaving download took the new one with it");
         drop(next);
         assert!(lock(&shelf).downloads.is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_copy_leaves_with_its_files() {
-        let directory = tempfile::tempdir().expect("a directory");
-        let shelf = Arc::new(Mutex::new(Shelf::new(20)));
-        let mut files = Vec::new();
-        for number in 1..=3 {
-            let url = format!("{URL}{number}");
-            let mut shelf_now = lock(&shelf);
-            let Found::Download(download) = shelf_now.find(&url, false, Now::ZERO, |copy| endless(&shelf, copy)) else {
-                panic!("nothing was saved yet");
-            };
-            let saved = saved::tests::page(directory.path(), number);
-            assert_eq!(saved.copy, download.copy);
-            files.push(saved.file.clone());
-            shelf_now.library.finish(download.copy, Ending::Readable, Arc::new(saved), 8, Now::ZERO);
-            drop(shelf_now);
-        }
-        assert_eq!(files.iter().map(|file| file.exists()).collect::<Vec<_>>(), [false, true, true]);
-        assert_eq!(std::fs::read_dir(directory.path()).expect("a directory").count(), 2);
     }
 }

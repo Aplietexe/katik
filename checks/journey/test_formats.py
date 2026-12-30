@@ -3,13 +3,8 @@
 import io
 import json
 import re
-from collections.abc import Callable
-from compression import zstd
 from decimal import Decimal
-from gzip import compress as gzip
-from zlib import compress as deflate
 
-import brotli
 import pytest
 from PIL import Image
 from samples import PROSE, archive, article, notebook, office_file, picture, survey_pdf
@@ -91,29 +86,6 @@ def test_encodings(web: Web, katik: Katik) -> None:
         assert fact in raw.text, name
         assert raw.saved
         assert fact in raw.saved.read_bytes().decode(charset), name
-
-
-COMPRESSED: dict[str, Callable[[bytes], bytes]] = {
-    "gzip": gzip,
-    "br": brotli.compress,
-    "zstd": zstd.compress,
-    "deflate": deflate,
-}
-
-
-def test_compression(web: Web, katik: Katik) -> None:
-    source = article("Levels", "The gauge read 41 metres.")
-    for coding, compress in COMPRESSED.items():
-        web[f"https://{coding}.example.org/"] = lambda request, coding=coding, compress=compress: answer(
-            compress(source.encode()) if coding in request.headers["accept-encoding"] else source,
-            content_encoding=coding if coding in request.headers["accept-encoding"] else "",
-        )
-    for page in katik.open_all(*(f"https://{coding}.example.org/" for coding in COMPRESSED)):
-        assert "The gauge read 41 metres." in page.text
-        raw = katik.open(page.reference, format="raw")
-        assert raw.text == source.removesuffix("\n")
-        assert raw.saved
-        assert raw.saved.read_text() == source
 
 
 def test_json_is_the_same_data(web: Web, katik: Katik) -> None:

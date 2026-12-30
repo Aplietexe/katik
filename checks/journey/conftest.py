@@ -12,12 +12,6 @@ from client import BRAVE_KEY, OPENAI_KEY, Katik, install
 from web import Web
 
 
-def pytest_configure(config: pytest.Config) -> None:
-    """The main process chose a folder for temporary files, but in its own /tmp."""
-    if config.option.basetemp:
-        Path(config.option.basetemp).parent.mkdir(parents=True, exist_ok=True)
-
-
 @pytest.fixture
 def web() -> Iterator[Web]:
     with Web() as web:
