@@ -1174,6 +1174,9 @@ dependencies = [
 name = "katik-core"
 version = "0.1.0"
 dependencies = [
+ "jiff",
+ "memchr",
+ "percent-encoding",
  "proptest",
  "url",
 ]

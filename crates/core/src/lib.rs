@@ -5,6 +5,7 @@ pub mod judge;
 pub mod library;
 pub mod listing;
 pub mod matching;
+pub mod passages;
 pub mod ranking;
 pub mod reference;
 pub mod reply;
