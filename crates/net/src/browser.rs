@@ -2,7 +2,6 @@
 //! request the page makes.
 
 mod channel;
-mod cookies;
 mod page;
 mod patience;
 mod process;

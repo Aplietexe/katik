@@ -60,7 +60,7 @@ async fn run(http: &Http, browser: &Browser, url: &Url, order: &Value) -> Result
         "sent": String::from_utf8_lossy(&response.body[..response.body.len().min(4096)]),
         "html": page.html,
         "refused": refused,
-        "cookies": cookies.all().iter().map(|cookie| [&cookie.name, &cookie.value]).collect::<Vec<_>>(),
+        "cookies": cookies,
         "reads": reads,
         "ms": fetched.elapsed().as_millis(),
     }))

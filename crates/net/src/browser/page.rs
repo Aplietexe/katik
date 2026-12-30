@@ -3,7 +3,6 @@
 use super::{
     Rendered,
     channel::{Commands, Paused, Resource, Said, parse},
-    cookies::{from_browser, into_browser},
     identity,
     patience::{Look, MOMENT, Next, Reading},
 };
@@ -160,8 +159,8 @@ async fn open<F>(
     commands.send("Page.addScriptToEvaluateOnNewDocument", json!({ "source": source }));
     // Bodies of any length.
     commands.send("Network.enable", json!({ "maxPostDataSize": 0 }));
-    for cookie in visit.cookies.all() {
-        commands.send("Network.setCookie", into_browser(cookie));
+    for cookie in visit.cookies.each() {
+        commands.send("Network.setCookie", json!(cookie));
     }
     commands.send("Fetch.enable", json!({ "patterns": [{ "urlPattern": "*" }] }));
     commands.send("Page.navigate", json!({ "url": document.address.as_str() }));
@@ -274,7 +273,7 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
                 look
             }),
             Question::Cookies => {
-                if let Some(cookies) = value.and_then(from_browser) {
+                if let Some(cookies) = value.and_then(|mut answer| Cookies::from_browser(answer["cookies"].take())) {
                     *self.visit.cookies = cookies;
                 }
                 return true;

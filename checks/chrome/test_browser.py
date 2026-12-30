@@ -364,7 +364,8 @@ def test_a_check_clears_with_its_cookies(site: Site, render: Render) -> None:
     assert result["sent"] == "<!doctype html><p>needle"
     assert seen[0] == "answer=trail%3D0%3B+riddle%3D7%3B+mine%3D1"
     assert set(seen[1].split("; ")) == {"trail=0", "mine=1", "hidden=2", "pass=yes"}
-    assert sorted(result["cookies"]) == [["hidden", "2"], ["mine", "1"], ["pass", "yes"], ["trail", "0"]]
+    held = sorted((cookie["name"], cookie["value"]) for cookie in result["cookies"])
+    assert held == [("hidden", "2"), ("mine", "1"), ("pass", "yes"), ("trail", "0")]
     # Chrome's order after a redirect.
     assert order.index("sec-fetch-dest") < order.index("sec-ch-ua")
 

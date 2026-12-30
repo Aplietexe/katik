@@ -3,34 +3,35 @@
 use jiff::civil;
 use katik_core::judge::Headers;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     cmp::Reverse,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use url::{Host, Url};
 
 /// In the order they were first set.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Cookies(Vec<Cookie>);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Cookie {
-    pub name: String,
-    pub value: String,
-    /// Lower case, without a dot in front.
-    pub domain: String,
-    /// The cookie also goes to subdomains.
-    pub subdomains: bool,
-    pub path: String,
-    pub secure: bool,
-    pub http_only: bool,
-    pub same_site: Option<SameSite>,
-    /// None if the cookie has no end of its own.
-    pub expires: Option<SystemTime>,
+/// In the form that the browser reads and writes.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Cookie {
+    name: String,
+    value: String,
+    /// Lower case. With a dot in front, the cookie also goes to subdomains.
+    domain: String,
+    path: String,
+    secure: bool,
+    http_only: bool,
+    same_site: Option<SameSite>,
+    /// Seconds since 1970. None if the cookie has no end of its own.
+    expires: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SameSite {
+enum SameSite {
     Strict,
     Lax,
     None,
@@ -39,14 +40,12 @@ pub enum SameSite {
 impl Cookies {
     /// The `Cookie` header for a document.
     pub fn header(&self, url: &Url) -> Option<String> {
-        let now = SystemTime::now();
         let host = url.host_str()?;
         let fits = |cookie: &&Cookie| {
-            let domain = cookie.domain == host || cookie.subdomains && is_below(host, &cookie.domain);
-            domain
+            cookie.goes_to(host)
                 && covers(&cookie.path, url.path())
                 && (!cookie.secure || url.scheme() == "https")
-                && cookie.expires.is_none_or(|end| end > now)
+                && cookie.expires.is_none_or(|end| end > now())
         };
         let mut cookies: Vec<_> = self.0.iter().filter(fits).collect();
         // The closest path comes first, and of equal ones the oldest cookie.
@@ -67,15 +66,34 @@ impl Cookies {
         }
     }
 
-    pub fn all(&self) -> &[Cookie] {
-        &self.0
+    /// The cookies that a host gets, changed so that no other host gets them.
+    pub fn only_for(&self, host: &str) -> Self {
+        let own = |cookie: &Cookie| Cookie { domain: host.into(), ..cookie.clone() };
+        Self(self.0.iter().filter(|cookie| cookie.goes_to(host)).map(own).collect())
+    }
+
+    pub fn extend(&mut self, others: &Self) {
+        others.0.iter().for_each(|cookie| self.put(cookie.clone()));
+    }
+
+    pub(crate) fn each(&self) -> impl Iterator<Item = &impl Serialize> {
+        self.0.iter()
+    }
+
+    /// None if the browser's answer isn't a list of cookies.
+    pub(crate) fn from_browser(list: Value) -> Option<Self> {
+        let mut cookies: Self = serde_json::from_value(list).ok()?;
+        for cookie in &mut cookies.0 {
+            cookie.expires = cookie.expires.filter(|end| *end >= 0.0);
+        }
+        Some(cookies)
     }
 
     /// Adds a cookie or replaces the one with the same name, domain and path.
-    pub fn put(&mut self, cookie: Cookie) {
-        let key =
-            |cookie: &Cookie| (cookie.name.clone(), cookie.domain.clone(), cookie.subdomains, cookie.path.clone());
-        match self.0.iter_mut().find(|old| key(old) == key(&cookie)) {
+    fn put(&mut self, cookie: Cookie) {
+        let is_same =
+            |old: &&mut Cookie| old.name == cookie.name && old.domain == cookie.domain && old.path == cookie.path;
+        match self.0.iter_mut().find(is_same) {
             Some(old) => *old = cookie,
             None => self.0.push(cookie),
         }
@@ -83,6 +101,13 @@ impl Cookies {
 }
 
 impl Cookie {
+    fn goes_to(&self, host: &str) -> bool {
+        match self.domain.strip_prefix('.') {
+            Some(domain) => domain == host || is_below(host, domain),
+            None => self.domain == host,
+        }
+    }
+
     /// None if a browser would ignore the cookie.
     fn parse(text: &str, url: &Url) -> Option<Self> {
         if text.contains(|c: char| c.is_control() && c != '\t') {
@@ -96,7 +121,6 @@ impl Cookie {
             name: name.trim().into(),
             value: value.trim().into(),
             domain: host.into(),
-            subdomains: false,
             path: if folder.is_empty() { "/".into() } else { folder.into() },
             secure: false,
             http_only: false,
@@ -112,8 +136,8 @@ impl Cookie {
                 "max-age" => lifetime = value.parse::<i64>().ok().or(lifetime),
                 "domain" if !value.is_empty() => {
                     let domain = Host::parse(value.trim_start_matches('.')).ok()?.to_string();
-                    cookie.subdomains = domain != host || !is_public_suffix(&domain);
-                    cookie.domain = domain;
+                    let is_own_suffix = domain == host && is_public_suffix(&domain);
+                    cookie.domain = if is_own_suffix { domain } else { format!(".{domain}") };
                 }
                 "path" if value.starts_with('/') => cookie.path = value.into(),
                 "secure" => cookie.secure = true,
@@ -131,13 +155,13 @@ impl Cookie {
         }
         if let Some(seconds) = lifetime {
             // Browsers keep no cookie for longer than 400 days.
-            let seconds = u64::try_from(seconds).unwrap_or(0).min(400 * 86_400);
-            cookie.expires =
-                Some(if seconds == 0 { UNIX_EPOCH } else { SystemTime::now() + Duration::from_secs(seconds) });
+            let seconds = u32::try_from(seconds.clamp(0, 400 * 86_400)).unwrap_or_default();
+            cookie.expires = Some(now() + f64::from(seconds));
         }
-        let own_domain = cookie.domain == host || is_below(host, &cookie.domain) && !is_public_suffix(&cookie.domain);
+        let above = cookie.domain.strip_prefix('.').filter(|domain| *domain != host);
+        let is_own = above.is_none_or(|domain| is_below(host, domain) && !is_public_suffix(domain));
         let secure = if cookie.secure { url.scheme() == "https" } else { cookie.same_site != Some(SameSite::None) };
-        (own_domain && secure && !(cookie.name.is_empty() && cookie.value.is_empty())).then_some(cookie)
+        (is_own && secure && !(cookie.name.is_empty() && cookie.value.is_empty())).then_some(cookie)
     }
 }
 
@@ -162,8 +186,13 @@ fn covers(folder: &str, path: &str) -> bool {
     path.strip_prefix(folder).is_some_and(|rest| rest.is_empty() || folder.ends_with('/') || rest.starts_with('/'))
 }
 
-/// Reads the many ways in which sites write a date, by the algorithm of RFC 6265.
-fn date(text: &str) -> Option<SystemTime> {
+/// Seconds since 1970.
+fn now() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64()
+}
+
+/// Reads the many ways in which sites write a date, by the algorithm of RFC 6265. Also in seconds since 1970.
+fn date(text: &str) -> Option<f64> {
     const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
     let (mut time, mut day, mut month, mut year) = (None, None, None, None);
     for word in text.split(|c: char| !c.is_ascii_alphanumeric() && c != ':') {
@@ -187,7 +216,7 @@ fn date(text: &str) -> Option<SystemTime> {
     let date = civil::DateTime::new(year?, month?, day?, hour, minute, second, 0).ok()?;
     let since = date.duration_since(civil::date(1970, 1, 1).into());
     // Anything earlier is over just the same.
-    Some(UNIX_EPOCH + Duration::try_from(since).unwrap_or_default())
+    Some(since.as_secs_f64().max(0.0))
 }
 
 #[cfg(test)]
@@ -269,10 +298,10 @@ mod tests {
             "Wed Oct 21 07:28:00 2026",
             "21 oct 2026 7:28:00",
         ] {
-            assert_eq!(date(text), Some(UNIX_EPOCH + Duration::from_secs(1_792_567_680)), "{text}");
+            assert_eq!(date(text), Some(1_792_567_680.0), "{text}");
         }
-        assert_eq!(date("Thu, 29 Feb 2024 23:59:59 GMT"), Some(UNIX_EPOCH + Duration::from_secs(1_709_251_199)));
-        assert_eq!(date("Mon, 01 Jan 1601 00:00:00 GMT"), Some(UNIX_EPOCH));
+        assert_eq!(date("Thu, 29 Feb 2024 23:59:59 GMT"), Some(1_709_251_199.0));
+        assert_eq!(date("Mon, 01 Jan 1601 00:00:00 GMT"), Some(0.0));
         for text in
             ["", "tomorrow", "Wed, 21 Oct 2026", "Wed, 32 Oct 2026 07:28:00 GMT", "Wed, 21 Oct 2026 24:28:00 GMT"]
         {

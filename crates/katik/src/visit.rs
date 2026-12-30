@@ -17,7 +17,7 @@ use katik_core::{
 };
 use katik_net::{
     browser::{Browser, Rendered},
-    cookies::{Cookie, Cookies},
+    cookies::Cookies,
     document::{self, Document},
     http::{Http, NoResponse},
 };
@@ -49,7 +49,7 @@ pub struct Visitor {
     /// By host.
     turns: Mutex<HashMap<String, Arc<Semaphore>>>,
     /// By host, the cookies of a check that the browser passed as Chrome.
-    passes: Mutex<HashMap<String, Vec<Cookie>>>,
+    passes: Mutex<HashMap<String, Cookies>>,
 }
 
 /// One way of opening the page, and what came of it.
@@ -104,7 +104,7 @@ impl Visitor {
         let passes = lock(&self.passes).clone();
         let passed = |url: &Url| url.host_str().is_some_and(|host| passes.contains_key(host));
         let mut chrome = Cookies::default();
-        passes.values().flatten().for_each(|cookie| chrome.put(cookie.clone()));
+        passes.values().for_each(|cookies| chrome.extend(cookies));
         let mut cookies = HashMap::from([(Identity::Chrome, chrome)]);
 
         let noted = self.notes.as_ref().and_then(|notes| notes.known(request.url, SystemTime::now()));
@@ -151,7 +151,7 @@ impl Visitor {
             }
             if checked && method.identity == Identity::Chrome {
                 let host = attempt.address.host_str().unwrap_or_default();
-                lock(&self.passes).insert(host.to_owned(), only_for(host, &cookies[&Identity::Chrome]));
+                lock(&self.passes).insert(host.to_owned(), cookies[&Identity::Chrome].only_for(host));
             }
         }
         Ok(attempt)
@@ -277,16 +277,6 @@ impl Visitor {
         let host = url.host_str().unwrap_or_default().to_owned();
         lock(&self.turns).entry(host).or_insert_with(|| Arc::new(Semaphore::new(TURNS))).clone()
     }
-}
-
-/// The cookies that a host gets, changed so that no other host gets them.
-fn only_for(host: &str, cookies: &Cookies) -> Vec<Cookie> {
-    let gets = |cookie: &&Cookie| {
-        let is_above = || host.strip_suffix(&cookie.domain).is_some_and(|rest| rest.ends_with('.'));
-        cookie.domain == host || cookie.subdomains && is_above()
-    };
-    let own = |cookie: &Cookie| Cookie { domain: host.to_owned(), subdomains: false, ..cookie.clone() };
-    cookies.all().iter().filter(gets).map(own).collect()
 }
 
 async fn read_pdf(saved: &mut Saved, until: Instant) {
