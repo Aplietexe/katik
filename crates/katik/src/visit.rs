@@ -82,15 +82,23 @@ impl Visitor {
     }
 
     pub async fn visit(&self, copy: CopyId, url: &Url, until: Instant) -> Result<Arc<Saved>, Reply> {
-        if let Some(raw_url) = github_raw_url(url)
-            && let Ok(attempt) = self.reach(&raw_url, until).await
-            && matches!(attempt.finding, Finding::Readable { .. })
-            && attempt.arrived.as_ref().is_some_and(|arrived| arrived.document.response.status == 200)
-        {
-            return self.save(copy, attempt, until).await;
-        }
-        let attempt = self.reach(url, until).await?;
+        let attempt = match self.github_file(url, until).await {
+            Some(file) => file,
+            None => {
+                let page = self.reach(url, until).await?;
+                // A link to a file can look like one to a folder until GitHub redirects it.
+                let file = if page.final_url == *url { None } else { self.github_file(&page.final_url, until).await };
+                file.unwrap_or(page)
+            }
+        };
         self.save(copy, attempt, until).await
+    }
+
+    async fn github_file(&self, url: &Url, until: Instant) -> Option<Attempt> {
+        let attempt = self.reach(&github_raw_url(url)?, until).await.ok()?;
+        let has_file = matches!(attempt.finding, Finding::Readable { .. })
+            && attempt.arrived.as_ref().is_some_and(|arrived| arrived.document.response.status == 200);
+        has_file.then_some(attempt)
     }
 
     async fn reach(&self, requested: &Url, until: Instant) -> Result<Attempt, Reply> {

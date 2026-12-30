@@ -271,6 +271,11 @@ def test_github_file(web: Web, katik: Katik) -> None:
     assert katik.open(f"{raw}#L120", max_lines=2).lines == page.lines
     assert katik.find(raw, "let flow_120", "let flow120").counts == {1: 1, 2: 0}
 
+    # The documentation of Python links to its source files this way.
+    folder = "https://github.com/acme/river/tree/main/src/Makefile"
+    web[folder] = redirect(link)
+    assert katik.open(f"{folder}#L120", max_lines=2).lines == page.lines
+
     missing = "https://github.com/acme/river/blob/main/gone.rs"
     web[missing] = answer(article("gone.rs at main", "This is the page around the missing file."))
     page = katik.open(f"{missing}#L5")
