@@ -51,7 +51,8 @@ impl Html {
 
         let article = self.article_in_data();
         if !article.is_empty() {
-            let is_html = article.contains("</p>");
+            // GitHub has the Markdown of an issue there, with its pictures as HTML.
+            let is_html = article.contains("</p>") || article.contains("<img ");
             let article = if is_html { article } else { article.replace('<', "&lt;").replace('\n', "<p>") };
             let article = Self::parse(&article);
             let article = reader::read(article.document.root(), address, base);
@@ -104,20 +105,21 @@ impl Html {
 
 fn shows_most_of(page: &Outline, article: &Outline) -> bool {
     const SAMPLES: usize = 20;
-    const LENGTH: usize = 40;
+    const LENGTH: usize = 12;
     let (page, article) = (letters(page), letters(article).chars().collect::<Vec<_>>());
-    let step = (article.len() / SAMPLES).max(LENGTH);
-    let samples: Vec<String> = article.chunks(step).map(|part| part.iter().take(LENGTH).collect()).collect();
-    let shown = samples.iter().filter(|sample| page.contains(sample.as_str())).count();
+    let shows = |part: &[char]| page.contains(&part.iter().collect::<String>());
+    let samples = article.chunks((article.len() / SAMPLES).max(LENGTH)).map(|part| &part[..part.len().min(LENGTH)]);
+    let (shown, hidden): (Vec<_>, Vec<_>) = samples.partition(|sample| shows(sample));
     // A preview can be most of an article. A last link or reference can look different on the page.
-    let mut ending = article[article.len().saturating_sub(3 * LENGTH)..].chunks(LENGTH);
-    shown * 5 >= samples.len() * 4 && ending.any(|part| page.contains(&part.iter().collect::<String>()))
+    let mut ending = article[article.len().saturating_sub(120)..].chunks(40);
+    shown.len() >= hidden.len() && ending.any(shows)
 }
 
 fn letters(outline: &Outline) -> String {
     let texts = outline.nodes.iter().filter_map(|node| match &node.kind {
-        Kind::Text(text) => Some(text),
+        Kind::Text(text) => Some(&**text),
+        Kind::Preformatted { text, .. } => Some(text),
         _ => None,
     });
-    texts.flat_map(|text| text.chars()).filter(|c| c.is_alphanumeric()).collect()
+    texts.flat_map(str::chars).filter(|c| c.is_alphanumeric()).collect()
 }

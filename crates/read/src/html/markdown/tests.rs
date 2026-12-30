@@ -274,6 +274,15 @@ fn articles_in_data_fill_gaps() {
     };
     check(&with_data("Subscribe", article), &format!("Subscribe\n\n{article}"));
     check(&with_data(article, article), article);
+    let sample = "assert_eq!(convert(page), expected)";
+    check(&with_data(&format!("<pre>{sample}</pre>"), sample), &format!("```\n{sample}\n```"));
+    let name = "a".repeat(80);
+    let picture = format!("<img alt=Image src=/{name}>");
+    let with_picture = with_data(&format!("{article}<p>{picture}"), &format!("{article}\\n\\n{picture}"));
+    check(&with_picture, &format!("{article}\n\n![Image](https://example.org/{name})"));
+    let paid: Vec<_> = (10..40).map(|n| format!("Sentence {n} of a paid article.")).collect();
+    let preview = &paid[..24];
+    check(&with_data(&preview.join("<p>"), &paid.join("\\n")), &[preview, &paid].concat().join("\n\n"));
     check(
         &with_data("Subscribe", "A <script> runs.\\nThen it ends."),
         "Subscribe\n\nA <script> runs.\n\nThen it ends.",
