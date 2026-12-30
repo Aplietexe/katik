@@ -5,7 +5,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from ipaddress import ip_address
 from itertools import count
 from pathlib import Path
@@ -147,7 +147,7 @@ class Web:
         self.connections: list[Connection] = []
         self.names: dict[str, Sequence[str] | Callable[[], Sequence[str]]] = {}
         self.distrusted: set[str] = set()
-        self.missing: Answer | Cut = answer(
+        self.missing: Responder = answer(
             "<title>Not found</title><h1>Not found</h1><p>There is no such page here.</p>", 404
         )
         self._pages: dict[str, Responder] = {}
@@ -235,7 +235,8 @@ class Web:
             self.requests.append(request)
             self._change.notify_all()
         page = self._pages.get(request.url) or self._pages.get(request.url.partition("?")[0], self.missing)
-        return page if isinstance(page, Answer | Cut) else page(request)
+        reply = page if isinstance(page, Answer | Cut) else page(request)
+        return replace(reply, body=()) if request.method == "HEAD" and isinstance(reply, Answer) else reply
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         assert isinstance(reader, _DepartureReader)

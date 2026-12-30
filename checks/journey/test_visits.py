@@ -195,6 +195,26 @@ def test_cookies_last_one_visit(web: Web, katik: Katik) -> None:
     assert [r.headers.get("cookie") for r in web.seen("https://hall.example.org/")] == [None, "seen=yes"] * 2
 
 
+def test_a_site_that_sends_everybody_to_one_page(web: Web, katik: Katik) -> None:
+    links = {host: f"https://{host}.example.org/stores.htm" for host in ("closed", "moved", "slow")}
+    shops = {host: f"https://brand.example.org/harbor/{number}" for number, host in enumerate(links)}
+    for host, link in links.items():
+        web[link] = redirect(shops[host])
+        web[shops[host]] = answer(article("Harbor shop"))
+    arrives_once, never = iter([answer(article("Harbor shop"))]), answer(before_status=Gate())
+    web[shops["closed"]] = lambda _: next(arrives_once, never)
+    elsewhere = {"closed": redirect(shops["closed"]), "slow": never}
+    not_found = answer("<title>Not found</title>", 404)
+    web.missing = lambda request: elsewhere.get(urlsplit(request.url).netloc.partition(".")[0], not_found)
+    closed, moved, slow = katik.open_all(*links.values())
+    assert closed.failure["reason"] == "empty"
+    assert closed.failure["final_url"] == shops["closed"]
+    assert not closed.text
+    assert not katik.find(links["closed"], "harbor").notes
+    for page in (moved, slow):
+        assert "Harbor shop" in page.text
+
+
 def only_for(agent: str) -> Callable[[Request], Answer]:
     def respond(request: Request) -> Answer:
         if request.agent == agent:

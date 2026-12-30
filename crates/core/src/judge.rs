@@ -138,8 +138,9 @@ pub enum Silence {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Finding {
     /// The requested content is here. With `paywall`, the site sent it in full behind a payment notice. With `scripts`,
-    /// there's so little of it that scripts may bring more.
-    Readable { paywall: bool, scripts: bool },
+    /// there's so little of it that scripts may bring more. With `neighbor`, a redirect led to an address that tells
+    /// nothing. If this made-up address leads there too, the page `stands_for_all`.
+    Readable { paywall: bool, scripts: bool, neighbor: Option<Url> },
     /// For `Payment`, the document may still hold a free preview.
     Failed(Failure, Hope),
 }
@@ -198,17 +199,30 @@ pub fn judge(arrival: &Arrival<'_>) -> Finding {
     });
     match (obstacle, &arrival.body) {
         (Some(found), _) => fail(found, arrival),
-        (None, Body::Html(page)) => Finding::Readable {
-            paywall: is_sold(page),
-            scripts: arrival.browser.is_none()
-                && page.can_still_change()
-                && page.is_doubtful()
-                && !page.lists_links()
-                && !is_absent(arrival.status)
-                && !says_missing(page, arrival.requested),
-        },
-        (None, _) => Finding::Readable { paywall: false, scripts: false },
+        (None, Body::Html(page)) => {
+            let is_missing = is_absent(arrival.status) || says_missing(page, arrival.requested);
+            Finding::Readable {
+                paywall: is_sold(page),
+                scripts: arrival.browser.is_none()
+                    && page.can_still_change()
+                    && page.is_doubtful()
+                    && !page.lists_links()
+                    && !is_missing,
+                neighbor: address::made_up_neighbor(arrival.requested, arrival.address, &page.title)
+                    .filter(|_| !is_missing),
+            }
+        }
+        (None, _) => Finding::Readable { paywall: false, scripts: false, neighbor: None },
     }
+}
+
+/// The site sends visitors to this page whatever they ask for.
+pub fn stands_for_all(address: &Url) -> Finding {
+    let finding = "The site sends a made-up address next to this one to the same page.".to_owned();
+    let evidence = Evidence { stage: Stage::Redirect, finding, quote: Some(Remote::new(address.as_str())) };
+    let (by, retry_after, open_from) = (None, None, None);
+    let (reason, cause) = (Reason::Empty, Cause::Page);
+    Finding::Failed(Failure::Site { reason, cause, evidence, by, retry_after, open_from }, Hope::default())
 }
 
 fn fail(found: Obstacle, arrival: &Arrival<'_>) -> Finding {

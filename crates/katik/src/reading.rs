@@ -36,7 +36,7 @@ pub fn read(requested: &Url, document: &Document, rendered: Option<&Rendered>) -
     })
 }
 
-const NOTHING: &str = "This file has no text to search.";
+pub const NOTHING: &str = "This file has no text to search.";
 
 fn read_all(requested: &Url, document: &Document, rendered: Option<&Rendered>) -> (Finding, Reading) {
     let response = &document.response;

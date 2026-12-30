@@ -142,6 +142,25 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
             || words.len() >= 4 && 4 * mentioned_in(&top) < words.len())
 }
 
+/// The requested address with a made-up name in it, unless a front page was asked for or the final address and the title
+/// still say something of what the requested one says. It has no query, because `/?p=1936` finds the same item under any
+/// name.
+pub(super) fn made_up_neighbor(requested: &Url, address: &Url, title: &str) -> Option<Url> {
+    let there = [&decode(address.as_str()), title].join(" ");
+    let is_there = |part: &String| Text::new([&there]).0.contains(&Text::new([part]).0);
+    if is_home(requested) || is_named_by(requested, &there) || segments(requested).iter().any(is_there) {
+        return None;
+    }
+    let path = requested.path().trim_end_matches('/');
+    let (parents, last) = path.rsplit_once('/')?;
+    let (name, ending) = last.split_at(last.rfind('.').unwrap_or(last.len()));
+    let made_up = if name.bytes().all(|byte| byte.is_ascii_digit()) { "999999999" } else { "no-such-page" };
+    let mut neighbor = requested.clone();
+    neighbor.set_path(&format!("{parents}/{made_up}{ending}{}", &requested.path()[path.len()..]));
+    neighbor.set_query(None);
+    Some(neighbor)
+}
+
 /// Does the page miss most of what was searched for, or everything that its own address names?
 pub(super) fn is_unrelated(requested: &Url, page: &Page) -> bool {
     let searched = searched(requested);
@@ -214,10 +233,11 @@ pub(super) fn ignores_title(requested: &Url, address: &Url, page: &Page) -> bool
     !title.is_empty() && mentioned(&title) == 0 && mentioned(&name(requested)) < 2
 }
 
-/// The parts of a path in plain letters, such as "é" for "%C3%A9", without a last one that names no page, such as
-/// `index.html`.
+/// The parts of a path in plain letters, such as "é" for "%C3%A9", without those that name nothing, such as `-`, or a
+/// last one such as `index.html`.
 fn segments(url: &Url) -> Vec<String> {
-    let mut parts: Vec<String> = url.path().split('/').filter(|part| !part.is_empty()).map(decode).collect();
+    let mut parts: Vec<_> =
+        url.path().split('/').map(decode).filter(|part| part.contains(char::is_alphanumeric)).collect();
     if parts.last().is_some_and(|last| matches!(last.split('.').next(), Some("index" | "default" | "home"))) {
         parts.pop();
     }
@@ -275,7 +295,8 @@ struct Text(String);
 impl Text {
     fn new<const N: usize>(texts: [&str; N]) -> Self {
         let mut words = String::new();
-        for run in texts.iter().flat_map(|text| text.split(|c: char| !c.is_alphanumeric())) {
+        let runs = texts.iter().flat_map(|text| text.split(|c: char| !c.is_alphanumeric()));
+        for run in runs.filter(|run| !run.is_empty()) {
             words.push(' ');
             words.extend(run.chars().flat_map(char::to_lowercase));
         }

@@ -48,7 +48,7 @@ impl Visit<'_> {
     /// Such as "Check Client, other identity, scripts".
     fn verdict(&self) -> String {
         match self.judge() {
-            Finding::Readable { paywall, scripts } => {
+            Finding::Readable { paywall, scripts, .. } => {
                 let paywall = if paywall { ", paywall" } else { "" };
                 let scripts = if scripts { ", scripts" } else { "" };
                 format!("readable{paywall}{scripts}")
@@ -326,6 +326,30 @@ fn pages_without_the_requested_content() {
     check("<title>ferry.example</title><h1>Site en construction</h1>", "Empty Page");
     let game = "<title>Marrow Island</title><p>This game needs 3D graphics. Your browser couldn't start WebGL.</p>";
     Visit { browser: Some(&RENDERED), html: game, ..VISIT }.check("Empty Page");
+}
+
+#[test]
+fn a_redirect_that_tells_nothing_about_the_page() {
+    let ask = |old: &str, new: &str, html: &str| {
+        let [requested, address] = [old, new].map(|path| format!("https://ferry.example/{path}"));
+        match (Visit { requested: &requested, address: &address, html, ..VISIT }).judge() {
+            Finding::Readable { neighbor, .. } => {
+                neighbor.map(|url| url.as_str()["https://ferry.example/".len()..].to_owned())
+            }
+            Finding::Failed(..) => panic!("{old} led to {new}"),
+        }
+    };
+    for (old, new, neighbor) in [
+        ("stores.htm", "brands/harbor-shop", Some("no-such-page.htm")),
+        ("ships/-/logs/81936/", "news/winter-crossings", Some("ships/-/logs/999999999/")),
+        ("archives?p=81936", "news/winter-crossings", Some("no-such-page")),
+        ("logs/1936", "archive/1936/winter", None),
+        ("detail_frozen-harbor?id=81936", "article/the-frozen-harbor", None),
+        ("en/", "welcome", None),
+    ] {
+        assert_eq!(ask(old, new, &article(4)).as_deref(), neighbor, "{old}");
+    }
+    assert_eq!(ask("stores.htm", "brands/harbor-shop", "<title>Page not found</title>"), None);
 }
 
 #[test]

@@ -110,7 +110,7 @@ mod tests {
 
     #[test]
     fn visits_take_the_expected_path() {
-        let readable = Finding::Readable { paywall: false, scripts: false };
+        let readable = Finding::Readable { paywall: false, scripts: false, neighbor: None };
         let shell = failed(Reason::Empty, false, true);
         let refused = failed(Reason::Refused, true, false);
         let anubis = failed(Reason::Check, true, true);
@@ -118,7 +118,7 @@ mod tests {
         let error = failed(Reason::SiteError, false, false);
 
         let check_that_never_clears = failed(Reason::Check, true, false);
-        let short = Finding::Readable { paywall: false, scripts: true };
+        let short = Finding::Readable { paywall: false, scripts: true, neighbor: None };
 
         let cases: [(&str, &[&Finding], &[Method], Method); 14] = [
             ("the page arrives at once", &[&readable], &[CHROME], CHROME),
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn what_worked_before_comes_first() {
-        let readable = Finding::Readable { paywall: false, scripts: false };
+        let readable = Finding::Readable { paywall: false, scripts: false, neighbor: None };
         let anubis = failed(Reason::Check, true, true);
         assert_eq!(follow(KATIK, &[&readable]), (vec![KATIK], KATIK));
         assert_eq!(follow(CHROME_SCRIPTS, &[&anubis, &readable]), (vec![CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS));

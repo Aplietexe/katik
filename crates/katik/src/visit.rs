@@ -3,11 +3,11 @@ use crate::{
     lock,
     notes::Notes,
     paths::CallerPaths,
-    reading::{self, GITHUB_FILES, Reading, read},
+    reading::{self, GITHUB_FILES, NOTHING, Reading, read},
     saved::{Files, Original, Saved, Tier, explain, name_ranges},
 };
 use katik_core::{
-    judge::{End, Finding, Hope, judge_silence},
+    judge::{End, Finding, Hope, judge_silence, stands_for_all},
     reference::{CopyId, Place, Session},
     reply::Reply,
     route::{self, Identity, Method, USUAL},
@@ -26,12 +26,14 @@ use std::{
     num::NonZeroUsize,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 use tokio::{sync::Semaphore, task::block_in_place, time::Instant};
 use url::Url;
 
 const VISITS_PER_HOST: usize = 2;
+/// A page that's ready waits this long for what the site says to a made-up address.
+const PATIENCE: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 pub struct Visitor {
@@ -140,6 +142,15 @@ impl Visitor {
             let is_its_document =
                 |other: &&mut Attempt| other.method.identity == method.identity && other.final_url == attempt.final_url;
             attempt.arrived = tried.iter_mut().find(is_its_document).and_then(|fetched| fetched.arrived.take());
+        }
+        if let Finding::Readable { neighbor: Some(neighbor), .. } = &attempt.finding {
+            let until = until.min(Instant::now() + PATIENCE);
+            if document::destination(&self.http, method.identity, neighbor, until).await == attempt.final_url {
+                attempt.finding = stands_for_all(&attempt.final_url);
+                if let Some(Arrived { reading, .. }) = &mut attempt.arrived {
+                    (reading.text, reading.notes) = (Err(NOTHING.into()), Vec::new());
+                }
+            }
         }
         if matches!(attempt.finding, Finding::Readable { .. })
             && attempt.arrived.as_ref().is_some_and(|arrived| arrived.document.response.end == End::Complete)

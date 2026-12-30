@@ -158,6 +158,8 @@ Fetch independent sources in parallel while limiting simultaneous visits to each
 
 Try each identity at most once per tier. Stop when the content arrives or there's strong evidence that further attempts won't help.
 
+A site may redirect an old link to an address that shares nothing with it. Then ask the site for a made-up address next to the requested one too. If both lead to the same page, the site sends everyone there, so the visit failed.
+
 Remember what worked for a URL or host so later visits from this computer can skip failed attempts. If that choice fails, try the remaining options and update the preference on success.
 
 ### Concurrent calls and deadlines

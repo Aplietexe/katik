@@ -2,7 +2,8 @@
 
 A collection is a folder outside Git with two files of JSON lines.
 
-`pages.jsonl` has one visit per line: `url`, `final` after redirects, `status`, `headers` and the decoded `source`.
+`pages.jsonl` has one visit per line: `url`, `final` after redirects, `status`, `headers` and the decoded `source`. A
+made-up address that Katik would ask for next to `url`, and where the site sends it, are the two parts of `neighbor`.
 `labels.jsonl` has what independent readers saw in some of the pages: `readable`, or else the `reason` and `cause` of
 the failure, whether they are `sure` and `why`. A page that needs its scripts has the reason `scripts`. They aren't
 saved, so it's enough that Katik runs them or finds the page empty. A label with `accepted` says why the owner lives
@@ -41,6 +42,7 @@ class Page:
     status: int
     headers: dict[str, str]
     source: str
+    neighbor: tuple[str, str] | None = None
     label: Label = field(default_factory=dict)
 
     @property
@@ -85,7 +87,8 @@ def read_collection(folder: Path) -> list[Page]:
         if not site_answered:
             continue
         url, source = found["url"], found["source"]
-        page = Page(url, found["final"], found["status"], dict(found["headers"]), source, labels.pop(url, {}))
+        headers, neighbor = dict(found["headers"]), found.get("neighbor")
+        page = Page(url, found["final"], found["status"], headers, source, neighbor, labels.pop(url, {}))
         if page.label:
             labelled.append(page)
         elif page.status == 200 and page.kind == "text/html" and 0 < len(source) < CUT_WHEN_SAVED_FROM:
@@ -109,6 +112,9 @@ def serve(web: Web, page: Page) -> None:
     web[as_requested(page.final)] = Answer((page.source.encode(),), page.status, tuple(headers.items()), None)
     if as_requested(page.url) != as_requested(page.final):
         web[as_requested(page.url)] = redirect(page.final)
+    if page.neighbor:
+        made_up, destination = page.neighbor
+        web[made_up] = redirect(destination)
 
 
 def visit(web: Web, versions: Path, page: Page) -> Visit:
