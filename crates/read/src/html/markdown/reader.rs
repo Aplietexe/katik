@@ -691,10 +691,10 @@ fn text_and_links(node: NodeRef<'_>) -> (String, Vec<(String, String)>) {
         };
         if node.is_text() {
             // The space between the rows and cells of a table or between Doxygen's lines doesn't show.
-            let doesnt_show = |around: NodeRef<'_>| {
-                around.has_class("fragment")
-                    || around.has_class("foldopen")
-                    || around.node_name().is_some_and(|name| matches!(&*name, "table" | "tbody" | "tr"))
+            let doesnt_show = |around: NodeRef<'_>| match around.node_name().as_deref() {
+                Some("table" | "tbody" | "tr") => true,
+                Some("div") => around.has_class("fragment") || around.has_class("foldopen"),
+                _ => false,
             };
             if !node.parent().is_some_and(doesnt_show) {
                 text.push_str(&node.text());

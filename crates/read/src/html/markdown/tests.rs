@@ -177,6 +177,7 @@ fn code_keeps_its_lines() {
         "<pre>a\n  <span class=twoslash-hover><span class=twoslash-popup-container>c</span>b</span></pre>",
         "<pre>a\n  <div class=v-popper>b<div class='c v-popper__popper--hidden'><div></div></div></div></pre>",
         "<div class=code-block>a\n  b</div>",
+        "<pre class=fragment>a\n  b</pre>",
         "<div class=fragment><div class=line>a</div>\n<div class=line>  b</div><div class=ttc>c</div></div>",
         "<div class=fragment><div class=foldopen>\n<div class=line>a</div>\n<div class=line>  b</div></div></div>",
         "<table class=js-file-line-container> <tr> <td></td> <td>a</td> </tr> <tr> <td></td> <td>  b</table>",
