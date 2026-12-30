@@ -121,6 +121,22 @@ def test_a_check_that_clears_by_itself(web: Web, start: Callable[[], Katik]) -> 
     assert "secret-pass" not in "".join(first.transcript + second.transcript)
 
 
+def test_a_check_that_clears_without_a_cookie(web: Web, katik: Katik) -> None:
+    notes = [f"https://git.example.org/notes/{number}" for number in range(6)]
+    cleared = article("Notes", "The lock opens at nine.")
+    for url in notes:
+        web[url] = lambda request: answer(cleared if "cleared" in request.url else CHECK)
+    web["https://git.example.org/.within.website/x/cmd/anubis/api/pass-challenge"] = lambda request: redirect(
+        parse_qs(urlsplit(request.url).query)["redir"][0] + "?cleared"
+    )
+    first, *later = notes
+    assert "The lock opens at nine." in katik.open(first).text
+    assert agents(web, first) == ["Chrome", "Katik"]
+    for url in later:
+        assert "The lock opens at nine." in katik.open(url).text
+    assert agents(web, later[-1]) == ["Chrome"], "Katik's own name didn't help before."
+
+
 def test_a_check_that_clears_although_katik_gets_an_error(web: Web, katik: Katik) -> None:
     url = "https://git.example.org/notes/1"
     down = "<!doctype html><title>Service unavailable</title><h1>Service unavailable</h1><p>Try again later.</p>"

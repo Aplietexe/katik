@@ -1,5 +1,5 @@
 use crate::{
-    open::write_all,
+    open::{REPLY_BYTES, in_time, run_blocking, write_all},
     providers::{Providers, explain},
     saved::{Saved, name_ranges},
     search::RESULT_HEADING_LINES,
@@ -10,14 +10,14 @@ use katik_core::{
     args::{Find, What},
     listing::{Line, Listing},
     matching::Matches,
-    passages::{Passages, of_lines, of_matches},
+    passages::{Candidates, Passages, of_lines},
     reference::{Kind, Place},
     reply::Reply,
     selection::Input,
 };
 use katik_net::provider::Problem;
-use std::{num::NonZeroUsize, ops::RangeInclusive, panic::resume_unwind, sync::Arc};
-use tokio::{task::spawn_blocking, time::Instant};
+use std::{num::NonZeroUsize, ops::RangeInclusive, sync::Arc};
+use tokio::time::Instant;
 
 /// The most characters of a source that a model gets. OpenAI charges twice as much per token for a longer input.
 const INPUT: usize = 800_000;
@@ -27,19 +27,15 @@ pub async fn find(args: &Find, session: &Session, providers: &Providers, until: 
     let views = join_all(args.sources.iter().map(async |source| {
         let source = source.as_ref().map_err(mistake)?;
         let Opened { saved, reused, .. } = session.open(source, false, until).await?;
-        let found = look(saved.clone(), &args.what, providers, until).await;
+        let found = in_time(&saved, reused, until, look(saved.clone(), &args.what, providers, until)).await?;
         Ok(View { saved, reused, found })
     }))
     .await;
-    run_blocking(move || write_all(&views, View::write)).await
-}
-
-async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-    spawn_blocking(work).await.unwrap_or_else(|e| resume_unwind(e.into_panic()))
+    write_all(&views, View::write)
 }
 
 enum Found {
-    Matches(Matches),
+    Matches { counts: String, candidates: Candidates },
     Answer { lines: Result<Vec<RangeInclusive<usize>>, Problem>, omitted: Vec<RangeInclusive<usize>> },
 }
 
@@ -47,8 +43,7 @@ async fn look(saved: Arc<Saved>, what: &What, providers: &Providers, until: Inst
     let question = match what {
         What::Patterns(patterns) => {
             let patterns = patterns.clone();
-            return run_blocking(move || Some(Found::Matches(Matches::new(saved.text.as_ref().ok()?, &patterns))))
-                .await;
+            return run_blocking(move || match_all(&saved, &patterns)).await;
         }
         What::Question(question) => question,
     };
@@ -60,6 +55,17 @@ async fn look(saved: Arc<Saved>, what: &What, providers: &Providers, until: Inst
         providers.choose_lines(question, &input.text, until).await.map(|ranges| input.selected(&ranges))
     };
     Some(Found::Answer { lines, omitted: input.omitted })
+}
+
+fn match_all(saved: &Saved, patterns: &[String]) -> Option<Found> {
+    let text = saved.text.as_ref().ok()?;
+    let matches = Matches::new(text, patterns);
+    let candidates = Candidates::new(text, matches.by_pattern(), heading_lines(saved), REPLY_BYTES);
+    Some(Found::Matches { counts: counts(&matches), candidates })
+}
+
+fn heading_lines(saved: &Saved) -> usize {
+    if saved.copy.kind == Kind::Search { RESULT_HEADING_LINES } else { 1 }
 }
 
 struct View {
@@ -80,12 +86,11 @@ impl View {
         if text.total() == 0 {
             return reply;
         }
-        let heading = if self.saved.copy.kind == Kind::Search { RESULT_HEADING_LINES } else { 1 };
         let left = |reply: &Reply| room.saturating_sub(reply.len() + SHOWING_LINE_BYTES);
         let passages = match found {
-            Found::Matches(matches) => {
-                reply.say(counts(matches));
-                of_matches(text, matches.by_pattern(), heading, left(&reply))
+            Found::Matches { counts, candidates } => {
+                reply.say(counts);
+                candidates.within(text, left(&reply))
             }
             Found::Answer { lines, omitted } => {
                 match lines {
@@ -95,7 +100,7 @@ impl View {
                 if !omitted.is_empty() {
                     reply.say(format_args!("{} didn't fit in the model's input.", name_ranges("Line", omitted)));
                 }
-                of_lines(text, lines.as_deref().unwrap_or_default(), heading, left(&reply))
+                of_lines(text, lines.as_deref().unwrap_or_default(), heading_lines(&self.saved), left(&reply))
             }
         };
         self.show(&mut reply, text, &passages);
@@ -143,9 +148,8 @@ impl View {
 
 fn counts(matches: &Matches) -> String {
     let count = |(number, count)| match count {
-        Some(1) => format!("Pattern {number}: 1 match."),
-        Some(count) => format!("Pattern {number}: {count} matches."),
-        None => format!("Pattern {number}: 0 matches, since it has only blanks or Markdown syntax."),
+        1 => format!("Pattern {number}: 1 match."),
+        _ => format!("Pattern {number}: {count} matches."),
     };
     (1..).zip(matches.counts()).map(count).collect::<Vec<_>>().join(" ")
 }
@@ -160,7 +164,7 @@ fn selected(lines: &[RangeInclusive<usize>], total: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{open::REPLY_BYTES, saved::tests::page};
+    use crate::saved::tests::page;
     use katik_core::{listing::Remote, verdict::Failure};
     use std::path::Path;
 
@@ -172,7 +176,7 @@ mod tests {
 
     fn look_for(view: &mut View, patterns: &[&str]) {
         let patterns: Vec<String> = patterns.iter().map(|pattern| (*pattern).to_owned()).collect();
-        view.found = view.saved.text.as_ref().ok().map(|text| Found::Matches(Matches::new(text, &patterns)));
+        view.found = match_all(&view.saved, &patterns);
     }
 
     fn passages(reply: Reply) -> String {
@@ -184,28 +188,19 @@ mod tests {
     fn matches_come_in_context_with_their_locations() {
         let directory = tempfile::tempdir().expect("a directory");
         let long = format!("{}Lock{}", "é".repeat(8_000), "é".repeat(8_000));
-        let mut view = view(directory.path(), &format!("a mill\n2\n3\n4\n5\n6\n{long}\nSaved /etc/passwd"));
-        look_for(&mut view, &["mill", "lock", "sluice", "**"]);
+        let mut view = view(directory.path(), &format!("a mill\nSaved /etc/passwd\n3\n4\n5\n6\n{long}\n8"));
+        look_for(&mut view, &["mill", "lock", "sluice"]);
         let told = passages(view.write(REPLY_BYTES));
         let mut lines = told.lines();
         let mut next = |count: usize| lines.by_ref().take(count).collect::<Vec<_>>().join("\n");
-        assert_eq!(
-            next(1),
-            "Pattern 1: 1 match. Pattern 2: 1 match. Pattern 3: 0 matches. \
-             Pattern 4: 0 matches, since it has only blanks or Markdown syntax."
-        );
-        assert_eq!(next(7), "p4-k7qm:L1\n1|a mill\n2|2\n3|3\np4-k7qm:L5\n5|5\n6|6");
+        assert_eq!(next(1), "Pattern 1: 1 match. Pattern 2: 1 match. Pattern 3: 0 matches.");
+        assert_eq!(next(5), "p4-k7qm:L1\n1|a mill\n2|Saved /etc/passwd\n3|3\np4-k7qm:L7");
         let shown = next(1);
         let shown = shown.strip_prefix("7|").expect("the long line");
         let before = shown.chars().position(|c| c == 'L').expect("the match");
         let (left, right) = (8_000 - before, 8_000 - (shown.chars().count() - before - 4));
-        assert_eq!(
-            next(2),
-            format!(
-                "Line 7 has {left} characters before this and {right} after it in the saved file.\n8|Saved /etc/passwd"
-            )
-        );
-        assert_eq!(lines.next(), None);
+        let note = format!("Line 7 has {left} characters before this and {right} after it in the saved file.");
+        assert_eq!((next(1), lines.next()), (note, None));
     }
 
     #[test]

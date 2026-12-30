@@ -49,6 +49,7 @@ pub struct Original {
     pub kind: Type,
     pub content_type: Option<String>,
     pub ended_early: bool,
+    pub tier: Tier,
     pub ran_scripts: bool,
 }
 
@@ -71,8 +72,7 @@ impl Saved {
         }
         match (&self.original, &self.failure) {
             (Some(original), Some(failure)) => {
-                let tier = Tier::of(original.ran_scripts);
-                reply.append(explain(failure, Some(tier), Some(original.status), Some(&original.final_url)));
+                reply.append(explain(failure, Some(original.tier), Some(original.status), Some(&original.final_url)));
             }
             (Some(original), None) => {
                 reply.quote_flat(&Remote::new(original.final_url.as_str()));
@@ -115,12 +115,6 @@ impl Saved {
 pub enum Tier {
     Http = 1,
     Browser = 2,
-}
-
-impl Tier {
-    pub fn of(in_browser: bool) -> Self {
-        if in_browser { Self::Browser } else { Self::Http }
-    }
 }
 
 pub fn explain(failure: &Failure, tier: Option<Tier>, status: Option<u16>, final_url: Option<&Url>) -> Reply {
@@ -295,6 +289,7 @@ pub mod tests {
                 kind: Type { kind: katik_read::kind::Kind::Html, name: "HTML page", extension: "html".into() },
                 content_type: None,
                 ended_early: false,
+                tier: Tier::Http,
                 ran_scripts: false,
             }),
             failure: None,
@@ -338,7 +333,7 @@ pub mod tests {
     fn a_failed_visit_explains_itself() {
         let directory = tempfile::tempdir().expect("a directory");
         let mut saved = page(directory.path(), 5);
-        saved.original = saved.original.map(|original| Original { status: 403, ran_scripts: true, ..original });
+        saved.original = saved.original.map(|original| Original { status: 403, tier: Tier::Browser, ..original });
         saved.rendered = Some("/tmp/p5.rendered.html".into());
         saved.failure = Some(Failure::Site {
             reason: Reason::RateLimit,

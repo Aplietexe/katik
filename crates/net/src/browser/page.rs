@@ -1,5 +1,5 @@
 use super::{
-    Rendered,
+    NOT_READY, Rendered,
     channel::{CommandId, Commands, Paused, Resource, Said, parse},
     navigator_properties,
     patience::{Look, MOMENT, Next, Reading},
@@ -12,7 +12,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{Stream, StreamExt, stream::FuturesUnordered};
 use katik_core::{
-    judge::{End, Scripts, Silence},
+    judge::{End, Scripts},
     route::Identity,
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -82,12 +82,13 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
 ) -> Result<Rendered, NoDocument> {
     let (final_url, until) = (document.final_url.clone(), visit.until);
     let stopped = || {
-        let why = "The browser stopped while it ran the page's scripts. Open the page again to retry.";
+        let why = "The browser stopped while it ran the page's scripts. Set refresh to try again.";
         NoDocument { final_url: final_url.clone(), why: NoResponse::Katik(why.into()) }
     };
+    let not_ready = |_| NoDocument { final_url: final_url.clone(), why: NoResponse::Unrendered(NOT_READY) };
     let unguessable_global = format!("_{:x}", RandomState::new().build_hasher().finish());
     let opened = open(&mut commands, &mut said, &document, &visit, &unguessable_global);
-    let frame = timeout_at(until, opened).await.ok().flatten().ok_or_else(stopped)?;
+    let frame = timeout_at(until, opened).await.map_err(not_ready)?.ok_or_else(stopped)?;
 
     let now = Instant::now();
     let mut page = Page {
@@ -125,7 +126,7 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
                 if !page.reading.is_empty() {
                     return Ok(page.rendered);
                 }
-                let why = NoResponse::Site(Silence::Timeout);
+                let why = NoResponse::Unrendered("Time ran out while the browser ran the page's scripts.");
                 return Err(NoDocument { final_url: page.rendered.document.final_url, why });
             }
         }

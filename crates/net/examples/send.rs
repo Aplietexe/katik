@@ -84,6 +84,7 @@ fn described(address: &Url, result: Result<Response, NoResponse>) -> Value {
         Err(NoResponse::Site(silence)) => json!({"silence": format!("{silence:?}")}),
         Err(NoResponse::Blocked(what)) => json!({"blocked": what.unmarked()}),
         Err(NoResponse::Katik(why)) => json!({"katik": why}),
+        Err(NoResponse::Unrendered(why)) => json!({"unrendered": why}),
     };
     described["address"] = json!(address.as_str());
     described

@@ -67,13 +67,14 @@ BAD = [
 
 def test_one_bad_source(web: Web, providers: Providers, katik: Katik) -> None:
     web[URL] = answer(article("River", "The gauge read 41 metres."))
-    for bad in BAD:
-        wrong, good = katik.open_all(bad, URL)
+    for bad in (*BAD, 42, None, {"url": URL}):
+        wrong, good = katik.begin("web_open", sources=[bad, URL]).entries()
         assert wrong.error, bad
         assert "The gauge read 41 metres." in good.text
-    empty, _ = katik.begin("web_search", queries=["", "river"]).entries()
+    empty, *_ = katik.begin("web_search", queries=["", "river", 41]).entries()
     assert empty.error
-    assert {asked.query for asked in providers.asked} == {"river"}
+    assert {asked.query for asked in providers.asked} == {"river", "41"}
+    assert katik.begin("web_find", sources=[URL], patterns=[41, "metres"]).entry().counts == {1: 1, 2: 1}
 
 
 def test_a_format_that_does_not_fit(web: Web, providers: Providers, katik: Katik) -> None:

@@ -13,9 +13,12 @@ NOTES = (
     rf"Pages? {NUMBERS} ha(?:s|ve) little text\. Open {PLACE} with format image to see (?:one|it)\.",
     r"Page \d+(?: of \d+)?\.",
     r"There is no text\.",
+    r"There is no (?:line|page) \d+\. (?:The text|This PDF) has \d+\.",
+    rf"The link names line \d+ of the file\. Open {PLACE} with format raw to see it\.",
+    r"Only PDFs have pages\. Name a line instead, such as :L21\.",
     r"This isn't valid JSON, so here it is as sent\.",
     r"This file has no text to search\.",
-    r"The connection ended early, so the text stops there\.",
+    r"The download didn't finish, so the text stops there\.",
     r"Scripts changed this page after it loaded\. auto shows the result\.",
     r"Only the part that arrived was searched\.",
     r"Only the free preview was searched\.",
@@ -239,8 +242,7 @@ def _model(lines: _Lines, entry: Entry) -> None:
 
 
 def _passages(lines: _Lines, entry: Entry) -> None:
-    blank = ", since it has only blanks or Markdown syntax"
-    if found := lines.take_own_line(rf"(?:(?:^| )Pattern \d+: \d+ match(?:es)?(?:{blank})?\.)+"):
+    if found := lines.take_own_line(r"(?:(?:^| )Pattern \d+: \d+ match(?:es)?\.)+"):
         entry.counts = {int(n): int(total) for n, total in re.findall(r"Pattern (\d+): (\d+)", found[0])}
     if found := lines.take_own_line(r"Showing (\d+) of (\d+) passages\."):
         entry.passages_shown = int(found[1]), int(found[2])

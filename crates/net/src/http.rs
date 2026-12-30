@@ -60,6 +60,8 @@ pub struct Response {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoResponse {
     Site(Silence),
+    /// The document arrived, but time ran out before the browser had a page to show. The text says on what.
+    Unrendered(&'static str),
     /// The destination isn't public. Holds the host and address that Katik refused.
     Blocked(Remote),
     /// Katik itself failed. The text contains no remote text.
