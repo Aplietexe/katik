@@ -19,7 +19,7 @@ TAGS_THAT_MAY_SPLIT_WORDS = set(
 TAGS_ON_THEIR_OWN_LINE = set("br center details div h1 h2 h3 h4 h5 h6 li ol p pre section summary table tr ul".split())
 # React replaces what follows such a template once the rest of the page has arrived.
 NEVER_OR_BRIEFLY_SHOWN = re.compile(r'(?is)<noscript\b.*?</noscript>|<template id="B:[^>]*></template>.*?<!--/\$-->')
-LINE_NUMBER_CLASS = re.compile(r"(?i)(?:^|[\s-])(?:ln|lnt|line-?nos?|line-?numbers?)(?:\s|$)")
+LINE_NUMBER_CLASS = re.compile(r"(?i)(?:^|[\s-])(?:ln|lnt|lines|line-?nos?|line-?numbers?)(?:\s|$)")
 # They open when the mouse is over a name in a sample.
 EXPLAINED_NAMES = (
     "pre .twoslash-popover[aria-hidden=true], pre [class=twoslash-hover] > .twoslash-popup-container, "

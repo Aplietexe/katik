@@ -659,7 +659,8 @@ fn explains_a_name(element: &Element, node: NodeRef<'_>) -> bool {
 fn is_line_number(element: &Element, node: NodeRef<'_>) -> bool {
     let says_so = |name: &str| {
         let name = name.to_ascii_lowercase().replace('-', "");
-        matches!(&*name, "ln" | "lnt") || ["lineno", "linenos", "linenumber"].iter().any(|end| name.ends_with(end))
+        let ends = ["lineno", "linenos", "linenumber", "linenumbers", "lines"];
+        matches!(&*name, "ln" | "lnt") || ends.iter().any(|end| name.ends_with(end))
     };
     let is_own = |id: &str| {
         let number = id.trim_start_matches(|c: char| c.is_ascii_alphabetic());

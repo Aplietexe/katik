@@ -185,7 +185,7 @@ fn code_keeps_its_lines() {
         "<pre>a\n<span hidden>Copy</span>  b</pre>",
         "<pre><i class=line-number>1</i>a\n<i class='x lineno'> 2</i>  b</pre>",
         "<pre><a id=1>1</a>a\n<a id=L2>2</a>  b</pre>",
-        "<pre class=lineno>1\n2</pre><pre>a\n  b</pre>",
+        "<pre class=codeblock-lines>1\n2</pre><pre>a\n  b</pre>",
         "<pre><code data-theme=light>a\n  b</code><code data-theme=dark>a\n  b</code></pre>",
         "<pre><span class=line>a</span><span class=line>  b</span></pre>",
         "<pre><details><summary>a</summary></details>  b</pre>",
