@@ -364,6 +364,11 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         let found = Obstacle::new(Reason::Blocked, Stage::Redirect, "The site sent the visit to a check.");
         return Some(found.quote(address.as_str()).scripts(true));
     }
+    if address::is_login_for_suspects(address, requested) {
+        let finding = "The site sent the visit to its login, as it does with visitors it suspects.";
+        let found = Obstacle::new(Reason::Blocked, Stage::Redirect, finding);
+        return Some(Obstacle { by: Some("Meta"), ..found.quote(address.as_str()) });
+    }
     if !is_absent(status)
         && let Some(found) = bare(page)
     {

@@ -29,6 +29,13 @@ pub(super) fn is_check(address: &Url, requested: &Url) -> bool {
         || ["challenge", "robot", "verify"].iter().any(|word| path.contains(word)) && is_detour(address, requested)
 }
 
+/// Is this the login that Instagram and Facebook show to visitors they suspect, in place of a page anybody can read?
+pub(super) fn is_login_for_suspects(address: &Url, requested: &Url) -> bool {
+    matches!(host(address), "instagram.com" | "facebook.com")
+        && address.path().contains("/login")
+        && is_detour(address, requested)
+}
+
 /// Does an address hold a search that its page doesn't repeat? The server would have, so only scripts can still search.
 pub(super) fn ignores_search(address: &Url, page: &Page) -> bool {
     let (path, fields) = (Text::new([&decode(address.path())]), Text::new([&page.fields]));
