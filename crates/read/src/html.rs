@@ -30,6 +30,12 @@ impl Html {
     }
 }
 
+/// Does an element's own style hold one of these declarations, written without spaces?
+fn declares(style: &str, wanted: &[&str]) -> bool {
+    let style: String = style.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
+    style.split(';').any(|declaration| wanted.iter().any(|wanted| declaration.starts_with(wanted)))
+}
+
 /// Do these classes hide an element on a wide screen? They are those of Bootstrap, Tailwind and GitHub, as in `hidden`,
 /// `d-none` and `lg:hidden`. The one for the widest screen decides.
 fn class_hides(class: &str) -> bool {

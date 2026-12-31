@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{Html, class_hides};
+use super::{Html, class_hides, declares};
 use dom_query::{Element, NodeData, NodeRef};
 use katik_core::judge::{MIN_PARAGRAPH_LETTERS, Page, letters};
 
@@ -168,7 +168,8 @@ impl Reader {
                 || (is("aria-hidden", "true") || attribute("inert").is_some())
                     && name != "main"
                     && !node.descendants_it().any(|inside| inside.has_name("main"))
-                || attribute("style").is_some_and(hides)
+                // Pages such as those of geeksforgeeks.org have `visibility:hidden` around all of their text at first.
+                || attribute("style").is_some_and(|style| declares(style, &["display:none"]))
                 || attribute("class").is_some_and(class_hides) =>
             {
                 Place::Hidden
@@ -285,11 +286,6 @@ fn is_block(name: &str) -> bool {
             | "tr"
             | "ul"
     )
-}
-
-fn hides(style: &str) -> bool {
-    let style: String = style.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
-    style.contains("display:none")
 }
 
 fn add(text: &mut String, more: &str) {

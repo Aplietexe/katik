@@ -1,6 +1,6 @@
 use super::outline::{Kind, Mark, Node, Outline, Region};
 use super::{inline, math, values};
-use crate::html::class_hides;
+use crate::html::{class_hides, declares};
 use dom_query::{Element, NodeData, NodeRef};
 use html5ever::tendril::StrTendril;
 use katik_core::args::names_page;
@@ -524,12 +524,12 @@ fn hides(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
     let hidden = element.attr("hidden").is_some_and(|value| !value.eq_ignore_ascii_case("until-found"))
         || element.has_attr("inert");
     let by_class = element.class().is_some_and(|class| class_hides(&class));
-    if hidden || by_class || name == "dialog" && element.attr("open").is_none() || is_in_closed_menu(name, node) {
-        return true;
-    }
-    let Some(style) = element.attr("style") else { return false };
-    let style: String = style.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
-    style.contains("display:none") || style.contains("visibility:hidden")
+    let by_style = element.attr("style").is_some_and(|style| declares(&style, &["display:none", "visibility:hidden"]));
+    hidden
+        || by_class
+        || by_style
+        || name == "dialog" && element.attr("open").is_none()
+        || is_in_closed_menu(name, node)
 }
 
 /// Elsewhere what opens in `<details>` is an answer, a list of sources or another part of the text.
