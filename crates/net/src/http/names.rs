@@ -1,10 +1,11 @@
 use std::{
     collections::HashMap,
-    net::IpAddr,
+    net::{IpAddr, ToSocketAddrs},
     sync::{Mutex, PoisonError},
+    thread,
     time::Duration,
 };
-use tokio::{net::lookup_host, time::Instant};
+use tokio::{sync::oneshot, time::Instant};
 
 /// As long as Chrome and curl remember an answer.
 const FRESH: Duration = Duration::from_mins(1);
@@ -18,7 +19,12 @@ impl Names {
         if let Some((_, addresses)) = self.known().get(name).filter(|(since, _)| since.elapsed() < FRESH) {
             return addresses.clone();
         }
-        let Ok(found) = lookup_host((name, 0)).await else { return Vec::new() };
+        // A page can name a hundred hosts at once. Tokio would keep that many threads and later read pages on all of
+        // them, each with memory of its own.
+        let (answer, found) = oneshot::channel();
+        let host = (name.to_owned(), 0);
+        thread::spawn(move || answer.send(host.to_socket_addrs()));
+        let Ok(Ok(found)) = found.await else { return Vec::new() };
         let addresses: Vec<_> = found.map(|address| address.ip()).collect();
         let mut known = self.known();
         known.retain(|_, (since, _)| since.elapsed() < FRESH);
