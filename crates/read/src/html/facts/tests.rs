@@ -2,7 +2,7 @@
 
 use super::*;
 use katik_core::{
-    judge::{Arrival, Body, End, Finding, Headers, Refusal, Scripts, judge},
+    judge::{Arrival, Body, End, Finding, Headers, Refusal, Rest, Scripts, judge},
     verdict::Failure,
 };
 use proptest::{
@@ -59,7 +59,8 @@ impl Visit<'_> {
     /// Such as "Blocked, other identity, scripts".
     fn verdict(&self) -> String {
         match self.judge() {
-            Finding::Readable { scripts } => (if scripts { "readable, scripts" } else { "readable" }).to_owned(),
+            Finding::Readable(Rest::Nothing) => "readable".to_owned(),
+            Finding::Readable(rest) => format!("readable, {rest:?}"),
             Finding::Failed(Failure::Site { reason, .. }, hope) => {
                 let other = if hope.other_identity { ", other identity" } else { "" };
                 let scripts = if hope.scripts { ", scripts" } else { "" };
@@ -238,7 +239,7 @@ fn pages_that_hold_nothing_yet() {
         <p>Opening hours, tickets, guided tours, school visits and how to reach us by bus or on foot</p>
         <p>Friends of the museum, volunteers, donations, the newsletter and the shop on the upper deck</p></nav>";
     // What scripts leave as it was is the page, except for a notice.
-    for (around, in_the_end) in [(consent, "Empty, scripts"), (menu, "readable, scripts")] {
+    for (around, in_the_end) in [(consent, "Empty, scripts"), (menu, "readable, Content")] {
         let html = &format!("{around}{shell}");
         check(html, "Empty, scripts");
         Visit { browser: Some(&RENDERED), html, ..VISIT }.check(in_the_end);
@@ -275,23 +276,23 @@ fn addresses_that_only_scripts_can_serve() {
     let found = format!("{manual}<input name=search value=Ice>");
     let marked = format!("<a name=été></a><h2 id=tides>Tides</h2>{manual}");
     for (search, browser, html, expected) in [
-        ("search=ice", None, &manual, "readable, scripts"),
-        ("q=C", None, &manual, "readable, scripts"),
-        ("q=ice9", None, &manual, "readable, scripts"),
-        ("q=404", None, &manual, "readable, scripts"),
-        ("q=()", None, &manual, "readable, scripts"),
+        ("search=ice", None, &manual, "readable, Content"),
+        ("q=C", None, &manual, "readable, Content"),
+        ("q=ice9", None, &manual, "readable, Content"),
+        ("q=404", None, &manual, "readable, Content"),
+        ("q=()", None, &manual, "readable, Content"),
         ("q=+", None, &manual, "readable"),
         // The title has both words anyway.
-        ("q=cross", None, &manual, "readable, scripts"),
-        ("q=winter", None, &manual, "readable, scripts"),
+        ("q=cross", None, &manual, "readable, Content"),
+        ("q=winter", None, &manual, "readable, Content"),
         ("q=crossings", None, &manual, "readable"),
         ("search=ice", None, &found, "readable"),
-        ("s=eels", None, &manual, "readable, scripts"),
+        ("s=eels", None, &manual, "readable, Content"),
         // Where a visitor comes from, and a session.
         ("s=r", None, &manual, "readable"),
         ("s=20", None, &manual, "readable"),
         ("s=823889b656928620d2e9aa37eb4e0940", None, &manual, "readable"),
-        ("v=2#ice", None, &marked, "readable, scripts"),
+        ("v=2#ice", None, &marked, "readable, Content"),
         ("v=2#tides", None, &marked, "readable"),
         ("v=2#%C3%A9t%C3%A9", None, &marked, "readable"),
         ("v=2#:~:text=ice", None, &marked, "readable"),
@@ -300,8 +301,8 @@ fn addresses_that_only_scripts_can_serve() {
         ("q=C", Some(&RENDERED), &manual, "readable"),
         ("q=404", Some(&RENDERED), &manual, "readable"),
         ("q=()", Some(&RENDERED), &manual, "readable"),
-        ("q=the+eels", Some(&RENDERED), &manual, "readable, scripts"),
-        ("q=ice9", Some(&RENDERED), &manual, "readable, scripts"),
+        ("q=the+eels", Some(&RENDERED), &manual, "readable, Content"),
+        ("q=ice9", Some(&RENDERED), &manual, "readable, Content"),
     ] {
         let address = &format!("https://ferry.example/manual/winter?{search}");
         Visit { requested: address, address, browser, html, ..VISIT }.check(expected);
@@ -311,13 +312,13 @@ fn addresses_that_only_scripts_can_serve() {
 #[test]
 fn a_short_page_gets_a_second_look_with_scripts() {
     let poem = "<title>The harbor</title><p>The harbor froze, and the bell rang for no one.</p><script></script>";
-    check(poem, "readable, scripts");
+    check(poem, "readable, More");
     for hidden in ["<p class=gl-hidden>", "<p inert>"] {
         check(&poem.replace("<p>", hidden), "Empty, scripts");
     }
     let short = format!("{}<script src=/main.js></script>", article(3));
-    check(&short, "readable, scripts");
-    check(&format!("{short}<div hidden>{}</div>", article(8)), "readable, scripts");
+    check(&short, "readable, More");
+    check(&format!("{short}<div hidden>{}</div>", article(8)), "readable, More");
     check(&format!("{short}{}", article_in_data()), "readable");
     Visit { browser: Some(&RENDERED), html: &short, ..VISIT }.check("readable");
     Visit { status: 404, html: &short, ..VISIT }.check("readable");
@@ -351,11 +352,11 @@ fn pages_after_their_scripts_ran() {
     for (browser, html, expected) in [
         (&RENDERED, shell, "Empty, scripts"),
         // Pages can be this short, but more may still come.
-        (&RENDERED, links, "readable, scripts"),
+        (&RENDERED, links, "readable, Content"),
         (
             &RENDERED,
             "<title>Ferry Museum</title><p>In the winter of 1936, 212 crossings took place.</p>",
-            "readable, scripts",
+            "readable, More",
         ),
         (&RENDERED, &format!("<title>Tide tables</title><p>{}</p>", PARAGRAPHS.concat()), "readable"),
         (&forbidden, shell, "Blocked, other identity, scripts"),
@@ -425,17 +426,17 @@ fn pages_that_only_look_like_failures() {
     let nothing =
         "<title>Results for frozen harbor</title><p>No posts found. Try a different search?</p><script></script>";
     // The manual of the Zig language says so before anybody has searched.
-    Visit { requested: search, address: search, html: nothing, ..VISIT }.check("readable, scripts");
+    Visit { requested: search, address: search, html: nothing, ..VISIT }.check("readable, More");
     // Library guides put their tabs into a menu.
     let tabs = format!(
         "<title>Winter crossings</title><div role=navigation><p>{}</p></div><script></script>",
         PARAGRAPHS[..2].concat()
     );
-    check(&tabs, "readable, scripts");
+    check(&tabs, "readable, More");
 
     let days: String = (1..=31).map(|day| format!("<a href=/log/{day}>Crossings on {day} January</a> ")).collect();
     let days = format!("<p>Loading the weather…</p>{days}<script>find = () => document.forms[0].submit()</script>");
-    check(&format!("<title>Winter crossings</title>{days}"), "readable, scripts");
+    check(&format!("<title>Winter crossings</title>{days}"), "readable, More");
     check(&format!("<title>Winter crossings</title><h1>January</h1>{days}"), "readable");
 
     let short = "https://heeeeeeeey.com/";
@@ -454,7 +455,7 @@ fn pages_that_only_look_like_failures() {
     );
     let dialog = "<div role=dialog><p>Before you continue, choose how we may use your data.</p></div>";
     let quote = "<script>const link = 'https://news.example/?__cf_chl_tk=qEqjAsdQ4wLl'</script>";
-    check(&format!("{dialog}<div aria-hidden=true>{}</div>{quote}", article(8)), "readable, scripts");
+    check(&format!("{dialog}<div aria-hidden=true>{}</div>{quote}", article(8)), "readable, More");
     let behind = "Eleven crossings in the winter of 1936, with their captains and the state of the ice.";
     for behind in [
         format!("<div aria-hidden=true><main>{behind}</main></div>"),

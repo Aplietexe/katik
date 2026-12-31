@@ -12,7 +12,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{Stream, StreamExt, stream::FuturesUnordered};
 use katik_core::{
-    judge::{End, Refusal, Scripts},
+    judge::{End, Refusal, Rest, Scripts},
     route::Identity,
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -42,7 +42,7 @@ pub struct Visit<'a, F> {
     pub who: Identity,
     pub cookies: &'a mut Cookies,
     pub until: Instant,
-    pub complete: F,
+    pub rest: F,
 }
 
 type Answer<'a> = Pin<Box<dyn Future<Output = (Paused, Url, Result<Response, NoResponse>)> + Send + 'a>>;
@@ -90,7 +90,7 @@ struct Page<'a, F> {
     look_at: Option<Instant>,
 }
 
-pub async fn run<F: FnMut(&Rendered) -> bool>(
+pub async fn run<F: FnMut(&Rendered) -> Rest>(
     mut commands: Commands,
     mut said: impl Stream<Item = tungstenite::Result<Message>> + Unpin,
     document: Document,
@@ -142,7 +142,7 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
             () = sleep_until(look_at.unwrap_or(until)), if look_at.is_some() => page.look(),
             () = sleep_until(until) => {
                 if !page.reading.is_empty() {
-                    return Ok(Rendered { is_late: !page.reading.is_good(), ..page.rendered });
+                    return Ok(Rendered { is_late: page.reading.rest() == Rest::Content, ..page.rendered });
                 }
                 let why = NoResponse::Unrendered("Time ran out while the browser ran the page's scripts.");
                 return Err(NoDocument { final_url: page.rendered.document.final_url, why });
@@ -180,7 +180,7 @@ async fn open<F>(
     }
 }
 
-impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
+impl<'a, F: FnMut(&Rendered) -> Rest> Page<'a, F> {
     fn wants(&mut self, paused: Paused) {
         let mut starts_worker = || paused.frame_id != self.frame && self.workers.insert(paused.frame_id.clone());
         let purpose = match paused.resource {
@@ -266,7 +266,8 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
 
     fn look(&mut self) {
         self.look_at = None;
-        self.evaluate(&format!("look({}, {})", self.answered, self.reading.is_good()), Question::Look);
+        let good = self.reading.rest() == Rest::Nothing;
+        self.evaluate(&format!("look({}, {good})", self.answered), Question::Look);
     }
 
     fn evaluate(&mut self, call: &str, question: Question) {
@@ -291,8 +292,8 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
                 if shown.address.origin() == self.rendered.document.final_url.origin() {
                     self.rendered.document.final_url = shown.address;
                 }
-                let good = (self.visit.complete)(&self.rendered);
-                self.reading.read(&look, self.rendered.html.len(), good, self.arrived_at.elapsed());
+                let rest = (self.visit.rest)(&self.rendered);
+                self.reading.read(&look, self.rendered.html.len(), rest, self.arrived_at.elapsed());
                 look
             }),
             Question::Accept => {
@@ -327,7 +328,7 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
         }
         match self.reading.next(&look, loading, now, self.visit.until - self.arrived_at) {
             Next::Read => self.evaluate("read()", Question::Read(look)),
-            Next::End if !self.reading.is_good() && !replace(&mut self.accepted, true) => {
+            Next::End if self.reading.rest() == Rest::Content && !replace(&mut self.accepted, true) => {
                 self.evaluate("accept()", Question::Accept);
             }
             Next::End => self.ask_for_cookies(),

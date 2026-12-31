@@ -1,15 +1,17 @@
+use katik_core::judge::Rest;
 use serde::Deserialize;
 use std::time::Duration;
 
 pub const MOMENT: Duration = Duration::from_millis(100);
 const READ_AGAIN: Duration = Duration::from_secs(1);
 const LAST_READ_BEFORE_END: Duration = Duration::from_millis(500);
-/// How long an accepted page may stay busy while it doesn't grow and no data arrives. Real pages that did so were
-/// complete.
+/// How long a page with enough to read may stay busy while it doesn't grow and no data arrives. Real pages that did so
+/// were complete.
 const STILL: Duration = Duration::from_secs(2);
-/// No timer that ran later than this brought a page its content. JetBrains sites wait ten seconds for a sign-in in a
-/// frame, which the browser doesn't load, before they show the rest.
-const LAST_TIMER: Duration = Duration::from_secs(12);
+/// How long timers count, and how long a page with only a little to read may go on loading. No later timer brought a page
+/// its content. JetBrains sites wait ten seconds for a sign-in in a frame, which the browser doesn't load, before they
+/// show the rest.
+const PATIENCE: Duration = Duration::from_secs(12);
 
 #[derive(Debug, Deserialize)]
 pub struct Look {
@@ -36,7 +38,7 @@ pub struct Reading {
 #[derive(Debug)]
 struct Read {
     changes: u64,
-    good: bool,
+    rest: Rest,
     at: Duration,
     growth: Growth,
 }
@@ -54,11 +56,11 @@ impl Growth {
 }
 
 impl Reading {
-    pub fn read(&mut self, look: &Look, length: usize, good: bool, now: Duration) {
+    pub fn read(&mut self, look: &Look, length: usize, rest: Rest, now: Duration) {
         let last_growth =
             self.last.as_ref().map(|last| last.growth).filter(|growth| growth.is_within_a_percent_of(length));
         let growth = last_growth.unwrap_or(Growth { length, at: now });
-        self.last = Some(Read { changes: look.changes, good, at: now, growth });
+        self.last = Some(Read { changes: look.changes, rest, at: now, growth });
     }
 
     pub fn receives(&mut self, now: Duration) {
@@ -69,8 +71,8 @@ impl Reading {
         self.last.as_ref().is_some_and(|last| last.changes == look.changes)
     }
 
-    pub fn is_good(&self) -> bool {
-        self.last.as_ref().is_some_and(|last| last.good)
+    pub fn rest(&self) -> Rest {
+        self.last.as_ref().map_or_default(|last| last.rest)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -80,11 +82,15 @@ impl Reading {
     pub fn next(&self, look: &Look, loading: bool, now: Duration, end: Duration) -> Next {
         let wait = look.waits.iter().copied().min().map(Duration::from_millis);
         let working = wait.is_some_and(|wait| wait < MOMENT);
-        let (read, good, grown) = self.last.as_ref().map_or_default(|last| (last.at, last.good, last.growth.at));
+        let (read, rest, grown) = self.last.as_ref().map_or_default(|last| (last.at, last.rest, last.growth.at));
         if loading || working {
             let last = end.saturating_sub(LAST_READ_BEFORE_END);
             let due = if read < last { last.min(read + READ_AGAIN) } else { read + READ_AGAIN };
-            let suffices = good || !loading && now >= LAST_TIMER;
+            let suffices = match rest {
+                Rest::Nothing => true,
+                Rest::More => now >= PATIENCE,
+                Rest::Content => now >= PATIENCE && !loading,
+            };
             return match self.is_unchanged(look) {
                 true if suffices && now - grown.max(self.data_at) >= STILL => Next::End,
                 false if now >= due => Next::Read,
@@ -93,7 +99,7 @@ impl Reading {
         }
         match wait {
             _ if !self.is_unchanged(look) => Next::Read,
-            Some(wait) if !good && now + wait < end.min(LAST_TIMER) => Next::Wait(wait),
+            Some(wait) if rest != Rest::Nothing && now + wait < end.min(PATIENCE) => Next::Wait(wait),
             _ => Next::End,
         }
     }
@@ -104,6 +110,8 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    const RESTS: [Rest; 3] = [Rest::Nothing, Rest::More, Rest::Content];
+
     fn seconds(tenths: u64) -> Duration {
         Duration::from_millis(tenths * 100)
     }
@@ -111,25 +119,28 @@ mod tests {
     proptest! {
         #[test]
         fn a_page_ends_only_as_it_was_read(
-            steps in prop::collection::vec((0..3u64, prop::collection::vec(0..5000u64, 0..3), any::<bool>(), any::<bool>(), 1..30u64), 1..40),
+            steps in prop::collection::vec(
+                (0..3u64, prop::collection::vec(0..5000u64, 0..3), any::<bool>(), prop::sample::select(&RESTS[..]), 1..30u64),
+                1..40,
+            ),
         ) {
             let end = seconds(200);
-            let (mut reading, mut changes, mut now, mut accepted) = (Reading::default(), 0, Duration::ZERO, false);
-            for (changed, waits, loading, good, later) in steps {
+            let (mut reading, mut changes, mut now, mut last_rest) = (Reading::default(), 0, Duration::ZERO, Rest::Content);
+            for (changed, waits, loading, rest, later) in steps {
                 changes += changed;
                 now += seconds(later);
                 let look = Look { changes, waits };
                 match reading.next(&look, loading, now, end) {
                     Next::Read => {
                         prop_assert!(!reading.is_unchanged(&look), "read twice for nothing");
-                        reading.read(&look, 1000, good, now);
-                        accepted = good;
+                        reading.read(&look, 1000, rest, now);
+                        last_rest = rest;
                     }
                     Next::End => {
-                        let last = end.min(LAST_TIMER);
-                        let pending = loading || look.waits.iter().any(|wait| now + Duration::from_millis(*wait) < last);
+                        let loads = loading && (last_rest == Rest::Content || now < PATIENCE);
+                        let pending = loads || look.waits.iter().any(|wait| now + Duration::from_millis(*wait) < PATIENCE);
                         prop_assert!(reading.is_unchanged(&look), "ended on something else than what was read");
-                        prop_assert!(accepted || !pending, "gave up while something could still come");
+                        prop_assert!(last_rest == Rest::Nothing || !pending, "gave up while something could still come");
                     }
                     Next::Wait(time) => {
                         prop_assert!(time >= MOMENT / 4);
@@ -147,7 +158,7 @@ mod tests {
             let look = Look { changes: *tick, waits: vec![] };
             let next = reading.next(&look, true, seconds(*tick), seconds(34));
             if next == Next::Read {
-                reading.read(&look, 1000, false, seconds(*tick));
+                reading.read(&look, 1000, Rest::Content, seconds(*tick));
             }
             next == Next::Read
         });
@@ -156,9 +167,12 @@ mod tests {
 
     #[test]
     fn a_page_that_never_rests_ends_once_nothing_grows_or_arrives() {
-        for (loading, good, last_data, expected) in
-            [(true, true, 0, 50), (false, true, 90, 110), (false, false, 0, 120)]
-        {
+        for (loading, rest, last_data, expected) in [
+            (true, Rest::Nothing, 0, 50),
+            (false, Rest::Nothing, 90, 110),
+            (true, Rest::More, 0, 120),
+            (false, Rest::Content, 0, 120),
+        ] {
             let mut reading = Reading::default();
             let mut ticks = 0;
             let end = (0..200).map(seconds).find(|now| {
@@ -170,7 +184,8 @@ mod tests {
                 let length = 10_000 * now.as_secs().min(3) as usize + 5_000 + ticks as usize % 10;
                 for _ in 0..2 {
                     match reading.next(&look, loading, *now, seconds(200)) {
-                        Next::Read => reading.read(&look, length, good && length > 20_000, *now),
+                        Next::Read if length > 20_000 => reading.read(&look, length, rest, *now),
+                        Next::Read => reading.read(&look, length, Rest::Content, *now),
                         next => return next == Next::End,
                     }
                 }

@@ -162,21 +162,30 @@ pub enum Silence {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Finding {
     /// This is what a person would get in Chrome at the address, such as the page, a sign-in form or the site's own
-    /// error. With `scripts`, there's so little of it that scripts may bring more, or they still have to search.
-    Readable {
-        scripts: bool,
-    },
+    /// error.
+    Readable(Rest),
     Failed(Failure, Hope),
 }
 
 impl Finding {
-    /// Could scripts bring the page, or more of it?
-    pub fn can_scripts_help(&self) -> bool {
+    pub fn rest(&self) -> Rest {
         match self {
-            Finding::Readable { scripts } => *scripts,
-            Finding::Failed(_, hope) => hope.scripts,
+            Finding::Readable(rest) => *rest,
+            Finding::Failed(_, hope) if hope.scripts => Rest::Content,
+            Finding::Failed(..) => Rest::Nothing,
         }
     }
+}
+
+/// What scripts may still bring.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rest {
+    Nothing,
+    /// There's something to read, but so little that it may not be all.
+    More,
+    /// The page lacks what was asked for, such as the results of a search.
+    #[default]
+    Content,
 }
 
 /// Which further attempts could still bring the content. None if there's strong evidence against all of them.
@@ -234,8 +243,8 @@ pub fn judge(arrival: &Arrival<'_>) -> Finding {
     });
     match (obstacle, &arrival.body) {
         (Some(found), _) => fail(found, arrival),
-        (None, Body::Html(page)) => Finding::Readable { scripts: may_grow(page, arrival) },
-        (None, _) => Finding::Readable { scripts: false },
+        (None, Body::Html(page)) => Finding::Readable(rest(page, arrival)),
+        (None, _) => Finding::Readable(Rest::Nothing),
     }
 }
 
@@ -244,18 +253,27 @@ fn can_change(page: &Page, arrival: &Arrival<'_>) -> bool {
     arrival.browser.is_some() || page.scripts > 0 || page.moves_on
 }
 
-/// Could scripts bring more of a readable page, such as the results of a search?
-fn may_grow(page: &Page, arrival: &Arrival<'_>) -> bool {
+/// What may scripts still bring to a readable page?
+fn rest(page: &Page, arrival: &Arrival<'_>) -> Rest {
     let (address, is_first_look) = (arrival.address, arrival.browser.is_none());
     if !can_change(page, arrival) || arrival.status >= 400 {
-        return false;
+        return Rest::Nothing;
     }
     if is_first_look && page.scripts_could_add() {
-        return true;
+        return Rest::More;
+    }
+    if says_missing(page, arrival.requested) {
+        return Rest::Nothing;
     }
     let is_for_scripts = || address::ignores_search(address, page) || address::lacks_place(address, page);
-    let is_thin = if is_first_look { is_for_scripts() } else { page.has_little() };
-    (is_thin || address::lacks_results(address, page)) && !says_missing(page, arrival.requested)
+    let is_shell = if is_first_look { is_for_scripts() } else { page.is_sparse() };
+    if is_shell || address::lacks_results(address, page) {
+        Rest::Content
+    } else if !is_first_look && page.has_little() {
+        Rest::More
+    } else {
+        Rest::Nothing
+    }
 }
 
 fn fail(found: Obstacle, arrival: &Arrival<'_>) -> Finding {
@@ -551,7 +569,7 @@ mod tests {
     /// Such as "Blocked, other identity: Too many requests".
     fn told(finding: Finding) -> String {
         match finding {
-            Finding::Readable { .. } => "readable".to_owned(),
+            Finding::Readable(_) => "readable".to_owned(),
             Finding::Failed(Failure::Site { reason, evidence, .. }, hope) => {
                 let other = if hope.other_identity { ", other identity" } else { "" };
                 let quote = evidence.quote.map_or(String::new(), |quote| quote.unmarked().to_owned());

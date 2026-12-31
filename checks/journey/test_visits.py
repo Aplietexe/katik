@@ -183,13 +183,20 @@ def test_a_page_behind_a_question_about_cookies(web: Web, katik: Katik, text: st
     assert page.url == "https://news.example.org/story"
 
 
-def test_an_invitation_stays_unanswered(web: Web, katik: Katik) -> None:
-    form = """<form method=post action=/answer><p>Tea on Friday</p><button>Accept invitation</button></form>
+@pytest.mark.parametrize(
+    ("text", "accept", "reason"),
+    [
+        ("Tea on Friday", "Accept invitation", "empty"),
+        ("Tea on Friday at four, in the garden behind the harbor library", "Accept cookies", None),
+    ],
+)
+def test_a_button_that_stays_unpressed(web: Web, katik: Katik, text: str, accept: str, reason: str | None) -> None:
+    form = f"""<form method=post action=/answer><p>{text}</p><button>{accept}</button></form>
 <a href=/privacy>Privacy</a>"""
     web["https://tea.example.org/"] = answer(SHELL)
     web["https://tea.example.org/app.js"] = answer(f"document.body.innerHTML = `{form}`;", kind=kind("text/javascript"))
     web["https://tea.example.org/answer"] = answer(article("Thanks", "See you on Friday."))
-    assert katik.open("https://tea.example.org/").failure["reason"] == "empty"
+    assert katik.open("https://tea.example.org/").failure.get("reason") == reason
     assert not web.seen("https://tea.example.org/answer")
 
 

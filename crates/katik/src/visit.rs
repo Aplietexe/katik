@@ -99,7 +99,7 @@ impl Visitor {
         let mut last = None;
         for Export { address, start, note, page_helps } in exports {
             let mut attempt = self.reach(address, until).await;
-            let readable = attempt.as_mut().ok().filter(|it| matches!(it.finding, Finding::Readable { .. }));
+            let readable = attempt.as_mut().ok().filter(|it| matches!(it.finding, Finding::Readable(_)));
             let content = readable.and_then(|it| it.arrived.as_mut()).filter(|arrived| {
                 let Document { final_url, response } = &arrived.document;
                 let is_sign_in = final_url.host_str() == Some(exports::SIGN_IN);
@@ -168,7 +168,7 @@ impl Visitor {
                 |other: &&mut Attempt| other.method.identity == method.identity && other.final_url == attempt.final_url;
             attempt.arrived = tried.iter_mut().find(is_its_document).and_then(|fetched| fetched.arrived.take());
         }
-        if matches!(attempt.finding, Finding::Readable { .. })
+        if matches!(attempt.finding, Finding::Readable(_))
             && attempt.arrived.as_ref().is_some_and(|arrived| arrived.document.response.end == End::Complete)
         {
             let tells_about_the_next_session = !has_check_cookies(&attempt.final_url);
@@ -206,9 +206,9 @@ impl Visitor {
             }),
             Some(Arrived { document, .. }) => {
                 let look = |page: &Rendered| read(&page.document, Some(page));
-                let complete = |page: &Rendered| !look(page).0.can_scripts_help();
+                let rest = |page: &Rendered| look(page).0.rest();
                 let (who, document) = (method.identity, document.clone());
-                self.browser.render(&self.http, who, document, cookies, until, complete).await.map(|page| {
+                self.browser.render(&self.http, who, document, cookies, until, rest).await.map(|page| {
                     // Since the last look, time may have run out, or the site may have refused the page its data.
                     let (finding, reading) = look(&page);
                     (finding, Arrived { document: page.document, reading, rendered: Some(page.html) })
@@ -238,7 +238,7 @@ impl Visitor {
         let Attempt { method, final_url, finding, arrived } = attempt;
         let tier = if method.browser { Tier::Browser } else { Tier::Http };
         let failure = match finding {
-            Finding::Readable { .. } => None,
+            Finding::Readable(_) => None,
             Finding::Failed(failure, _) => Some(failure),
         };
         let Some(Arrived { document: Document { response, .. }, reading, rendered }) = arrived else {

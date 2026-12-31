@@ -13,7 +13,10 @@ use crate::{
 };
 use channel::Commands;
 use futures_util::{SinkExt, StreamExt};
-use katik_core::{judge::Scripts, route::Identity};
+use katik_core::{
+    judge::{Rest, Scripts},
+    route::Identity,
+};
 use page::Visit;
 use serde_json::{Value, json};
 use std::{
@@ -44,7 +47,7 @@ pub struct Rendered {
     /// The page after its scripts ran, with the text of its shadow trees. Means nothing if `document` isn't HTML.
     pub html: String,
     pub scripts: Scripts,
-    /// Time ran out while scripts could still bring more.
+    /// Time ran out while scripts could still bring the content.
     pub is_late: bool,
 }
 
@@ -54,9 +57,9 @@ impl Browser {
         Self { program, directory, turns: Semaphore::new(PAGES_AT_ONCE), started: AtomicU64::new(0) }
     }
 
-    /// Runs the scripts of a document that `who` fetched. Ends once the page is `complete`, it has nothing left to do or
-    /// time runs out. If it isn't complete by then and has a button that accepts cookies or terms, it's pressed once. The
-    /// cookies end up as the browser left them.
+    /// Runs the scripts of a document that `who` fetched. Ends once they can bring nothing more, as `rest` says of what
+    /// the page holds so far, they have nothing left to do or time runs out. If the page still lacks its content and has a
+    /// button that accepts cookies or terms, it's pressed once. The cookies end up as the browser left them.
     pub async fn render(
         &self,
         http: &Http,
@@ -64,7 +67,7 @@ impl Browser {
         document: Document,
         cookies: &mut Cookies,
         until: Instant,
-        complete: impl FnMut(&Rendered) -> bool + Send,
+        rest: impl FnMut(&Rendered) -> Rest + Send,
     ) -> Result<Rendered, NoDocument> {
         let final_url = document.final_url.clone();
         let failed = |why| Err(NoDocument { final_url, why });
@@ -87,7 +90,7 @@ impl Browser {
             }
             None::<Infallible>
         };
-        let visit = Visit { http, who, cookies, until, complete };
+        let visit = Visit { http, who, cookies, until, rest };
         tokio::select! {
             rendered = page::run(Commands::new(queue), said, document, visit) => rendered,
             Some(never) = send => match never {},

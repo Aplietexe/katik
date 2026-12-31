@@ -1,5 +1,5 @@
 use crate::{
-    judge::Finding,
+    judge::{Finding, Rest},
     verdict::{Failure, Reason},
 };
 
@@ -24,11 +24,12 @@ pub fn next(known: Method, tried: &[(Method, &Finding)]) -> Option<Method> {
     let (last, finding) = tried.last()?;
     // Once a page is readable, only its own scripts can add to it.
     let readable = tried.iter().find_map(|(method, finding)| match finding {
-        Finding::Readable { scripts } => Some((method, *scripts)),
+        Finding::Readable(rest) => Some((method, *rest)),
         Finding::Failed(..) => None,
     });
-    if let Some((method, scripts)) = readable {
-        return (scripts && method == last && !last.browser).then_some(Method { browser: true, ..*method });
+    if let Some((method, rest)) = readable {
+        let may_grow = rest != Rest::Nothing && method == last && !last.browser;
+        return may_grow.then_some(Method { browser: true, ..*method });
     }
     let Finding::Failed(_, hope) = finding else { return None };
     let could_help = |method: &Method| {
@@ -62,7 +63,7 @@ pub fn most_telling(tried: &[(Method, &Finding)]) -> usize {
 
 fn how_telling(finding: &Finding) -> u8 {
     match finding {
-        Finding::Readable { .. } => 5,
+        Finding::Readable(_) => 5,
         Finding::Failed(Failure::Site { reason, .. }, _) => match reason {
             Reason::Unreachable | Reason::Cut => 0,
             Reason::Empty => 1,
@@ -106,8 +107,8 @@ mod tests {
 
     #[test]
     fn visits_take_the_expected_path() {
-        let readable = Finding::Readable { scripts: false };
-        let short = Finding::Readable { scripts: true };
+        let readable = Finding::Readable(Rest::Nothing);
+        let short = Finding::Readable(Rest::More);
         let shell = failed(Reason::Empty, false, true);
         let refused = failed(Reason::Blocked, true, false);
         let anubis = failed(Reason::Blocked, true, true);
@@ -147,7 +148,7 @@ mod tests {
 
     #[test]
     fn what_worked_before_comes_first() {
-        let readable = Finding::Readable { scripts: false };
+        let readable = Finding::Readable(Rest::Nothing);
         let anubis = failed(Reason::Blocked, true, true);
         assert_eq!(follow(KATIK, &[&readable]), (vec![KATIK], KATIK));
         assert_eq!(follow(CHROME_SCRIPTS, &[&anubis, &readable]), (vec![CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS));
@@ -160,7 +161,8 @@ mod tests {
             outcomes in prop::collection::vec((any::<bool>(), any::<bool>(), any::<bool>()), 4),
         ) {
             let findings: Vec<_> = outcomes.into_iter().map(|(is_readable, other, scripts)| {
-                if is_readable { Finding::Readable { scripts } } else { failed(Reason::Blocked, other, scripts) }
+                let rest = if scripts { Rest::More } else { Rest::Nothing };
+                if is_readable { Finding::Readable(rest) } else { failed(Reason::Blocked, other, scripts) }
             }).collect();
             let mut tried = vec![(Method { browser: false, ..known }, &findings[0])];
             while let Some(method) = next(known, &tried) {

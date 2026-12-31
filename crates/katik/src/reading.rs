@@ -117,7 +117,7 @@ fn read_all(
 }
 
 fn is_readable(finding: &Finding) -> bool {
-    matches!(finding, Finding::Readable { .. })
+    matches!(finding, Finding::Readable(_))
 }
 
 pub fn pages(pdf: &Pdf) -> Listing {
