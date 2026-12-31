@@ -12,7 +12,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{Stream, StreamExt, stream::FuturesUnordered};
 use katik_core::{
-    judge::{End, Finding, Refusal, Scripts},
+    judge::{End, Refusal, Scripts},
     route::Identity,
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -42,7 +42,7 @@ pub struct Visit<'a, F> {
     pub who: Identity,
     pub cookies: &'a mut Cookies,
     pub until: Instant,
-    pub judge: F,
+    pub complete: F,
 }
 
 type Answer<'a> = Pin<Box<dyn Future<Output = (Paused, Url, Result<Response, NoResponse>)> + Send + 'a>>;
@@ -90,7 +90,7 @@ struct Page<'a, F> {
     look_at: Option<Instant>,
 }
 
-pub async fn run<F: FnMut(&Rendered) -> Finding>(
+pub async fn run<F: FnMut(&Rendered) -> bool>(
     mut commands: Commands,
     mut said: impl Stream<Item = tungstenite::Result<Message>> + Unpin,
     document: Document,
@@ -180,7 +180,7 @@ async fn open<F>(
     }
 }
 
-impl<'a, F: FnMut(&Rendered) -> Finding> Page<'a, F> {
+impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
     fn wants(&mut self, paused: Paused) {
         let mut starts_worker = || paused.frame_id != self.frame && self.workers.insert(paused.frame_id.clone());
         let purpose = match paused.resource {
@@ -291,7 +291,7 @@ impl<'a, F: FnMut(&Rendered) -> Finding> Page<'a, F> {
                 if shown.address.origin() == self.rendered.document.final_url.origin() {
                     self.rendered.document.final_url = shown.address;
                 }
-                let good = !(self.visit.judge)(&self.rendered).can_scripts_help();
+                let good = (self.visit.complete)(&self.rendered);
                 self.reading.read(&look, self.rendered.html.len(), good, self.arrived_at.elapsed());
                 look
             }),

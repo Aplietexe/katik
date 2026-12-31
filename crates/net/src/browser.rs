@@ -13,10 +13,7 @@ use crate::{
 };
 use channel::Commands;
 use futures_util::{SinkExt, StreamExt};
-use katik_core::{
-    judge::{Finding, Scripts},
-    route::Identity,
-};
+use katik_core::{judge::Scripts, route::Identity};
 use page::Visit;
 use serde_json::{Value, json};
 use std::{
@@ -57,9 +54,9 @@ impl Browser {
         Self { program, directory, turns: Semaphore::new(PAGES_AT_ONCE), started: AtomicU64::new(0) }
     }
 
-    /// Runs the scripts of a document that `who` fetched. Ends once `judge` says that they can't bring more, the page has
-    /// nothing left to do or time runs out. If a page isn't readable by then and has a button that accepts cookies or
-    /// terms, it's pressed once. The cookies end up as the browser left them.
+    /// Runs the scripts of a document that `who` fetched. Ends once the page is `complete`, it has nothing left to do or
+    /// time runs out. If it isn't complete by then and has a button that accepts cookies or terms, it's pressed once. The
+    /// cookies end up as the browser left them.
     pub async fn render(
         &self,
         http: &Http,
@@ -67,7 +64,7 @@ impl Browser {
         document: Document,
         cookies: &mut Cookies,
         until: Instant,
-        judge: impl FnMut(&Rendered) -> Finding + Send,
+        complete: impl FnMut(&Rendered) -> bool + Send,
     ) -> Result<Rendered, NoDocument> {
         let final_url = document.final_url.clone();
         let failed = |why| Err(NoDocument { final_url, why });
@@ -90,7 +87,7 @@ impl Browser {
             }
             None::<Infallible>
         };
-        let visit = Visit { http, who, cookies, until, judge };
+        let visit = Visit { http, who, cookies, until, complete };
         tokio::select! {
             rendered = page::run(Commands::new(queue), said, document, visit) => rendered,
             Some(never) = send => match never {},
