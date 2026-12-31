@@ -13,10 +13,7 @@ use crate::{
 };
 use channel::Commands;
 use futures_util::{SinkExt, StreamExt};
-use katik_core::{
-    judge::{Rest, Scripts},
-    route::Identity,
-};
+use katik_core::{judge::Scripts, route::Identity};
 use page::Visit;
 use serde_json::{Value, json};
 use std::{
@@ -40,14 +37,12 @@ pub struct Browser {
     started: AtomicU64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Rendered {
-    /// The last document the page loaded, as the site sent it.
-    pub document: Document,
-    /// The page after its scripts ran, with the text of its shadow trees. Means nothing if `document` isn't HTML.
+    /// The page after its scripts ran, with the text of its shadow trees. Means nothing if the document isn't HTML.
     pub html: String,
     pub scripts: Scripts,
-    /// Time ran out while scripts could still bring the content.
+    /// The page was still loading when Katik stopped waiting.
     pub is_late: bool,
 }
 
@@ -57,9 +52,9 @@ impl Browser {
         Self { program, directory, turns: Semaphore::new(PAGES_AT_ONCE), started: AtomicU64::new(0) }
     }
 
-    /// Runs the scripts of a document that `who` fetched. Ends once they can bring nothing more, as `rest` says of what
-    /// the page holds so far, they have nothing left to do or time runs out. If the page still lacks its content and has a
-    /// button that accepts cookies or terms, it's pressed once. The cookies end up as the browser left them.
+    /// Runs the scripts of a document that `who` fetched. Ends once they have nothing left to do, the page has enough and
+    /// stops growing, or time runs out. On sites that Katik knows, accepts cookies once. Returns the last document that the
+    /// page loaded, as the site sent it. The cookies end up as the browser left them.
     pub async fn render(
         &self,
         http: &Http,
@@ -67,18 +62,18 @@ impl Browser {
         document: Document,
         cookies: &mut Cookies,
         until: Instant,
-        rest: impl FnMut(&Rendered) -> Rest + Send,
-    ) -> Result<Rendered, NoDocument> {
+        has_enough: impl FnMut(&Document, &Rendered) -> bool + Send,
+    ) -> Result<(Document, Rendered), NoDocument> {
         let final_url = document.final_url.clone();
         let failed = |why| Err(NoDocument { final_url, why });
         let Ok(_turn) = timeout_at(until, self.turns.acquire()).await else {
-            return failed(NoResponse::Unrendered("Other pages kept the browser busy until time ran out."));
+            return failed(NoResponse::Nothing("Other pages kept the browser busy until time ran out.".into()));
         };
         let socket = self.directory.join(format!("b{}.sock", self.started.fetch_add(1, Ordering::Relaxed)));
         let (_keeper, stream) = match timeout_at(until, process::start(&self.program, &socket)).await {
             Ok(Ok(started)) => started,
-            Ok(Err(_)) => return failed(NoResponse::Katik("The browser didn't start. Run `katik doctor`.".into())),
-            Err(_) => return failed(NoResponse::Unrendered(NOT_READY)),
+            Ok(Err(_)) => return failed(NoResponse::Nothing("The browser didn't start. Run `katik doctor`.".into())),
+            Err(_) => return failed(NoResponse::Nothing(NOT_READY.into())),
         };
         let (mut sink, said) = stream.split();
         let (queue, mut commands) = mpsc::unbounded_channel();
@@ -90,7 +85,7 @@ impl Browser {
             }
             None::<Infallible>
         };
-        let visit = Visit { http, who, cookies, until, rest };
+        let visit = Visit { http, who, cookies, until, has_enough };
         tokio::select! {
             rendered = page::run(Commands::new(queue), said, document, visit) => rendered,
             Some(never) = send => match never {},

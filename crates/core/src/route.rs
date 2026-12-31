@@ -1,7 +1,4 @@
-use crate::{
-    judge::{Finding, Rest},
-    verdict::{Failure, Reason},
-};
+use crate::judge::Judgment;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Identity {
@@ -18,69 +15,59 @@ pub struct Method {
 
 pub const USUAL: Method = Method { identity: Identity::Chrome, browser: false };
 
+/// An attempt and what Katik takes its response for. None if nothing arrived.
+pub type Tried = (Method, Option<Judgment>);
+
 /// The next attempt after those in `tried`, or None if nothing could still help. A visit starts by fetching the page as
-/// the identity in `known`, which is what opened this URL or host before.
-pub fn next(known: Method, tried: &[(Method, &Finding)]) -> Option<Method> {
-    let (last, finding) = tried.last()?;
-    // Once a page is readable, only its own scripts can add to it.
-    let readable = tried.iter().find_map(|(method, finding)| match finding {
-        Finding::Readable(rest) => Some((method, *rest)),
-        Finding::Failed(..) => None,
-    });
-    if let Some((method, rest)) = readable {
-        let may_grow = rest != Rest::Nothing && method == last && !last.browser;
-        return may_grow.then_some(Method { browser: true, ..*method });
+/// the identity in `known`, which is what opened this host before.
+pub fn next(known: Method, tried: &[Tried]) -> Option<Method> {
+    let (last, judged) = *tried.last()?;
+    let scripts = |identity| Method { identity, browser: true };
+    if judged.is_some_and(|judged| !judged.is_block) {
+        return is_partial(&(last, judged)).then_some(scripts(last.identity));
     }
-    let Finding::Failed(_, hope) = finding else { return None };
     let could_help = |method: &Method| {
         let is_new = tried.iter().all(|(tried, _)| tried != method);
-        let needs_scripts = tried.iter().any(|(tried, finding)| {
-            tried.identity == method.identity && matches!(finding, Finding::Failed(_, hope) if hope.scripts)
-        });
-        is_new
-            && match (last.browser, method.browser) {
-                (_, false) => hope.other_identity,
-                // What one identity fetched says nothing about the check that the other met.
-                (false, true) => needs_scripts,
-                (true, true) => needs_scripts && hope.other_identity,
-            }
+        let has_scripts_to_run =
+            |(tried, judged): &Tried| tried.identity == method.identity && judged.is_some_and(|it| it.needs_scripts);
+        is_new && (!method.browser || tried.iter().any(has_scripts_to_run))
     };
     let other = match last.identity {
         Identity::Chrome => Identity::Katik,
         Identity::Katik => Identity::Chrome,
     };
-    let scripts = |identity| Method { identity, browser: true };
-    let cheaper_fetch = Method { identity: other, browser: false };
-    [known, cheaper_fetch, scripts(Identity::Chrome), scripts(Identity::Katik)].into_iter().find(could_help)
+    let cheaper = Method { identity: other, browser: false };
+    [known, cheaper, scripts(Identity::Chrome), scripts(Identity::Katik)].into_iter().find(could_help)
 }
 
-/// The attempt to report, counting from zero. It's the one that tells the caller most about the page. Of those that tell
-/// as much, it's the last one as Chrome, since that's how a person would visit the site.
-pub fn most_telling(tried: &[(Method, &Finding)]) -> usize {
-    let rank = |(method, finding): (Method, &Finding)| (how_telling(finding), method.identity == Identity::Chrome);
-    (0..tried.len()).max_by_key(|at| rank(tried[*at])).unwrap_or_default()
+/// Is this a page whose scripts Katik would still run?
+pub fn is_partial((method, judged): &Tried) -> bool {
+    !method.browser && judged.is_some_and(|judged| !judged.is_block && judged.needs_scripts)
 }
 
-fn how_telling(finding: &Finding) -> u8 {
-    match finding {
-        Finding::Readable(_) => 5,
-        Finding::Failed(Failure::Site { reason, .. }, _) => match reason {
-            Reason::Unreachable | Reason::Cut => 0,
-            Reason::Empty => 1,
-            Reason::Timeout => 2,
-            Reason::Blocked => 4,
-        },
-        Finding::Failed(Failure::Katik(_), _) => 3,
-    }
+/// The attempt to return, counting from zero. What the scripts made of a page replaces it. Of the attempts that brought as
+/// much, it's the one as Chrome, since that's how a person would visit the site.
+pub fn best(tried: &[Tried]) -> usize {
+    let is_replaced = |(fetch, _): &Tried| {
+        let scripts = Method { browser: true, ..*fetch };
+        !fetch.browser && tried.iter().any(|(method, judged)| *method == scripts && judged.is_some())
+    };
+    let brought = |attempt: &Tried| match attempt.1 {
+        None => 0,
+        Some(judged) if judged.is_block => 1,
+        Some(_) if is_partial(attempt) => 2,
+        Some(_) => 3,
+    };
+    let rank = |at: &usize| {
+        let attempt = &tried[*at];
+        (!is_replaced(attempt), brought(attempt), attempt.0.identity == Identity::Chrome)
+    };
+    (0..tried.len()).max_by_key(rank).unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        judge::Hope,
-        verdict::{Evidence, Stage},
-    };
     use proptest::prelude::*;
 
     const CHROME: Method = USUAL;
@@ -88,93 +75,85 @@ mod tests {
     const CHROME_SCRIPTS: Method = Method { identity: Identity::Chrome, browser: true };
     const KATIK_SCRIPTS: Method = Method { identity: Identity::Katik, browser: true };
 
-    fn failed(reason: Reason, other_identity: bool, scripts: bool) -> Finding {
-        let evidence = Evidence { stage: Stage::Document, finding: String::new(), quote: None };
-        let failure = Failure::Site { reason, evidence, by: None, retry_after: None };
-        Finding::Failed(failure, Hope { other_identity, scripts })
-    }
+    const PAGE: Option<Judgment> = Some(Judgment { is_block: false, needs_scripts: false });
+    const SHORT: Option<Judgment> = Some(Judgment { is_block: false, needs_scripts: true });
+    const REFUSED: Option<Judgment> = Some(Judgment { is_block: true, needs_scripts: false });
+    const ANUBIS: Option<Judgment> = Some(Judgment { is_block: true, needs_scripts: true });
 
-    fn follow(known: Method, findings: &[&Finding]) -> (Vec<Method>, Method) {
+    fn follow(known: Method, outcomes: &[Option<Judgment>]) -> (Vec<Method>, Method) {
         let mut tried = Vec::new();
         let mut method = Some(Method { browser: false, ..known });
-        for finding in findings {
-            tried.push((method.expect("another attempt"), *finding));
+        for judged in outcomes {
+            tried.push((method.expect("another attempt"), *judged));
             method = next(known, &tried);
         }
         assert_eq!(method, None, "The visit goes on after {tried:?}.");
-        (tried.iter().map(|(method, _)| *method).collect(), tried[most_telling(&tried)].0)
+        (tried.iter().map(|(method, _)| *method).collect(), tried[best(&tried)].0)
     }
 
     #[test]
     fn visits_take_the_expected_path() {
-        let readable = Finding::Readable(Rest::Nothing);
-        let short = Finding::Readable(Rest::More);
-        let shell = failed(Reason::Empty, false, true);
-        let refused = failed(Reason::Blocked, true, false);
-        let anubis = failed(Reason::Blocked, true, true);
-
-        let cases: [(&str, &[&Finding], &[Method], Method); 11] = [
-            ("the page arrives at once", &[&readable], &[CHROME], CHROME),
-            ("scripts may add to a short page", &[&short, &readable], &[CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS),
-            ("the page is short by nature", &[&short, &short], &[CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS),
-            ("a short page is better than none", &[&short, &refused], &[CHROME, CHROME_SCRIPTS], CHROME),
+        let all = [CHROME, KATIK, CHROME_SCRIPTS, KATIK_SCRIPTS];
+        for (case, known, outcomes, attempts, returned) in [
+            ("the page arrives at once", CHROME, &[PAGE][..], &all[..1], CHROME),
+            ("scripts may add to a short page", CHROME, &[SHORT, PAGE], &[CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS),
+            ("the page is short by nature", CHROME, &[SHORT, SHORT], &[CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS),
+            ("the site refuses Chrome alone", CHROME, &[REFUSED, PAGE], &all[..2], KATIK),
+            ("the site refuses both", CHROME, &[REFUSED, REFUSED], &all[..2], CHROME),
+            ("nothing arrives", CHROME, &[None, None], &all[..2], CHROME),
+            ("a block says more than nothing", CHROME, &[None, REFUSED], &all[..2], KATIK),
+            ("the other identity is cheaper than a check", CHROME, &[ANUBIS, REFUSED, PAGE], &all[..3], CHROME_SCRIPTS),
             (
-                "a short page leaves nothing to look for elsewhere",
-                &[&anubis, &short, &readable],
+                "the other identity gets a short page",
+                CHROME,
+                &[ANUBIS, SHORT, PAGE],
                 &[CHROME, KATIK, KATIK_SCRIPTS],
                 KATIK_SCRIPTS,
             ),
-            ("the page needs scripts", &[&shell, &readable], &[CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS),
-            ("the site refuses Chrome alone", &[&refused, &readable], &[CHROME, KATIK], KATIK),
-            ("the site refuses both", &[&refused, &refused], &[CHROME, KATIK], CHROME),
-            (
-                "a check may clear, but the other identity is cheaper to try",
-                &[&anubis, &refused, &readable],
-                &[CHROME, KATIK, CHROME_SCRIPTS],
-                CHROME_SCRIPTS,
-            ),
-            ("the page stays empty", &[&shell, &shell], &[CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS),
             (
                 "the page's own requests for data are refused as Chrome",
-                &[&shell, &refused, &shell, &readable],
+                CHROME,
+                &[SHORT, REFUSED, SHORT, PAGE],
                 &[CHROME, CHROME_SCRIPTS, KATIK, KATIK_SCRIPTS],
                 KATIK_SCRIPTS,
             ),
-        ];
-        for (case, findings, attempts, reported) in cases {
-            assert_eq!(follow(USUAL, findings), (attempts.to_vec(), reported), "{case}");
+            (
+                "the page's own requests for data are refused every time",
+                CHROME,
+                &[SHORT, REFUSED, SHORT, REFUSED],
+                &[CHROME, CHROME_SCRIPTS, KATIK, KATIK_SCRIPTS],
+                CHROME_SCRIPTS,
+            ),
+            ("the browser breaks down", CHROME, &[SHORT, None, REFUSED], &[CHROME, CHROME_SCRIPTS, KATIK], CHROME),
+            ("Katik's name worked before", KATIK, &[PAGE], &[KATIK], KATIK),
+            ("the check cleared before", CHROME_SCRIPTS, &[ANUBIS, PAGE], &[CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS),
+        ] {
+            assert_eq!(follow(known, outcomes), (attempts.to_vec(), returned), "{case}");
         }
-    }
-
-    #[test]
-    fn what_worked_before_comes_first() {
-        let readable = Finding::Readable(Rest::Nothing);
-        let anubis = failed(Reason::Blocked, true, true);
-        assert_eq!(follow(KATIK, &[&readable]), (vec![KATIK], KATIK));
-        assert_eq!(follow(CHROME_SCRIPTS, &[&anubis, &readable]), (vec![CHROME, CHROME_SCRIPTS], CHROME_SCRIPTS));
     }
 
     proptest! {
         #[test]
         fn every_visit_ends_without_repeating_itself(
             known in prop::sample::select(vec![CHROME, KATIK, CHROME_SCRIPTS, KATIK_SCRIPTS]),
-            outcomes in prop::collection::vec((any::<bool>(), any::<bool>(), any::<bool>()), 4),
+            outcomes in prop::collection::vec(prop::sample::select(vec![None, PAGE, SHORT, REFUSED, ANUBIS]), 4),
         ) {
-            let findings: Vec<_> = outcomes.into_iter().map(|(is_readable, other, scripts)| {
-                let rest = if scripts { Rest::More } else { Rest::Nothing };
-                if is_readable { Finding::Readable(rest) } else { failed(Reason::Blocked, other, scripts) }
-            }).collect();
-            let mut tried = vec![(Method { browser: false, ..known }, &findings[0])];
+            let mut tried = vec![(Method { browser: false, ..known }, outcomes[0])];
             while let Some(method) = next(known, &tried) {
                 prop_assert!(tried.len() < 4, "a fifth attempt");
-                tried.push((method, &findings[tried.len()]));
+                tried.push((method, outcomes[tried.len()]));
             }
-            let tried: Vec<_> = tried.into_iter().map(|(method, _)| method).collect();
-            for (at, method) in tried.iter().enumerate() {
-                prop_assert!(!tried[..at].contains(method));
-                let fetch = Method { identity: method.identity, browser: false };
-                prop_assert!(!method.browser || tried[..at].contains(&fetch));
+            for (at, (method, _)) in tried.iter().enumerate() {
+                let before: Vec<Method> = tried[..at].iter().map(|(method, _)| *method).collect();
+                prop_assert!(!before.contains(method));
+                let fetch = Method { browser: false, ..*method };
+                prop_assert!(!method.browser || before.contains(&fetch));
             }
+            let is_page = |(_, judged): &Tried| judged.is_some_and(|judged| !judged.is_block);
+            let is_whole_page = |attempt: &Tried| is_page(attempt) && !is_partial(attempt);
+            let returned = &tried[best(&tried)];
+            prop_assert_eq!(is_whole_page(returned), tried.iter().any(is_whole_page));
+            prop_assert!(returned.1.is_some() || tried.iter().all(|(_, judged)| judged.is_none()));
         }
     }
 }

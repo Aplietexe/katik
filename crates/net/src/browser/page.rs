@@ -5,14 +5,14 @@ use super::{
     patience::{Look, MOMENT, Next, Reading},
 };
 use crate::{
-    cookies::Cookies,
+    cookies::{Cookies, same_site},
     document::{Document, NoDocument},
     http::{Http, NoResponse, Purpose, Request, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{Stream, StreamExt, stream::FuturesUnordered};
 use katik_core::{
-    judge::{End, Refusal, Rest, Scripts},
+    judge::{accept_button, announces_block},
     route::Identity,
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     hash::{BuildHasher, Hasher, RandomState},
-    mem::{replace, take},
+    mem::take,
     ops::ControlFlow,
     pin::Pin,
     sync::{
@@ -42,7 +42,7 @@ pub struct Visit<'a, F> {
     pub who: Identity,
     pub cookies: &'a mut Cookies,
     pub until: Instant,
-    pub rest: F,
+    pub has_enough: F,
 }
 
 type Answer<'a> = Pin<Box<dyn Future<Output = (Paused, Url, Result<Response, NoResponse>)> + Send + 'a>>;
@@ -51,7 +51,6 @@ type Answer<'a> = Pin<Box<dyn Future<Output = (Paused, Url, Result<Response, NoR
 enum Question {
     Look,
     Read(Look),
-    Accept,
     Cookies,
 }
 
@@ -61,22 +60,17 @@ struct Shown {
     address: Url,
 }
 
-#[derive(Deserialize)]
-struct Place {
-    x: f64,
-    y: f64,
-}
-
 struct Page<'a, F> {
     commands: Commands,
     unguessable_global: String,
     frame: String,
     workers: HashSet<String>,
     visit: Visit<'a, F>,
+    /// The last document the page loaded, as the site sent it.
+    document: Document,
     rendered: Rendered,
     arrived_at: Instant,
     reading: Reading,
-    /// Did Katik already look for a button that accepts cookies or terms?
     accepted: bool,
     answers: FuturesUnordered<Answer<'a>>,
     /// Has more of an answer arrived since the last look?
@@ -90,18 +84,18 @@ struct Page<'a, F> {
     look_at: Option<Instant>,
 }
 
-pub async fn run<F: FnMut(&Rendered) -> Rest>(
+pub async fn run<F: FnMut(&Document, &Rendered) -> bool>(
     mut commands: Commands,
     mut said: impl Stream<Item = tungstenite::Result<Message>> + Unpin,
     document: Document,
     visit: Visit<'_, F>,
-) -> Result<Rendered, NoDocument> {
+) -> Result<(Document, Rendered), NoDocument> {
     let (final_url, until) = (document.final_url.clone(), visit.until);
     let stopped = || {
         let why = "The browser stopped while it ran the page's scripts. Try again.";
-        NoDocument { final_url: final_url.clone(), why: NoResponse::Katik(why.into()) }
+        NoDocument { final_url: final_url.clone(), why: NoResponse::Nothing(why.into()) }
     };
-    let not_ready = |_| NoDocument { final_url: final_url.clone(), why: NoResponse::Unrendered(NOT_READY) };
+    let not_ready = |_| NoDocument { final_url: final_url.clone(), why: NoResponse::Nothing(NOT_READY.into()) };
     let unguessable_global = format!("_{:x}", RandomState::new().build_hasher().finish());
     let opened = open(&mut commands, &mut said, &document, &visit, &unguessable_global);
     let frame = timeout_at(until, opened).await.map_err(not_ready)?.ok_or_else(stopped)?;
@@ -113,7 +107,8 @@ pub async fn run<F: FnMut(&Rendered) -> Rest>(
         frame,
         workers: HashSet::new(),
         visit,
-        rendered: Rendered { document, html: String::new(), scripts: Scripts::default(), is_late: false },
+        document,
+        rendered: Rendered::default(),
         arrived_at: now,
         reading: Reading::default(),
         accepted: false,
@@ -133,7 +128,7 @@ pub async fn run<F: FnMut(&Rendered) -> Rest>(
                 Said::Paused(paused) => page.wants(paused),
                 Said::Reply(id, value) => {
                     if page.hears(id, value).is_break() {
-                        return Ok(page.rendered);
+                        return Ok((page.document, page.rendered));
                     }
                 }
                 Said::Other => {}
@@ -142,10 +137,10 @@ pub async fn run<F: FnMut(&Rendered) -> Rest>(
             () = sleep_until(look_at.unwrap_or(until)), if look_at.is_some() => page.look(),
             () = sleep_until(until) => {
                 if !page.reading.is_empty() {
-                    return Ok(Rendered { is_late: page.reading.rest() == Rest::Content, ..page.rendered });
+                    return Ok((page.document, Rendered { is_late: true, ..page.rendered }));
                 }
-                let why = NoResponse::Unrendered("Time ran out while the browser ran the page's scripts.");
-                return Err(NoDocument { final_url: page.rendered.document.final_url, why });
+                let why = NoResponse::Nothing("Time ran out while the browser ran the page's scripts.".into());
+                return Err(NoDocument { final_url: page.document.final_url, why });
             }
         }
     }
@@ -180,7 +175,7 @@ async fn open<F>(
     }
 }
 
-impl<'a, F: FnMut(&Rendered) -> Rest> Page<'a, F> {
+impl<'a, F: FnMut(&Document, &Rendered) -> bool> Page<'a, F> {
     fn wants(&mut self, paused: Paused) {
         let mut starts_worker = || paused.frame_id != self.frame && self.workers.insert(paused.frame_id.clone());
         let purpose = match paused.resource {
@@ -191,7 +186,7 @@ impl<'a, F: FnMut(&Rendered) -> Rest> Page<'a, F> {
             Resource::Data => Purpose::Data,
         };
         let navigates = paused.resource == Resource::Document;
-        let request = request(&paused, &self.rendered.document.final_url, purpose, self.data_goes_on.clone());
+        let request = request(&paused, &self.document.final_url, purpose, self.data_goes_on.clone());
         if purpose == Purpose::Document && request.is_some() {
             self.departures += 1;
         }
@@ -232,12 +227,11 @@ impl<'a, F: FnMut(&Rendered) -> Rest> Page<'a, F> {
             }
         } else {
             match response {
-                Ok(response) if response.end == End::Complete => {
-                    if paused.resource == Resource::Data && matches!(response.status, 401 | 403 | 429 | 451) {
-                        let Response { status, headers, .. } = &response;
-                        let refusal = Refusal { address, status: *status, headers: headers.clone() };
-                        self.rendered.scripts.refused.push(refusal);
-                    }
+                Ok(response) if response.is_whole => {
+                    // The page can't tell this answer from one of the site's.
+                    self.rendered.scripts.refused |= paused.resource == Resource::Data
+                        && announces_block(&response.headers)
+                        && same_site(&address, &self.document.final_url);
                     self.commands.send("Fetch.fulfillRequest", answer(paused, &response));
                     self.answered += 1;
                 }
@@ -255,7 +249,8 @@ impl<'a, F: FnMut(&Rendered) -> Rest> Page<'a, F> {
     }
 
     fn arrives(&mut self, document: Document) {
-        self.rendered = Rendered { document, html: String::new(), scripts: Scripts::default(), is_late: false };
+        self.document = document;
+        self.rendered = Rendered::default();
         self.arrived_at = Instant::now();
         self.reading = Reading::default();
         self.answers.clear();
@@ -266,18 +261,13 @@ impl<'a, F: FnMut(&Rendered) -> Rest> Page<'a, F> {
 
     fn look(&mut self) {
         self.look_at = None;
-        let good = self.reading.rest() == Rest::Nothing;
-        self.evaluate(&format!("look({}, {good})", self.answered), Question::Look);
+        self.evaluate(&format!("look({}, {})", self.answered, self.reading.has_enough()), Question::Look);
     }
 
     fn evaluate(&mut self, call: &str, question: Question) {
         let expression = format!("{}.{call}", self.unguessable_global);
         let parameters = json!({ "expression": expression, "awaitPromise": true, "returnByValue": true });
         self.asked = Some((self.commands.send("Runtime.evaluate", parameters), question));
-    }
-
-    fn ask_for_cookies(&mut self) {
-        self.asked = Some((self.commands.send("Network.getAllCookies", json!({})), Question::Cookies));
     }
 
     fn hears(&mut self, id: CommandId, value: Option<Value>) -> ControlFlow<()> {
@@ -289,26 +279,13 @@ impl<'a, F: FnMut(&Rendered) -> Rest> Page<'a, F> {
             Question::Read(look) => evaluated::<Shown>(value).map(|shown| {
                 self.rendered.html = shown.html;
                 // Scripts can change the rest of a page's address but not its origin, whatever a hostile page reports.
-                if shown.address.origin() == self.rendered.document.final_url.origin() {
-                    self.rendered.document.final_url = shown.address;
+                if shown.address.origin() == self.document.final_url.origin() {
+                    self.document.final_url = shown.address;
                 }
-                let rest = (self.visit.rest)(&self.rendered);
-                self.reading.read(&look, self.rendered.html.len(), rest, self.arrived_at.elapsed());
+                let has_enough = (self.visit.has_enough)(&self.document, &self.rendered);
+                self.reading.read(&look, self.rendered.html.len(), has_enough, self.arrived_at.elapsed());
                 look
             }),
-            Question::Accept => {
-                if let Some(Place { x, y }) = evaluated(value) {
-                    // Some pages ignore what a script presses.
-                    for event in ["mousePressed", "mouseReleased"] {
-                        let press = json!({ "type": event, "x": x, "y": y, "button": "left", "clickCount": 1 });
-                        self.commands.send("Input.dispatchMouseEvent", press);
-                    }
-                    self.look_at = Some(Instant::now());
-                } else {
-                    self.ask_for_cookies();
-                }
-                return ControlFlow::Continue(());
-            }
             Question::Cookies => {
                 if let Some(cookies) = value.and_then(|mut answer| Cookies::from_browser(answer["cookies"].take())) {
                     *self.visit.cookies = cookies;
@@ -328,10 +305,18 @@ impl<'a, F: FnMut(&Rendered) -> Rest> Page<'a, F> {
         }
         match self.reading.next(&look, loading, now, self.visit.until - self.arrived_at) {
             Next::Read => self.evaluate("read()", Question::Read(look)),
-            Next::End if self.reading.rest() == Rest::Content && !replace(&mut self.accepted, true) => {
-                self.evaluate("accept()", Question::Accept);
-            }
-            Next::End => self.ask_for_cookies(),
+            Next::End => match accept_button(&self.document.final_url).filter(|_| !self.accepted) {
+                Some(button) => {
+                    self.accepted = true;
+                    let press = format!("document.querySelector({}).click()", json!(button));
+                    self.commands.send("Runtime.evaluate", json!({ "expression": press }));
+                    self.look_at = Some(Instant::now());
+                }
+                None => {
+                    self.rendered.is_late = loading && !self.reading.has_enough();
+                    self.asked = Some((self.commands.send("Network.getAllCookies", json!({})), Question::Cookies));
+                }
+            },
             Next::Wait(time) => self.look_at = Some(Instant::now() + time),
         }
         ControlFlow::Continue(())

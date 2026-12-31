@@ -1,8 +1,8 @@
 mod clients;
 mod directory;
 mod doctor;
-mod exports;
 mod find;
+mod github;
 mod keys;
 mod mcp;
 mod notes;
@@ -21,7 +21,6 @@ use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use std::{
     process::ExitCode,
     sync::{Mutex, MutexGuard, PoisonError},
-    time::Duration,
 };
 
 const USAGE: &str = "\
@@ -60,7 +59,7 @@ fn serve(windows: bool) -> Result<(), String> {
     allow_more_files();
     let installed = paths::Installed::here()?;
     let caller_paths = if windows { paths::CallerPaths::windows()? } else { paths::CallerPaths::here() };
-    let notes = notes::Notes::open(&paths::data()?).inspect_err(|problem| eprintln!("katik: {problem}")).ok();
+    let notes = notes::Notes::open(&paths::data()?);
     let directory = directory::Directory::claim(&paths::sessions()?)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -72,8 +71,8 @@ fn serve(windows: bool) -> Result<(), String> {
         let visitor = visit::Visitor::new(&directory, caller_paths, Http::new()?, browser, notes);
         mcp::serve(session::Session::new(visitor), keys::Keys::load()).await
     });
-    // Whatever still runs has no caller left. A note about the last visit gets a moment to reach the disk.
-    runtime.shutdown_timeout(Duration::from_secs(1));
+    // Whatever still runs has no caller left.
+    runtime.shutdown_background();
     drop(directory);
     served
 }

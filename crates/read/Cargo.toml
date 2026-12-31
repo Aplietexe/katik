@@ -24,5 +24,6 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 fast_image_resize = { version = "6.2", features = ["image"] }
 
 [dev-dependencies]
+url = { workspace = true, features = ["serde"] }
 proptest.workspace = true
 tempfile.workspace = true

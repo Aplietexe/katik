@@ -43,10 +43,10 @@ def test_every_version_keeps_its_reference(web: Web, katik: Katik) -> None:
     assert "The download didn't finish, so the text stops there." in part.notes
     assert reading(3).startswith(part.text)
     web[GAUGE] = CUT
-    assert katik.open(GAUGE, refresh=True).failure["reason"] == "cut"
+    assert katik.open(GAUGE, refresh=True).error
     web[GAUGE] = refusal()
     refused = katik.open(GAUGE, refresh=True)
-    assert refused.failure["reason"] == "blocked"
+    assert refused.blocked
 
     visits = len(web.requests)
     assert katik.open(GAUGE).reference == second.reference
@@ -57,17 +57,17 @@ def test_every_version_keeps_its_reference(web: Web, katik: Katik) -> None:
         assert f"Reading number {number} of" in page.saved.read_text()
     assert "Reading number 1 of" in katik.open(place.location).text
     assert katik.open(third.reference).incomplete
-    assert katik.open(refused.reference).failure == refused.failure
+    assert katik.open(refused.reference).blocked
     assert len(web.requests) == visits, "References and reused copies need no visit."
 
 
-def test_failed_and_cut_visits_by_url(web: Web, katik: Katik) -> None:
+def test_blocked_and_cut_visits_by_url(web: Web, katik: Katik) -> None:
     web[GAUGE] = refusal()
     refused = katik.open(GAUGE)
     visits = len(web.requests)
     again = katik.open(GAUGE)
     assert again.reference == refused.reference
-    assert again.failure == refused.failure
+    assert again.blocked
     assert len(web.requests) == visits
     newer = katik.open(GAUGE, refresh=True)
     assert newer.reference != refused.reference
@@ -125,7 +125,7 @@ def test_time_passes(web: Web, start: Callable[..., Katik], tmp_path: Path) -> N
     clock.pass_minutes(8)
     assert "Reading number 1" in katik.open(first.reference).text
     web[GAUGE] = refusal()
-    assert katik.open(GAUGE, refresh=True).failure
+    assert katik.open(GAUGE, refresh=True).blocked
     clock.pass_minutes(8)
     assert katik.open(GAUGE).reference != first.reference
     web[GAUGE] = answer(reading(2))

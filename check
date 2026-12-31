@@ -1,7 +1,7 @@
 #!/bin/sh
 # ./check           lint, types and program logic
 # ./check journey   the installed program over MCP against controlled sites and providers
-# ./check pages     offline replay of saved public pages
+# ./check blocks    which saved public pages Katik takes for blocks
 # ./check chrome    what a site sees compared with real Chrome
 # ./check reach     live visits
 set -eu
@@ -29,10 +29,8 @@ journey)
     shift
     inside --dist worksteal checks/journey "$@"
     ;;
-pages)
-    install
-    shift
-    python checks/inside checks/pages.py "$@"
+blocks)
+    cargo run --quiet --release --package katik-read --example blocks -- "${2-/work/katik-checks}"
     ;;
 chrome)
     cargo build --quiet --package katik-net --example send --example render

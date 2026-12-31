@@ -1,8 +1,5 @@
 use crate::{clients, doctor, paths};
-use katik_core::{
-    judge::{End, Silence},
-    route::Identity,
-};
+use katik_core::route::Identity;
 use katik_net::{
     cookies::Cookies,
     document::{self, NoDocument},
@@ -119,7 +116,7 @@ fn browser() -> Result<Vec<u8>, String> {
     }
     eprintln!("Downloading Lightpanda, about 90 MB.");
     let browser = download(&format!("{BROWSER_RELEASE}{name}"))
-        .map_err(|e| format!("Lightpanda couldn't be downloaded from GitHub: {e}. Run setup again."))?;
+        .map_err(|e| format!("Lightpanda couldn't be downloaded from GitHub. {e} Run setup again."))?;
     if sha256(&browser) == hash {
         Ok(browser)
     } else {
@@ -135,19 +132,19 @@ fn download(url: &str) -> Result<Vec<u8>, String> {
         let http = Http::new()?;
         let answer = document::fetch(&http, Identity::Katik, &url, &mut Cookies::default(), until).await;
         let document = answer.map_err(|NoDocument { why, .. }| match why {
-            NoResponse::Katik(why) | NoResponse::Site(Silence::Unreachable(why)) => why,
-            NoResponse::Blocked(_) => "its address isn't public".into(),
-            NoResponse::Site(Silence::Cut | Silence::Timeout) | NoResponse::Unrendered(_) => "it didn't answer".into(),
+            NoResponse::Nothing(why) => why,
+            NoResponse::Private(_) => "Its address isn't public.".into(),
+            NoResponse::TooLong => "The answer is too long.".into(),
         })?;
         match document.response {
-            Response { status: 200, end: End::Complete, body, .. } => Ok(body),
-            Response { status: 200, .. } => Err("the connection ended early".into()),
-            Response { status, .. } => Err(format!("it answered with status {status}")),
+            Response { status: 200, is_whole: true, body, .. } => Ok(body),
+            Response { status: 200, .. } => Err("The connection ended early.".into()),
+            Response { status, .. } => Err(format!("It answered with status {status}.")),
         }
     })
 }
 
-fn sha256(bytes: &[u8]) -> String {
+pub fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

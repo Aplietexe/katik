@@ -3,16 +3,13 @@ from pathlib import Path
 
 from providers import Providers
 from samples import article
-from test_copies import Clock
-from test_visits import BLOCK, SHELL, eventually_starts_with
+from test_visits import eventually_starts_with
 
 from client import Katik
 from web import Web, answer
 
 GAUGE = "https://river.example.org/gauge"
 REFUSED = "https://closed.example.org/refused"
-INSPECTED = "https://closed.example.org/inspected"
-LATE_BLOCK = "https://spa.example.org/post/9"
 
 
 def readable_by_others(file: Path, start: Path) -> bool:
@@ -24,7 +21,8 @@ def test_files_are_private(web: Web, katik: Katik) -> None:
     web[GAUGE] = answer(article("Gauge", "Reading number 1."))
     katik.open(GAUGE)
     assert len(katik.files()) > 1
-    notes = [file for file in (katik.home / ".local/share/katik").iterdir() if file.is_file()]
+    assert eventually_starts_with(web, katik, "https://shop.example.org", "Katik"), "This leaves something to remember."
+    notes = list((katik.home / ".local/share/katik/hosts").iterdir())
     assert notes
     for file, start in [(file, Path("/tmp")) for file in katik.files()] + [(file, katik.home) for file in notes]:
         assert not readable_by_others(file, start), f"Other users can read {file}."
@@ -33,35 +31,15 @@ def test_files_are_private(web: Web, katik: Katik) -> None:
 def test_what_stays_after_a_session(
     web: Web, providers: Providers, start: Callable[..., Katik], tmp_path: Path
 ) -> None:
-    clock = Clock(tmp_path)
     web[GAUGE] = answer(article("Gauge", "Reading number 1."))
-    web[REFUSED] = web[INSPECTED] = answer("<title>Access denied</title><h1>Access denied</h1>", 403)
-    web[LATE_BLOCK] = answer(SHELL)
-    web["https://spa.example.org/app.js"] = answer(BLOCK, kind="text/javascript")
-
-    def kept() -> set[str]:
-        files = [file for file in tmp_path.rglob("*") if file.is_file() and not file.is_symlink()]
-        everything = b"".join(file.read_bytes() for file in files)
-        words = (GAUGE, REFUSED, INSPECTED, LATE_BLOCK, "shop.example", "lock keeper", "Reading number", "Sorry, you")
-        return {word for word in words if word.encode() in everything}
-
-    katik = start(**clock.environment)
-    *_, inspected, late = katik.open_all(GAUGE, REFUSED, INSPECTED, LATE_BLOCK)
-    assert late.failure["reason"] == "blocked"
+    web[REFUSED] = answer("<title>Access denied</title><h1>Access denied</h1>", 403)
+    katik = start()
+    katik.open_all(GAUGE, REFUSED)
     katik.search("lock keeper")
     assert providers.asked
-    assert eventually_starts_with(web, katik, "https://shop.example.org", "Katik"), (
-        "Without this, there's nothing to remember."
-    )
-    katik.open(inspected.reference, format="raw")
+    assert eventually_starts_with(web, katik, "https://shop.example.org", "Katik"), "This leaves something to remember."
     katik.leave()
-    assert kept() == {INSPECTED, LATE_BLOCK}, "Only these two may be mistakes of Katik's."
-
-    for days, still in ((29, {INSPECTED, LATE_BLOCK}), (2, set())):
-        clock.pass_minutes(days * 24 * 60)
-        katik = start(**clock.environment)
-        assert "Reading number 1." in katik.open(GAUGE).text
-        if still:
-            katik.open(katik.open(INSPECTED).reference, format="raw")
-        katik.leave()
-        assert kept() == still, "They last 30 days, and another look doesn't add any."
+    files = [file for file in tmp_path.rglob("*") if file.is_file() and not file.is_symlink()]
+    everything = b"".join(str(file).encode() + file.read_bytes() for file in files)
+    for private in ("example.org", "lock keeper", "Reading number", "Access denied"):
+        assert private.encode() not in everything

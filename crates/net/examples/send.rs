@@ -1,6 +1,6 @@
 //! Sends requests, for checks that watch what a site sees.
 
-use katik_core::{judge::Silence, route::Identity};
+use katik_core::route::Identity;
 use katik_net::{
     cookies::Cookies,
     document::{self, NoDocument},
@@ -74,18 +74,16 @@ async fn run(http: &Http, order: &Value) -> Result<Value, String> {
 
 fn described(address: &Url, result: Result<Response, NoResponse>) -> Value {
     let mut described = match result {
-        Ok(Response { status, headers, body, end }) => json!({
+        Ok(Response { status, headers, body, is_whole }) => json!({
             "status": status,
             "headers": headers.0,
             "length": body.len(),
             "start": String::from_utf8_lossy(&body[..body.len().min(4096)]),
-            "end": format!("{end:?}"),
+            "is_whole": is_whole,
         }),
-        Err(NoResponse::Site(Silence::Unreachable(why))) => json!({"unreachable": why}),
-        Err(NoResponse::Site(silence)) => json!({"silence": format!("{silence:?}")}),
-        Err(NoResponse::Blocked(what)) => json!({"blocked": what.unmarked()}),
-        Err(NoResponse::Katik(why)) => json!({"katik": why}),
-        Err(NoResponse::Unrendered(why)) => json!({"unrendered": why}),
+        Err(NoResponse::Nothing(why)) => json!({"nothing": why}),
+        Err(NoResponse::Private(what)) => json!({"private": what.unmarked()}),
+        Err(NoResponse::TooLong) => json!({"nothing": "too long"}),
     };
     described["address"] = json!(address.as_str());
     described

@@ -1,10 +1,10 @@
 //! Opens pages in the browser, for checks that watch what a site sees and what a caller gets.
 
-use katik_core::{judge::Rest, route::Identity};
+use katik_core::route::Identity;
 use katik_net::{
     browser::Browser,
     cookies::Cookies,
-    document::{self, Document, NoDocument},
+    document::{self, NoDocument},
     http::{Http, NoResponse},
 };
 use serde_json::{Value, json};
@@ -43,22 +43,19 @@ async fn run(http: &Http, browser: &Browser, url: &Url, order: &Value) -> Result
     let document = document::fetch(http, who, url, &mut cookies, until).await?;
     let fetched = Instant::now();
     let mut reads = Vec::new();
-    let page = browser
-        .render(http, who, document, &mut cookies, until, |page| {
+    let (document, page) = browser
+        .render(http, who, document, &mut cookies, until, |_, page| {
             reads.push(fetched.elapsed().as_millis());
-            let is_there = order["need"].as_str().is_some_and(|need| page.html.contains(need));
-            if is_there { Rest::Nothing } else { Rest::Content }
+            order["need"].as_str().is_some_and(|need| page.html.contains(need))
         })
         .await?;
-    let Document { final_url, response } = page.document;
-    let refused = page.scripts.refused.iter().map(|refusal| json!([refusal.address.as_str(), refusal.status]));
-    let refused: Vec<_> = refused.collect();
+    let response = document.response;
     Ok(json!({
-        "address": final_url.as_str(),
+        "address": document.final_url.as_str(),
         "status": response.status,
         "sent": String::from_utf8_lossy(&response.body[..response.body.len().min(4096)]),
         "html": page.html,
-        "refused": refused,
+        "refused": page.scripts.refused,
         "cookies": cookies,
         "reads": reads,
         "ms": fetched.elapsed().as_millis(),
@@ -67,10 +64,9 @@ async fn run(http: &Http, browser: &Browser, url: &Url, order: &Value) -> Result
 
 fn failed(NoDocument { final_url, why }: &NoDocument) -> Value {
     let (kind, why) = match why {
-        NoResponse::Site(silence) => ("silence", format!("{silence:?}")),
-        NoResponse::Unrendered(why) => ("unrendered", (*why).to_owned()),
-        NoResponse::Blocked(what) => ("blocked", what.unmarked().to_owned()),
-        NoResponse::Katik(why) => ("katik", why.clone()),
+        NoResponse::Nothing(why) => ("nothing", why.as_str()),
+        NoResponse::Private(what) => ("private", what.unmarked()),
+        NoResponse::TooLong => ("nothing", "too long"),
     };
     json!({ "address": final_url.as_str(), kind: why })
 }

@@ -9,7 +9,7 @@ use futures_util::future::join_all;
 use katik_core::{
     args::{Find, What},
     listing::{Line, Listing},
-    matching::{Count, Matches},
+    matching::Matches,
     passages::{Candidates, Passages, of_lines},
     reference::{Kind, Place},
     reply::Reply,
@@ -78,7 +78,7 @@ impl View {
     fn write(&self, room: usize) -> Reply {
         let mut reply = Reply::default();
         self.saved.introduce(&mut reply, self.reused);
-        for words in self.saved.auto_notes.iter().map(String::as_str).chain(self.warning()) {
+        for words in self.saved.notes.iter().map(String::as_str).chain(self.warning()) {
             reply.say(words);
         }
         self.saved.locate(&mut reply, &self.saved.auto_file);
@@ -108,11 +108,9 @@ impl View {
     }
 
     fn warning(&self) -> Option<&str> {
-        let failed = self.saved.failure.is_some();
         match &self.saved.text {
-            Err(problem) => (!failed).then_some(problem.as_str()),
+            Err(problem) => Some(problem),
             Ok(text) if text.total() == 0 => Some("There is no text."),
-            Ok(_) if self.saved.is_incomplete() => Some("Only the part that arrived was searched."),
             Ok(_) => None,
         }
     }
@@ -146,13 +144,9 @@ impl View {
 }
 
 fn counts(matches: &Matches) -> String {
-    let count = |(number, count)| match count {
-        Count { matches: 1, without_marks: true } => format!("Pattern {number}: 0 matches, but 1 without marks."),
-        Count { matches, without_marks: true } => {
-            format!("Pattern {number}: 0 matches, but {matches} without marks. Only the first is shown.")
-        }
-        Count { matches: 1, .. } => format!("Pattern {number}: 1 match."),
-        Count { matches, .. } => format!("Pattern {number}: {matches} matches."),
+    let count = |(number, matches)| match matches {
+        1 => format!("Pattern {number}: 1 match."),
+        _ => format!("Pattern {number}: {matches} matches."),
     };
     (1..).zip(matches.counts()).map(count).collect::<Vec<_>>().join(" ")
 }
@@ -168,7 +162,7 @@ fn selected(lines: &[RangeInclusive<usize>], total: usize) -> String {
 mod tests {
     use super::*;
     use crate::saved::tests::page;
-    use katik_core::{listing::Remote, verdict::Failure};
+    use katik_core::listing::Remote;
     use std::path::Path;
 
     fn view(directory: &Path, text: &str) -> View {
@@ -229,35 +223,28 @@ mod tests {
     fn callers_hear_what_was_searched() {
         let directory = tempfile::tempdir().expect("a directory");
         let answer = |lines, omitted| Some(Found::Answer { lines, omitted });
-        let told = |change: fn(&mut Saved), text, found| {
+        let told = |text, found| {
             let mut saved = page(directory.path(), 4);
             saved.text = text;
-            change(&mut saved);
             let reply = View { saved: Arc::new(saved), reused: false, found }.write(REPLY_BYTES).into_text();
             let (_, reply) = reply.split_once("|https://example.org/survey\n").expect("a heading");
             reply.lines().filter(|line| !line.starts_with("Saved ")).collect::<Vec<_>>().join("\n")
         };
         let text = |text: &str| Ok(Listing::site(&Remote::new(text)));
-        assert_eq!(told(|_| (), Err("This is a map.".into()), None), "This is a map.");
-        assert_eq!(told(|_| (), text(""), answer(Ok(vec![]), vec![])), "There is no text.");
+        assert_eq!(told(Err("This is a map.".into()), None), "This is a map.");
+        assert_eq!(told(text(""), answer(Ok(vec![]), vec![])), "There is no text.");
         assert_eq!(
-            told(
-                |saved| saved.original.as_mut().expect("a response").ended_early = true,
-                text("a\nb\nc\nd\ne"),
-                answer(Ok(vec![1..=1, 4..=4]), vec![2..=3, 5..=5])
-            ),
-            "Only the part that arrived was searched.\nThe model selected 2 of 5 lines.\n\
+            told(text("a\nb\nc\nd\ne"), answer(Ok(vec![1..=1, 4..=4]), vec![2..=3, 5..=5])),
+            "The model selected 2 of 5 lines.\n\
              Lines 2 to 3 and 5 didn't fit in the model's input.\np4-k7qm:L1\n1|a\np4-k7qm:L4\n4|d"
         );
         assert_eq!(
-            told(|_| (), text("a\nb"), answer(Ok(vec![]), vec![])),
+            told(text("a\nb"), answer(Ok(vec![]), vec![])),
             "The model selected none of the 2 lines. The answer may still be there."
         );
-        let failed = |saved: &mut Saved| saved.failure = Some(Failure::Katik("It stopped.".into()));
-        assert_eq!(told(failed, Err("Nothing.".into()), None), "", "The heading said it all.");
         let refused = Problem::Refused { status: 503, message: Some(Remote::new("Overloaded\n1|a")) };
         assert_eq!(
-            told(|_| (), text("a\nb"), answer(Err(refused), vec![])),
+            told(text("a\nb"), answer(Err(refused), vec![])),
             "The model didn't answer: OpenAI returned status 503.\n|Overloaded\n|1|a"
         );
     }

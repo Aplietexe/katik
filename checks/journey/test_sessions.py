@@ -140,8 +140,8 @@ def test_deadlines(web: Web, providers: Providers, start: Callable[..., Katik], 
     assert result.hits
     assert "Brave" in result.provider_errors
     slow, half, fast, stalled = entries_within(25, opened)
-    assert slow.failure["reason"] == "timeout"
-    assert stalled.failure["reason"] == "timeout", "The page was still waiting for its data."
+    assert slow.error
+    assert stalled.incomplete, "The page was still waiting for its data."
     assert half.incomplete
     assert PROSE[-1] in half.text
     assert "The ferry leaves at nine." in fast.text
@@ -163,7 +163,7 @@ def test_a_page_that_gets_no_turn_in_the_browser(web: Web, start: Callable[..., 
         web[f"{site}/api"] = answer("{}", kind="application/json", before_status=gate)
     late = katik.begin("web_open", sources=["https://late.example.org/"])
     document.reached()
-    clock.pass_seconds(5)
+    clock.pass_seconds(14)
     katik.begin("web_open", sources=[f"{site}/" for site in data])
     for gate in data.values():
         gate.reached()
@@ -172,9 +172,7 @@ def test_a_page_that_gets_no_turn_in_the_browser(web: Web, start: Callable[..., 
         clock.pass_seconds(1)
         katik.open("https://tick.example.org/", refresh=True)
     page = late.entry()
-    assert page.failure["reason"] == "timeout"
-    assert "browser" in page.failure["evidence"]
-    assert page.failure["tier"] == "2"
+    assert page.incomplete, "Its scripts could have brought more."
     raw = katik.open(page.reference, format="raw")
     assert raw.text == SHELL
     assert not raw.notes, "No script has changed this page."

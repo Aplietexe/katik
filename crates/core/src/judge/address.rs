@@ -1,9 +1,8 @@
 //! What an address says about the page behind it.
 
-use super::Page;
 use percent_encoding::percent_decode_str;
 use std::collections::HashSet;
-use url::{Url, form_urlencoded};
+use url::Url;
 
 fn host(url: &Url) -> &str {
     let host = url.host_str().unwrap_or_default();
@@ -36,100 +35,16 @@ pub(super) fn is_login_for_suspects(address: &Url, requested: &Url) -> bool {
         && is_detour(address, requested)
 }
 
-/// Does an address hold a search that its page doesn't repeat? The server would have, so only scripts can still search.
-pub(super) fn ignores_search(address: &Url, page: &Page) -> bool {
-    let (path, fields) = (Text::new([&decode(address.path())]), Text::new([&page.fields]));
-    let named = Text::new([&page.title, &page.headings]);
-    // The page about `String` has the word in its title before anybody searches for it.
-    searched(address).iter().any(|word| !fields.holds(word) && (path.holds(word) || !named.holds(word)))
-}
-
-/// Does an address name a place that its page doesn't have, as in `#feat=flexbox`? No server learns of it, so only scripts
-/// can make something of it. After `:~:` comes a text to look for.
-pub(super) fn lacks_place(address: &Url, page: &Page) -> bool {
-    let place = address.fragment().and_then(|fragment| fragment.split(":~:").next()).unwrap_or_default();
-    !page.code.contains(&*percent_decode_str(place).decode_utf8_lossy())
-}
-
-/// Does the page miss most of what its address searches for? Its title and its search field repeat every search.
-pub(super) fn lacks_results(address: &Url, page: &Page) -> bool {
-    let (searched, results) = (telling(searched(address)), Text::new([&page.text]));
-    2 * searched.iter().filter(|word| results.mentions(word)).count() < searched.len()
-}
-
-/// What a person typed into the search form of the site.
-fn searched(url: &Url) -> Vec<String> {
-    const FIELDS: [&str; 7] = ["q", "query", "search", "keyword", "keywords", "term", "terms"];
-    let typed = url.query_pairs().filter(|(name, value)| {
-        let name = name.to_ascii_lowercase();
-        // WordPress searches with it. On other sites it says where a visitor comes from, as in Substack's `?s=r`, or
-        // holds a session, as in `?s=823889b656928620d2e9aa37eb4e0940`.
-        FIELDS.contains(&&*name) || name == "s" && runs(value).any(|run| is_word(&run))
-    });
-    let typed = typed.filter(|(_, value)| !value.trim().is_empty());
-    let words = typed.flat_map(|(_, value)| match runs(&value).collect::<Vec<_>>() {
-        // Signs such as `()` are never found among the words of a page.
-        none if none.is_empty() => vec![value.into_owned()],
-        words => words,
-    });
-    words.collect()
-}
-
-/// The words of a search that a page about it uses. Short ones such as "the" are everywhere, so they count only by
-/// themselves, as in a search for `zip`. Numbers and words of one or two letters never do.
-fn telling(searched: Vec<String>) -> Vec<String> {
-    let words = searched.into_iter().filter(|run| run.contains(char::is_alphabetic));
-    let (long, short): (Vec<_>, Vec<_>) = words.partition(|run| run.chars().count() >= 4);
-    if long.is_empty() { short.into_iter().filter(|run| run.is_ascii() && run.len() == 3).collect() } else { long }
-}
-
 /// Does a title have a number or two words of the address? One word can be the name of a whole section, such as "forum".
 pub(super) fn is_named_by(requested: &Url, title: &str) -> bool {
-    let (path, host) = (Text::new([&decode(requested.path())]), runs(host(requested)).collect::<String>());
-    let shared: HashSet<_> = runs(title).filter(|run| !host.contains(run) && path.holds(run)).collect();
+    let path = percent_decode_str(requested.path()).decode_utf8_lossy();
+    let (path, host) = (runs(&path).collect::<HashSet<_>>(), runs(host(requested)).collect::<String>());
+    let shared: HashSet<_> = runs(title).filter(|run| !host.contains(run) && path.contains(run)).collect();
     let has_number = shared.iter().any(|run| run.contains(|c: char| c.is_ascii_digit()));
-    has_number || shared.iter().filter(|run| is_word(run)).count() > 1
-}
-
-fn decode(part: &str) -> String {
-    let texts = form_urlencoded::parse(part.as_bytes()).flat_map(|(name, value)| [name, value]);
-    texts.filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" ")
+    let is_word = |run: &&String| run.chars().count() >= 4 && run.chars().all(char::is_alphabetic);
+    has_number || shared.iter().filter(is_word).count() > 1
 }
 
 fn runs(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split(|c: char| !c.is_alphanumeric()).filter(|run| !run.is_empty()).map(str::to_lowercase)
-}
-
-fn is_word(run: &str) -> bool {
-    run.chars().count() >= 4 && run.chars().all(char::is_alphabetic)
-}
-
-/// Text to look words up in, in lower case, with a space before and after each word.
-struct Text(String);
-
-impl Text {
-    fn new<const N: usize>(texts: [&str; N]) -> Self {
-        let mut words = String::new();
-        let runs = texts.iter().flat_map(|text| text.split(|c: char| !c.is_alphanumeric()));
-        for run in runs.filter(|run| !run.is_empty()) {
-            words.push(' ');
-            words.extend(run.chars().flat_map(char::to_lowercase));
-        }
-        words.push(' ');
-        Self(words)
-    }
-
-    fn holds(&self, word: &str) -> bool {
-        self.0.contains(&format!(" {word} "))
-    }
-
-    /// Finds the plural of a singular and the other way round, but a code such as `b16` only as it is.
-    fn mentions(&self, word: &str) -> bool {
-        if word.contains(|c: char| c.is_ascii_digit()) {
-            return self.holds(word);
-        }
-        let length = word.chars().count().saturating_sub(2).max(4);
-        let stem: String = word.chars().take(length).collect();
-        self.0.contains(&format!(" {stem}"))
-    }
 }

@@ -21,10 +21,7 @@ htmlize = { version = "1.1", default-features = false, features = ["unescape"] }
 jiff = { version = "1.1", default-features = false, features = ["std"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 base64 = "0.23"
-rusqlite = { version = "0.44", features = ["bundled"] }
-hmac = "0.13.0"
 sha2 = "0.11"
-getrandom = "0.4"
 tempfile.workspace = true
 rustix = { version = "1", features = ["process"] }
 

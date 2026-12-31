@@ -5,7 +5,6 @@ use super::{
 };
 use crate::cookies::same_site;
 use base64::prelude::{BASE64_STANDARD, Engine as _};
-use katik_core::judge::{End, Silence};
 use reqwest::Method;
 use rustls::pki_types::CertificateDer;
 use std::{ffi::c_int, net::IpAddr, sync::mpsc, thread};
@@ -49,8 +48,8 @@ impl Chrome {
     pub async fn send(&self, request: &Request, addresses: &[IpAddr], until: Instant) -> Answer {
         let weight = priority(request.purpose).http2_weight;
         let transfer = Transfer::new(request, &headers(request), weight, addresses, &self.authorities_pem, until)
-            .map_err(NoResponse::Katik)?;
-        let stopped = || NoResponse::Katik("Katik's HTTP client stopped. Start a new session.".into());
+            .map_err(NoResponse::Nothing)?;
+        let stopped = || NoResponse::Nothing("Katik's HTTP client stopped. Start a new session.".into());
         let (answer, response) = oneshot::channel();
         // If the caller drops this future, `response` goes first. Then this wakes the thread, which stops the transfer.
         let waker = self.waker.clone();
@@ -89,31 +88,26 @@ fn outcome(transfer: Transfer, code: c_int) -> Answer {
     let was_reset = transfer.was_reset();
     let Incoming { status, headers, headers_complete, http1, body, too_long, .. } = transfer.take();
     if too_long {
-        return Err(NoResponse::too_long());
+        return Err(NoResponse::TooLong);
     }
     if headers_complete {
-        let end = match code {
-            curl::OK => End::Complete,
-            // Many servers end the connection without the farewell that TLS asks for, and browsers accept that.
-            curl::RECEIVE if http1 && is_open_ended(&headers) && !was_reset => End::Complete,
-            curl::TIMED_OUT => End::Late,
-            _ => End::Cut,
-        };
-        return Ok(Response { status, headers, body, end });
+        // Many servers end the connection without the farewell that TLS asks for, and browsers accept that.
+        let lacks_farewell = code == curl::RECEIVE && http1 && is_open_ended(&headers) && !was_reset;
+        return Ok(Response { status, headers, body, is_whole: code == curl::OK || lacks_farewell });
     }
-    Err(NoResponse::Site(match code {
-        curl::COULDNT_CONNECT if !was_reset => Silence::Unreachable("The site didn't accept a connection.".into()),
-        curl::TIMED_OUT => Silence::Timeout,
-        curl::CERTIFICATE => return Err(NoResponse::bad_certificate()),
+    Err(match code {
+        curl::COULDNT_CONNECT if !was_reset => NoResponse::unconnected(),
+        curl::TIMED_OUT => NoResponse::late(),
+        curl::CERTIFICATE => NoResponse::bad_certificate(),
         curl::COULDNT_CONNECT
         | curl::TLS_CONNECT
         | curl::GOT_NOTHING
         | curl::SEND
         | curl::RECEIVE
         | curl::HTTP2
-        | curl::HTTP2_STREAM => Silence::Cut,
-        _ => return Err(NoResponse::Katik(format!("Katik's HTTP client failed (code {code})."))),
-    }))
+        | curl::HTTP2_STREAM => NoResponse::closed(),
+        _ => NoResponse::Nothing(format!("Katik's HTTP client failed (code {code}).")),
+    })
 }
 
 /// The orders in which Chrome sends its headers. Each request has some of them.

@@ -1,13 +1,11 @@
 use crate::{
-    args::{Address, Sites, names_page},
+    args::{Address, Sites},
     listing::Remote,
     matching,
 };
 use jiff::ToSpan;
 pub use jiff::civil::Date;
-use percent_encoding::percent_decode_str;
 use std::{collections::HashMap, fmt};
-use url::Url;
 
 /// When a page was published or updated, give or take some days.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -26,13 +24,13 @@ pub struct Hit {
     pub excerpts: Vec<Remote>,
 }
 
-/// One list of what both providers found, each page once. Hits alternate, starting with the first list. A hit outside
+/// One list of what both providers found, each URL once. Hits alternate, starting with the first list. A hit outside
 /// `sites` or known to be older than `oldest` is left out. With `oldest`, hits without a date come last.
 pub fn merge(first: Vec<Hit>, second: Vec<Hit>, sites: &Sites, oldest: Option<Date>) -> Vec<Hit> {
     let mut hits: Vec<Hit> = Vec::new();
-    let mut known: HashMap<String, usize> = HashMap::new();
+    let mut known: HashMap<Address, usize> = HashMap::new();
     for hit in alternate(first, second).filter(|hit| allows(sites, &hit.address)) {
-        let at = *known.entry(page_key(hit.address.url())).or_insert(hits.len());
+        let at = *known.entry(hit.address.clone()).or_insert(hits.len());
         match hits.get_mut(at) {
             Some(same) => same.absorb(hit),
             None => hits.push(hit),
@@ -98,24 +96,6 @@ fn allows(sites: &Sites, address: &Address) -> bool {
         Sites::Only(only) => only.iter().any(within),
         Sites::Except(except) => !except.iter().any(within),
     }
-}
-
-fn page_key(url: &Url) -> String {
-    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
-    let host = host.strip_prefix("www.").unwrap_or(host);
-    let path = percent_decode_str(url.path()).decode_utf8_lossy();
-    let path = path.trim_end_matches('/');
-    let path = path.strip_suffix(".html").unwrap_or(path);
-    let path = path.strip_suffix("/index").unwrap_or(path);
-    // LinkedIn adds `trk`, AMP pages add `amp_ga`, and Medium adds `source=post_page-…`.
-    let tracking = |name: &str, value: &str| {
-        name.starts_with("utm_")
-            || ["gclid", "fbclid", "msclkid", "srsltid", "mc_cid", "mc_eid", "trk", "amp_ga"].contains(&name)
-            || name == "source" && value.starts_with("post_page-")
-    };
-    let query: Vec<_> = url.query_pairs().filter(|(name, value)| !tracking(name, value)).collect();
-    let page = url.fragment().filter(|fragment| names_page(fragment));
-    format!("{host} {:?} {path} {query:?} {page:?}", url.port())
 }
 
 fn distinct(excerpts: Vec<Remote>) -> Vec<Remote> {
@@ -209,26 +189,14 @@ mod tests {
     }
 
     #[test]
-    fn a_page_both_found_keeps_what_each_knows() {
+    fn a_url_both_found_keeps_what_each_knows() {
         let about = When { day: day("2023-12-26"), margin: 22 };
         let first = vec![
             hit("https://blog.example/a/", "Announcing async", &[about], &["`async fn` is stable.", "Only here."]),
-            hit(
-                "https://blog.example/a/index.html",
-                "Announcing async",
-                &[about],
-                &["`async fn` is stable.", "Only here."],
-            ),
             hit("https://store.example/rust", "Rust", &[When { day: day("2018-02-06"), margin: 22 }], &["A game"]),
         ];
         let second = vec![
-            hit(
-                "http://www.blog.example/a.html/?utm_source=x#top",
-                "Redirect",
-                &[exact("2023-12-21")],
-                &["Now async FN is stable. Really."],
-            ),
-            hit("https://store.example/rust#/reviews", "Reviews", &[], &[]),
+            hit("https://blog.example/a/", "Redirect", &[exact("2023-12-21")], &["Now async FN is stable. Really."]),
             hit("https://store.example/rust", "Rust", &[exact("2026-12-25")], &["-50%", "50%"]),
         ];
         let hits = merge(first, second, &Sites::All, None);
@@ -253,7 +221,6 @@ mod tests {
                     "2023-12-21".into(),
                     vec!["Now async FN is stable. Really.", "Only here."]
                 ),
-                ("https://store.example/rust#/reviews", "Reviews", String::new(), vec![]),
                 ("https://store.example/rust", "Rust", "about 2018-02-06, 2026-12-25".into(), vec!["A game", "-50%"]),
             ]
         );
@@ -285,40 +252,17 @@ mod tests {
         }
     }
 
-    const PAGES: [(&str, &[&str]); 5] = [
-        (
-            "example.org",
-            &[
-                "https://example.org/a",
-                "http://www.example.org/a/",
-                "https://example.org/%61?fbclid=1#top",
-                "https://example.org./a?source=post_page-----9db8#page=2",
-            ],
-        ),
-        (
-            "example.org",
-            &[
-                "https://example.org/a?b=1",
-                "https://www.example.org/a/?b=1&utm_medium=y",
-                "https://example.org/a?trk=public_post&b=1&amp_ga=1.5",
-            ],
-        ),
-        (
-            "docs.example.org",
-            &[
-                "https://docs.example.org/a",
-                "https://docs.example.org/a/index.html#x",
-                "https://docs.example.org/a.html",
-            ],
-        ),
-        ("notexample.org", &["https://notexample.org/#/a", "https://notexample.org#/a"]),
-        ("example.org.evil.test", &["https://example.org.evil.test/", "https://example.org.evil.test?gclid=z"]),
+    const PAGES: [&str; 5] = [
+        "https://example.org/a",
+        "https://www.example.org/a?b=1",
+        "https://docs.example.org/a#x",
+        "https://notexample.org/#/a",
+        "https://example.org.evil.test/",
     ];
 
     #[derive(Clone, Copy, Debug)]
     struct Found {
         page: usize,
-        spelling: usize,
         age: Option<Age>,
     }
 
@@ -332,8 +276,7 @@ mod tests {
 
     fn found() -> impl Strategy<Value = Vec<Found>> {
         let age = (0..90i32, select(vec![0, 5, WIDEST_MARGIN])).prop_map(|(days, margin)| Age { days, margin });
-        let found = (0..PAGES.len(), 0..4usize, option::of(age));
-        prop::collection::vec(found.prop_map(|(page, spelling, age)| Found { page, spelling, age }), 0..12)
+        prop::collection::vec((0..PAGES.len(), option::of(age)).prop_map(|(page, age)| Found { page, age }), 0..12)
     }
 
     proptest! {
@@ -349,10 +292,9 @@ mod tests {
         ) {
             let today = day("2026-12-30");
             let [first, second] = lists.clone().map(|list| {
-                list.iter().enumerate().map(|(at, Found { page, spelling, age })| {
+                list.iter().enumerate().map(|(at, Found { page, age })| {
                     let dates: Vec<_> = age.iter().map(|age| When { day: today.saturating_sub(age.days.days()), margin: age.margin }).collect();
-                    let (_, spellings) = PAGES[*page];
-                    hit(spellings[spelling % spellings.len()], "title", &dates, &[&format!("p{page} n{at} m{}", dates.len())])
+                    hit(PAGES[*page], "title", &dates, &[&format!("p{page} n{at} m{}", dates.len())])
                 }).collect::<Vec<_>>()
             });
             let merged = merge(first, second, &sites, limit.map(|limit| today.saturating_sub(limit.days())));
@@ -395,8 +337,6 @@ mod tests {
     }
 
     fn page_of(hit: &Hit) -> usize {
-        let address = hit.address.url().as_str();
-        let same = |spelling: &&str| Address::parse(spelling).is_ok_and(|parsed| parsed.url().as_str() == address);
-        PAGES.iter().position(|(_, spellings)| spellings.iter().any(same)).expect("a known page")
+        PAGES.iter().position(|page| hit.address.url().as_str() == *page).expect("a known page")
     }
 }

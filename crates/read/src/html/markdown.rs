@@ -4,7 +4,6 @@ mod menus;
 mod outline;
 mod page;
 mod reader;
-mod sentences;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -48,7 +47,7 @@ impl Html {
         let mut page = Page::default();
         page.add(&outline, 0..outline.nodes.len(), &menus);
 
-        let article = self.data().article;
+        let article = self.article();
         if !article.is_empty() {
             // GitHub has the Markdown of an issue there, with its pictures as HTML.
             let is_html = article.contains("</p>") || article.contains("<img ");

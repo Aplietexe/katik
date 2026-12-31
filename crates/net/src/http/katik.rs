@@ -1,6 +1,6 @@
 use super::{MAX_BODY, NoResponse, Request, Response, header, is_open_ended, names::Names};
 use crate::policy::is_public;
-use katik_core::judge::{End, Headers, Silence};
+use katik_core::judge::Headers;
 use reqwest::{
     Certificate, Client, Method,
     dns::{Name, Resolve, Resolving},
@@ -54,7 +54,7 @@ impl Katik {
                 (answer, _) => answer,
             }
         };
-        let answer = timeout_at(until, answer).await.map_err(|_| NoResponse::Site(Silence::Timeout))?;
+        let answer = timeout_at(until, answer).await.map_err(|_| NoResponse::late())?;
         let mut answer = answer.map_err(|error| no_response(&error))?;
 
         let status = answer.status().as_u16();
@@ -62,38 +62,38 @@ impl Katik {
             Headers(answer.headers().iter().map(|(name, value)| header(name.as_ref(), value.as_bytes())).collect());
         let open_ended = is_open_ended(&headers);
         let mut body = Vec::new();
-        let end = loop {
+        let is_whole = loop {
             match timeout_at(until, answer.chunk()).await {
-                Err(_) => break End::Late,
+                Err(_) => break false,
                 // As in the other client, an end without a farewell counts as the end.
-                Ok(Err(error)) if open_ended && broken(&error, &[io::ErrorKind::UnexpectedEof]) => break End::Complete,
-                Ok(Err(_)) => break End::Cut,
-                Ok(Ok(None)) => break End::Complete,
-                Ok(Ok(Some(chunk))) if body.len() + chunk.len() > MAX_BODY => return Err(NoResponse::too_long()),
+                Ok(Err(error)) if open_ended && broken(&error, &[io::ErrorKind::UnexpectedEof]) => break true,
+                Ok(Err(_)) => break false,
+                Ok(Ok(None)) => break true,
+                Ok(Ok(Some(chunk))) if body.len() + chunk.len() > MAX_BODY => return Err(NoResponse::TooLong),
                 Ok(Ok(Some(chunk))) => {
                     request.goes_on.fetch_or(!body.is_empty(), Ordering::Relaxed);
                     body.extend_from_slice(&chunk);
                 }
             }
         };
-        Ok(Response { status, headers, body, end })
+        Ok(Response { status, headers, body, is_whole })
     }
 }
 
 fn no_response(error: &reqwest::Error) -> NoResponse {
     if error.is_builder() {
-        return NoResponse::Katik("The method or a header of the request isn't valid.".into());
+        return NoResponse::Nothing("The method or a header of the request isn't valid.".into());
     }
     if causes(error).any(|cause| matches!(cause.downcast_ref(), Some(rustls::Error::InvalidCertificate(_)))) {
         return NoResponse::bad_certificate();
     }
     let closed = [io::ErrorKind::ConnectionReset, io::ErrorKind::UnexpectedEof, io::ErrorKind::BrokenPipe];
     let in_handshake = causes(error).any(|cause| cause.is::<rustls::Error>());
-    NoResponse::Site(if error.is_connect() && !in_handshake && !broken(error, &closed) {
-        Silence::Unreachable("The site didn't accept a connection.".into())
+    if error.is_connect() && !in_handshake && !broken(error, &closed) {
+        NoResponse::unconnected()
     } else {
-        Silence::Cut
-    })
+        NoResponse::closed()
+    }
 }
 
 fn broken(error: &reqwest::Error, how: &[io::ErrorKind]) -> bool {

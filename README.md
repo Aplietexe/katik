@@ -6,7 +6,7 @@ Katik is a local MCP server that helps coding agents search the public web and r
 - `web_open` opens web pages, PDF files, images and other documents. When a site refuses a plain request, Katik tries again under another identity or in a browser.
 - `web_find` finds passages in pages by their words, or by a question that an OpenAI model answers with line numbers.
 
-If a site turns Katik away, the agent learns why, so that it doesn't mistake a bot check or a refusal for the page. The [requirements](requirements.md) describe everything Katik does, and the [assumptions](assumptions.md) say what it doesn't handle.
+Agents get what the site sent. If the site turned Katik away, they get that page marked as `Blocked`. The [requirements](requirements.md) describe everything Katik does, and the [assumptions](assumptions.md) say what it doesn't handle.
 
 ## Install
 
@@ -49,11 +49,7 @@ To update, pull the repository and repeat the two install commands. Open session
 | `~/.config/katik/keys.env` | Your API keys |
 | `/tmp/katik-UID` | Pages and searches of open sessions, deleted when each session ends |
 
-Only your user can read these files. The notes hold keyed hashes in place of addresses, so they don't show which sites you visited. There is an exception for pages that Katik may have judged wrongly. It keeps their URLs for 30 days and deletes them the next time it runs. You can list them.
-
-```sh
-sqlite3 ~/.local/share/katik/notes.db 'SELECT url, why FROM suspects'
-```
+Only your user can read these files. The notes name each site by a hash, so the folder doesn't list the sites you visited, and Katik deletes them after 30 days.
 
 Searches go to OpenAI and Brave. Katik sends the text of a page to OpenAI only when an agent asks `web_find` a question about it. The agent itself sends what it reads to its own model.
 

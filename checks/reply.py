@@ -8,12 +8,7 @@ REFERENCE = r"[ps]\d+-[a-z0-9]{4}"
 PLACE = rf"{REFERENCE}(?::[Lpr]\d+)?"
 NUMBERS = r"\d+(?:(?: to |-)\d+)?(?:, \d+(?:(?: to |-)\d+)?)*(?: and \d+(?:(?: to |-)\d+)?)?"
 NOTES = (
-    r"The site marks this page as paid\. Some of it may be missing\.",
     r"Menus are at the end\.",
-    r"This is only one (?:tab|sheet)\. All of them are at docs\.google\.com/[\w/?=]+\.",
-    r"Google doesn't offer this sheet as a file\. The list of all sheets is at docs\.google\.com/[\w/]+\.",
-    r"The slides with their pictures are at docs\.google\.com/[\w/]+\.",
-    r"This is only the diff\. The commit messages are at api\.github\.com/[\w/]+, under [\w/.]+, [\w/]+ or [\w/.]+\.",
     rf"Pages? {NUMBERS} ha(?:s|ve) little text\. Open {PLACE} with format image to see (?:one|it)\.",
     r"Page \d+(?: of \d+)?\.",
     r"There is no text\.",
@@ -23,8 +18,7 @@ NOTES = (
     r"This isn't valid JSON, so here it is as sent\.",
     r"This file has no text to search\.",
     r"The download didn't finish, so the text stops there\.",
-    r"Scripts may have changed this page in the browser\.(?: auto shows the result\.)?",
-    r"Only the part that arrived was searched\.",
+    r"Scripts may have changed this page in the browser\. auto shows the result\.",
     r"This PDF needs a password\.",
     r"[\w .+/-]+, [\d,]+ bytes\.",
     r"[A-Za-z]+ image, \d+ x \d+(?:, shown at \d+ x \d+)?\.",
@@ -53,6 +47,7 @@ class Passage:
 class Entry:
     item: tuple[int, int] = (1, 1)
     incomplete: bool = False
+    blocked: bool = False
     reference: str = ""
     heading: list[str] = field(default_factory=list)
     status: int = 200
@@ -62,14 +57,13 @@ class Entry:
     next: str = ""
     next_format: str = ""
     saved: Path | None = None
-    rendered: Path | None = None
     lines: dict[int, str] = field(default_factory=dict)
     own_lines: dict[int, str] = field(default_factory=dict)
     left_out: dict[int, int] = field(default_factory=dict)
-    failure: dict[str, str] = field(default_factory=dict)
-    quote: list[str] = field(default_factory=list)
-    blocked: str = ""
     error: str = ""
+    """In Katik's words."""
+    error_about: list[str] = field(default_factory=list)
+    """The address that an error is about, or what a provider said."""
     provider_errors: dict[str, tuple[str, list[str]]] = field(default_factory=dict)
     hits: list[Hit] = field(default_factory=list)
     counts: dict[int, int] = field(default_factory=dict)
@@ -128,8 +122,7 @@ def read(text: str) -> Entry:
         entry.item = int(found[1]), int(found[2])
     if found := lines.take_own_line("Error: (.+)"):
         entry.error = found[1]
-    elif found := lines.take_own_line(r"(Blocked: Katik connects only to public addresses\.)"):
-        entry.blocked = "\n".join(lines.take_marked_lines())
+        entry.error_about = lines.take_marked_lines()
     else:
         _page_or_search(lines, entry)
     if lines.rest:
@@ -140,6 +133,7 @@ def read(text: str) -> Entry:
 
 def _page_or_search(lines: _Lines, entry: Entry) -> None:
     entry.incomplete = bool(lines.take_own_line("Incomplete"))
+    entry.blocked = bool(lines.take_own_line("Blocked"))
     if found := lines.take_own_line(f"({REFERENCE})"):
         entry.reference = found[1]
     if entry.reference.startswith("s") or lines.rest[-1].startswith(("No results.", "OpenAI failed", "Brave failed")):
@@ -148,7 +142,6 @@ def _page_or_search(lines: _Lines, entry: Entry) -> None:
     entry.heading = lines.take_marked_lines()
     if lines.take_own_line(r"The title has \d+ more characters\."):
         entry.heading += lines.take_marked_lines()
-    _failure(lines, entry)
     if found := lines.take_own_line(r"Status (\d{3})"):
         entry.status = int(found[1])
     if found := lines.take_own_line(r"Fetched (.+) ago\. Open it with refresh to fetch it again\."):
@@ -156,7 +149,6 @@ def _page_or_search(lines: _Lines, entry: Entry) -> None:
     _notes(lines, entry)
     _range(lines, entry)
     _saved(lines, entry)
-    _notes(lines, entry)
     _model(lines, entry)
     _passages(lines, entry)
     _numbered(lines, entry)
@@ -175,26 +167,8 @@ def _range(lines: _Lines, entry: Entry, what: str = "Lines") -> None:
 
 
 def _saved(lines: _Lines, entry: Entry) -> None:
-    if found := lines.take_own_line(r"Rendered (/.+)"):
-        entry.rendered = Path(found[1])
     if found := lines.take_own_line(r"Saved ((?:/|\\\\).+)"):
         entry.saved = Path(found[1])
-
-
-def _failure(lines: _Lines, entry: Entry) -> None:
-    if not (found := lines.take_own_line("reason: (blocked|cut|timeout|empty|unreachable|katik)")):
-        return
-    entry.failure["reason"] = found[1]
-    if found := lines.take_own_line(r"evidence: (.+?)(?: \((connection|headers|redirect|document|rendered page)\))?"):
-        entry.failure["evidence"] = found[1]
-        entry.failure["stage"] = found[2] or ""
-        entry.quote = lines.take_marked_lines()
-    for name, value in (("by", ".+"), ("tier", "[12]"), ("status", r"\d{3}")):
-        if found := lines.take_own_line(f"{name}: ({value})"):
-            entry.failure[name] = found[1]
-    for name in ("final_url", "retry_after"):
-        if lines.take_own_line(f"{name}:"):
-            entry.failure[name] = "\n".join(lines.take_marked_lines())
 
 
 def _numbered(lines: _Lines, entry: Entry) -> None:
@@ -234,13 +208,13 @@ def _model(lines: _Lines, entry: Entry) -> None:
         entry.selected = 0, int(found[1])
     elif found := lines.take_own_line(r"The model didn't answer: (.+)"):
         entry.model_error = found[1]
-        entry.quote = lines.take_marked_lines()
+        entry.error_about = lines.take_marked_lines()
     if found := lines.take_own_line(rf"Lines? ({NUMBERS}) didn't fit in the model's input\."):
         entry.not_sent = found[1]
 
 
 def _passages(lines: _Lines, entry: Entry) -> None:
-    count = r"Pattern \d+: \d+ match(?:es)?(?:, but \d+ without marks)?\.(?: Only the first is shown\.)?"
+    count = r"Pattern \d+: \d+ match(?:es)?\."
     if found := lines.take_own_line(rf"{count}(?: {count})*"):
         entry.counts = {int(n): int(total) for n, total in re.findall(r"Pattern (\d+): (\d+)", found[0])}
     if found := lines.take_own_line(r"Showing (\d+) of (\d+) passages\."):

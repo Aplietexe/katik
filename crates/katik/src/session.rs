@@ -1,10 +1,8 @@
 use crate::{
-    exports::github_line,
-    lock,
+    github, lock,
     mcp::{DELIVERY_TIME, OPEN_TIME},
-    reading::GITHUB_FILES,
-    saved::{Original, Saved, explain},
-    visit::{self, Visitor},
+    saved::{Original, Saved},
+    visit::Visitor,
 };
 use futures_util::{
     FutureExt,
@@ -12,11 +10,10 @@ use futures_util::{
 };
 use katik_core::{
     args::{Address, Source},
-    library::{Answer, Library},
+    library::{Answer, Ending, Library},
     listing::Listing,
     reference::{CopyId, Kind, Place},
     reply::Reply,
-    verdict::{Failure, Stage},
 };
 use std::{
     collections::HashMap,
@@ -75,7 +72,7 @@ impl Session {
     }
 
     /// Opens a URL or reference. Shares a download that another caller already started. The error is a complete reply
-    /// for this source: a failed visit that saved nothing, a blocked destination or a mistake in the reference.
+    /// for this source: a visit that brought nothing, a private destination or a mistake in the reference.
     /// Dropping the future stops work that nobody else needs.
     pub async fn open(&self, source: &Source, refresh: bool, until: Instant) -> Result<Opened, Reply> {
         let reference = match source {
@@ -104,18 +101,14 @@ impl Session {
     }
 
     async fn open_address(&self, address: &Address, refresh: bool, until: Instant) -> Result<Opened, Reply> {
-        let (file, line) = github_line(address.url()).unzip();
+        let (file, line) = github::line(address.url()).unzip();
         let (download, reused) = self.download(file.as_ref().unwrap_or(address.url()), refresh);
-        let failed = |failure| Err(explain(&failure, None, None, None));
         let saved = match tokio::time::timeout_at(until, download).await {
             Ok(Some(visited)) => visited?,
-            Ok(None) => return failed(Failure::Katik("An unexpected error stopped this visit.".into())),
-            Err(_) => {
-                let problem = "Time ran out while Katik was reading the response.";
-                return failed(visit::timeout(Stage::Document, problem));
-            }
+            Ok(None) => return Err(mistake("An unexpected error stopped this visit.")),
+            Err(_) => return Err(mistake("Time ran out while Katik was reading the response.")),
         };
-        let is_file = |original: &Original| original.final_url.host_str() == Some(GITHUB_FILES);
+        let is_file = |original: &Original| original.final_url.host_str() == Some(github::FILES);
         let file_line = line.filter(|_| saved.original.as_ref().is_some_and(is_file));
         Ok(Opened { saved, place: Place::Start, file_line, reused })
     }
@@ -151,7 +144,14 @@ impl Session {
             let mut shelf = lock(&shelf);
             shelf.downloads.remove(&copy);
             match &visited {
-                Ok(saved) => shelf.library.finish(copy, saved.ending(), saved.clone(), started.elapsed()),
+                Ok(saved) => {
+                    let ending = match (saved.is_incomplete, saved.is_block) {
+                        (true, _) => Ending::Incomplete,
+                        (false, true) => Ending::Blocked,
+                        (false, false) => Ending::Complete,
+                    };
+                    shelf.library.finish(copy, ending, saved.clone(), started.elapsed());
+                }
                 Err(_) => shelf.library.abandon(copy),
             }
             visited
@@ -168,11 +168,10 @@ impl Session {
             copy,
             title: None,
             original: None,
-            failure: None,
-            rendered: None,
+            is_block: false,
+            is_incomplete: false,
             text: Ok(listing),
             notes: Vec::new(),
-            auto_notes: Vec::new(),
             fetched: Instant::now(),
             auto_file: file.map_err(|e| format!("Katik couldn't save the search: {e}."))?,
             results,

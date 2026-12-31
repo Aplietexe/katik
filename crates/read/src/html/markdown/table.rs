@@ -1,11 +1,9 @@
 use super::inline;
 use super::outline::{Kind, Outline};
-use dom_query::NodeId;
 
 const LONGEST_VALUE: usize = 1500;
 
 struct Row {
-    group: Option<NodeId>,
     header: bool,
     cells: Vec<Cell>,
 }
@@ -23,12 +21,12 @@ fn rows_and_captions(outline: &Outline, table: usize) -> impl Iterator<Item = us
 
 fn rows(outline: &Outline, table: usize) -> impl Iterator<Item = Row> {
     rows_and_captions(outline, table).filter_map(|row| {
-        let Kind::Row { group, header } = outline.nodes[row].kind else { return None };
+        let Kind::Row { header } = outline.nodes[row].kind else { return None };
         let cells = outline.outermost(row, |kind| matches!(kind, Kind::Cell { .. })).filter_map(|node| {
             let Kind::Cell { header, columns, rows } = outline.nodes[node].kind else { return None };
             Some(Cell { node, header, columns, rows })
         });
-        Some(Row { group, header, cells: cells.collect() })
+        Some(Row { header, cells: cells.collect() })
     })
 }
 
@@ -53,9 +51,6 @@ pub fn is_data(outline: &Outline, node: usize) -> bool {
 
 pub fn titles_and_rows(outline: &Outline, table: usize) -> [Vec<String>; 2] {
     let rows: Vec<Row> = rows(outline, table).collect();
-    let width = |row: &Row| row.cells.iter().map(|cell| cell.columns).sum();
-    let widest = rows.iter().filter(|row| row.cells.len() > 1).map(width).max().unwrap_or(1);
-
     let mut cells: Vec<(usize, String)> = Vec::new();
     let mut grid: Vec<Vec<Option<usize>>> = vec![Vec::new(); rows.len()];
     let mut starts_text: Vec<bool> = Vec::new();
@@ -65,10 +60,8 @@ pub fn titles_and_rows(outline: &Outline, table: usize) -> [Vec<String>; 2] {
             while grid[y].get(x).is_some_and(Option::is_some) {
                 x += 1;
             }
-            let end = x + cell.columns.min(widest);
-            // Merged cells don't reach into another group.
-            let high = rows[y..].iter().take(cell.rows).take_while(|below| below.group == row.group).count();
-            for line in &mut grid[y..y + high] {
+            let end = x + cell.columns;
+            for line in grid[y..].iter_mut().take(cell.rows) {
                 line.resize(line.len().max(end), None);
                 for slot in &mut line[x..end] {
                     slot.get_or_insert(cells.len());

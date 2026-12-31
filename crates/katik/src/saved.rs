@@ -1,11 +1,9 @@
 use crate::{lock, paths::CallerPaths};
 use katik_core::{
     args::Address,
-    library::Ending,
     listing::{Listing, Remote},
     reference::{CopyId, Place, Reference, Session},
     reply::Reply,
-    verdict::{Failure, Reason, Stage},
 };
 use katik_read::kind::Type;
 use std::{
@@ -27,15 +25,13 @@ pub struct Saved {
     pub title: Option<Remote>,
     /// None for a search.
     pub original: Option<Original>,
-    pub failure: Option<Failure>,
-    /// The page that the browser judged, if the visit failed.
-    pub rendered: Option<PathBuf>,
+    /// Every attempt ended in a block.
+    pub is_block: bool,
+    pub is_incomplete: bool,
     /// The `auto` text, or in Katik's words why there's nothing to search.
     pub text: Result<Listing, String>,
-    /// What to know about the source in any format.
-    pub notes: Vec<String>,
     /// What to know about `text`.
-    pub auto_notes: Vec<String>,
+    pub notes: Vec<String>,
     pub fetched: Instant,
     pub auto_file: PathBuf,
     pub results: Vec<Address>,
@@ -51,8 +47,7 @@ pub struct Original {
     pub bytes: u64,
     pub kind: Type,
     pub content_type: Option<String>,
-    pub ended_early: bool,
-    pub tier: Tier,
+    pub is_whole: bool,
     pub ran_scripts: bool,
 }
 
@@ -60,8 +55,11 @@ const TITLE_CHARS: usize = 500;
 
 impl Saved {
     pub fn introduce(&self, reply: &mut Reply, reused: bool) {
-        if self.is_incomplete() {
+        if self.is_incomplete {
             reply.say("Incomplete");
+        }
+        if self.is_block {
+            reply.say("Blocked");
         }
         reply.say(self.at(Place::Start));
         if let Some(title) = &self.title {
@@ -73,17 +71,11 @@ impl Saved {
                 reply.say(format_args!("The title has {} more characters.", rest.chars().count()));
             }
         }
-        match (&self.original, &self.failure) {
-            (Some(original), Some(failure)) => {
-                reply.append(explain(failure, Some(original.tier), Some(original.status), Some(&original.final_url)));
+        if let Some(original) = &self.original {
+            reply.quote_flat(&Remote::new(original.final_url.as_str()));
+            if original.status != 200 {
+                reply.say(format_args!("Status {}", original.status));
             }
-            (Some(original), None) => {
-                reply.quote_flat(&Remote::new(original.final_url.as_str()));
-                if original.status != 200 {
-                    reply.say(format_args!("Status {}", original.status));
-                }
-            }
-            (None, _) => {}
         }
         if reused {
             reply.say(format_args!(
@@ -91,98 +83,14 @@ impl Saved {
                 age(self.fetched.elapsed())
             ));
         }
-        for note in &self.notes {
-            reply.say(note);
-        }
     }
 
     pub fn locate(&self, reply: &mut Reply, shown_file: &Path) {
-        if let Some(rendered) = &self.rendered {
-            reply.say(format_args!("Rendered {}", self.files.caller_paths.of(rendered)));
-        }
         reply.say(format_args!("Saved {}", self.files.caller_paths.of(shown_file)));
-    }
-
-    pub fn is_incomplete(&self) -> bool {
-        self.ending() == Ending::Partial && self.failure.is_none()
-    }
-
-    pub fn ending(&self) -> Ending {
-        match (&self.original, &self.failure) {
-            (Some(Original { ended_early: true, .. }), _)
-            | (_, Some(Failure::Katik(_) | Failure::Site { reason: Reason::Timeout | Reason::Cut, .. })) => {
-                Ending::Partial
-            }
-            (_, Some(_)) => Ending::Failed,
-            (_, None) => Ending::Readable,
-        }
     }
 
     pub fn at(&self, place: Place) -> Reference {
         Reference { session: self.session, copy: self.copy, place }
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum Tier {
-    Http = 1,
-    Browser = 2,
-}
-
-pub fn explain(failure: &Failure, tier: Option<Tier>, status: Option<u16>, final_url: Option<&Url>) -> Reply {
-    let mut reply = Reply::default();
-    match failure {
-        Failure::Site { reason, evidence, by, .. } => {
-            reply.say(format_args!("reason: {}", reason_word(*reason)));
-            reply.say(format_args!("evidence: {} ({})", evidence.finding, stage_word(evidence.stage)));
-            if let Some(quote) = &evidence.quote {
-                reply.quote(quote);
-            }
-            if let Some(by) = by {
-                reply.say(format_args!("by: {by}"));
-            }
-        }
-        Failure::Katik(problem) => {
-            reply.say("reason: katik");
-            reply.say(format_args!("evidence: {problem}"));
-        }
-    }
-    if let Some(tier) = tier {
-        reply.say(format_args!("tier: {}", tier as u8));
-    }
-    if let Some(status) = status {
-        reply.say(format_args!("status: {status}"));
-    }
-    let mut field = |name: &str, value: &Remote| {
-        reply.say(format_args!("{name}:"));
-        reply.quote_flat(value);
-    };
-    if let Some(final_url) = final_url {
-        field("final_url", &Remote::new(final_url.as_str()));
-    }
-    if let Failure::Site { retry_after: Some(retry_after), .. } = failure {
-        field("retry_after", retry_after);
-    }
-    reply
-}
-
-fn reason_word(reason: Reason) -> &'static str {
-    match reason {
-        Reason::Blocked => "blocked",
-        Reason::Cut => "cut",
-        Reason::Timeout => "timeout",
-        Reason::Empty => "empty",
-        Reason::Unreachable => "unreachable",
-    }
-}
-
-fn stage_word(stage: Stage) -> &'static str {
-    match stage {
-        Stage::Connection => "connection",
-        Stage::Headers => "headers",
-        Stage::Redirect => "redirect",
-        Stage::Document => "document",
-        Stage::Rendered => "rendered page",
     }
 }
 
@@ -262,7 +170,7 @@ impl Drop for Files {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use katik_core::{reference::Kind, verdict::Evidence};
+    use katik_core::reference::Kind;
 
     pub fn page(directory: &Path, number: u32) -> Saved {
         let copy = CopyId { kind: Kind::Page, number };
@@ -279,15 +187,13 @@ pub mod tests {
                 bytes: 8,
                 kind: Type { kind: katik_read::kind::Kind::Html, name: "HTML page", extension: "html".into() },
                 content_type: None,
-                ended_early: false,
-                tier: Tier::Http,
+                is_whole: true,
                 ran_scripts: false,
             }),
-            failure: None,
-            rendered: None,
+            is_block: false,
+            is_incomplete: false,
             text: Ok(Listing::site(&Remote::new("one\ntwo"))),
             notes: Vec::new(),
-            auto_notes: Vec::new(),
             fetched: Instant::now(),
             auto_file: file,
             results: Vec::new(),
@@ -307,45 +213,18 @@ pub mod tests {
         let directory = tempfile::tempdir().expect("a directory");
         let mut saved = page(directory.path(), 4);
         assert_eq!(told(&saved, false), "p4-k7qm\n|River survey\n|https://example.org/survey\nSaved DIR/p4.md\n");
-        saved.original = saved.original.map(|original| Original { status: 404, ended_early: true, ..original });
+        saved.original = saved.original.map(|original| Original { status: 404, ..original });
+        saved.is_incomplete = true;
         saved.fetched = Instant::now() - Duration::from_secs(299);
         assert_eq!(
             told(&saved, true),
             "Incomplete\np4-k7qm\n|River survey\n|https://example.org/survey\nStatus 404\n\
              Fetched 4 minutes ago. Open it with refresh to fetch it again.\nSaved DIR/p4.md\n"
         );
+        (saved.is_incomplete, saved.is_block) = (false, true);
         saved.title = Some(Remote::new(&"é".repeat(TITLE_CHARS + 7)));
-        assert!(
-            told(&saved, false)
-                .contains(&format!("\n|{}\nThe title has 7 more characters.\n", "é".repeat(TITLE_CHARS)))
-        );
-    }
-
-    #[test]
-    fn a_failed_visit_explains_itself() {
-        let directory = tempfile::tempdir().expect("a directory");
-        let mut saved = page(directory.path(), 5);
-        saved.original = saved.original.map(|original| Original { status: 403, tier: Tier::Browser, ..original });
-        saved.rendered = Some("/tmp/p5.rendered.html".into());
-        saved.failure = Some(Failure::Site {
-            reason: Reason::Blocked,
-            evidence: Evidence {
-                stage: Stage::Rendered,
-                finding: "The page asks to slow down.".into(),
-                quote: Some(Remote::new("Too many\ntier: 1")),
-            },
-            by: Some("Cloudflare"),
-            retry_after: Some(Remote::new("60\nstatus: 200")),
-        });
-        assert_eq!(
-            told(&saved, false),
-            "p5-k7qm\n|River survey\nreason: blocked\n\
-             evidence: The page asks to slow down. (rendered page)\n|Too many\n|tier: 1\nby: Cloudflare\ntier: 2\n\
-             status: 403\nfinal_url:\n|https://example.org/survey\nretry_after:\n|60 status: 200\n\
-             Rendered /tmp/p5.rendered.html\nSaved DIR/p5.md\n"
-        );
-        let unanswered = explain(&Failure::Katik("The browser stopped.".into()), None, None, None);
-        assert_eq!(unanswered.into_text(), "reason: katik\nevidence: The browser stopped.\n");
+        let start = format!("Blocked\np4-k7qm\n|{}\nThe title has 7 more characters.\n", "é".repeat(TITLE_CHARS));
+        assert!(told(&saved, false).starts_with(&start));
     }
 
     #[test]

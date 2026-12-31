@@ -29,6 +29,7 @@ OPENAI_KEY = "sk-openai-7f3b1c"
 BRAVE_KEY = "BSA-brave-91d2e4"
 SESSIONS = Path(f"/tmp/katik-{os.getuid()}")
 HUNG_AFTER_SECONDS = 60
+SCRIPTS_RAN = "Scripts may have changed this page in the browser. auto shows the result."
 
 _log = logging.getLogger("katik")
 
@@ -177,8 +178,7 @@ class Katik:
         return self.begin("web_find", sources=[source], question=question).entry()
 
     def ran_scripts(self, page: Entry) -> bool:
-        notes = self.open(page.reference, format="raw", max_lines=1).notes if page.reference else []
-        return any(note.startswith("Scripts may have changed this page in the browser.") for note in notes)
+        return SCRIPTS_RAN in self.open(page.reference, format="raw", max_lines=1).notes
 
     def leave(self, seconds: float = 5) -> None:
         assert self.process.stdin

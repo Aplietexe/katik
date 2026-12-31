@@ -1,5 +1,4 @@
 use super::table;
-use dom_query::NodeId;
 use html5ever::tendril::StrTendril;
 use std::collections::HashSet;
 
@@ -27,7 +26,7 @@ pub enum Kind {
     Definition,
     Table { layout: bool },
     Caption,
-    Row { group: Option<NodeId>, header: bool },
+    Row { header: bool },
     Cell { header: bool, columns: usize, rows: usize },
     Rule,
 }

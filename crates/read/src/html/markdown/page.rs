@@ -1,6 +1,6 @@
 use super::inline::{self, Inline};
 use super::outline::{Kind, MIN_RUNNING_CHARACTERS, Outline, Step, Walk};
-use super::{sentences, table};
+use super::table;
 use std::borrow::Cow;
 
 const DEEPEST_CONTEXT: usize = 16;
@@ -189,7 +189,8 @@ impl Page {
         self.joined_at = None;
         let ends_term = std::mem::take(&mut self.definition_may_join);
         if let Some(paragraph) = self.line.take() {
-            let mut lines: Vec<Cow<'_, str>> = sentences::lines(&paragraph).into_iter().map(Cow::Borrowed).collect();
+            let mut lines: Vec<Cow<'_, str>> =
+                paragraph.text.split('\n').map(str::trim).filter(|line| !line.is_empty()).map(Cow::Borrowed).collect();
             if let Some(link) = self.unwritten_link.take_if(|link| !link.on_heading) {
                 lines[0] = inline::link(&lines[0], &link.address).into();
             }

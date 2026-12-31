@@ -1,7 +1,6 @@
 use crate::{
     clients,
     keys::{self, Keys},
-    notes::Notes,
     paths::{self, Installed},
 };
 use std::{
@@ -28,7 +27,7 @@ pub fn run() -> ExitCode {
 }
 
 fn checks() -> Vec<Check> {
-    let mut checks = vec![installed(), browser(), poppler(), session_files(), notes()];
+    let mut checks = vec![installed(), browser(), poppler(), session_files()];
     checks.extend(provider_keys());
     checks.extend(clients());
     checks
@@ -81,10 +80,6 @@ fn session_files() -> Check {
         Ok(_) => Ok(format!("Session files go to {}.", directory.display())),
         Err(e) => Err(format!("Katik can't write to {}: {e}.", directory.display())),
     }
-}
-
-fn notes() -> Check {
-    Notes::open(&paths::data()?).map(|_| "The notes about what opened a site work.".into())
 }
 
 fn provider_keys() -> [Check; 2] {

@@ -12,4 +12,3 @@ pub mod reply;
 pub mod route;
 pub mod rows;
 pub mod selection;
-pub mod verdict;

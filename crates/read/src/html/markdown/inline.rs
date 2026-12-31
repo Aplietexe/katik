@@ -6,7 +6,6 @@ use std::ops::Range;
 #[derive(Default)]
 pub struct Paragraph {
     pub text: String,
-    pub unbreakable: Vec<Range<usize>>,
     pub characters_outside_links: usize,
 }
 
@@ -96,7 +95,8 @@ impl Inline {
     fn finished_markdown(&mut self, markdown: &str) {
         self.end_code();
         self.begin("");
-        self.push_unbreakable(markdown);
+        self.line.text.push_str(markdown);
+        self.just_closed = None;
         self.last_character = None;
     }
 
@@ -201,7 +201,6 @@ impl Inline {
     fn start_code(&mut self) {
         let end = self.line.text.len();
         if let Some(before) = self.ended_code.take().filter(|before| before.range.end == end) {
-            self.line.unbreakable.pop();
             self.line.text.replace_range(before.range.clone(), &before.text);
             self.code_start = Some(before.range.start);
             return;
@@ -258,9 +257,8 @@ impl Inline {
             Wrap::Link(address) => {
                 let text = self.line.text.split_off(text_start);
                 self.line.text.pop();
-                let start = self.line.text.len();
-                while self.line.unbreakable.pop_if(|range| range.start > start).is_some() {}
-                self.push_unbreakable(&link(&text, address));
+                self.line.text.push_str(&link(&text, address));
+                self.just_closed = None;
             }
         }
     }
@@ -268,16 +266,10 @@ impl Inline {
     fn end_code(&mut self) {
         if let Some(start) = self.code_start.take() {
             let text = self.line.text.split_off(start);
-            self.push_unbreakable(&code(&text));
+            self.line.text.push_str(&code(&text));
+            self.just_closed = None;
             self.ended_code = Some(EndedCode { range: start..self.line.text.len(), text });
         }
-    }
-
-    fn push_unbreakable(&mut self, markdown: &str) {
-        let start = self.line.text.len();
-        self.line.text.push_str(markdown);
-        self.line.unbreakable.push(start..self.line.text.len());
-        self.just_closed = None;
     }
 
     fn in_link(&self) -> bool {

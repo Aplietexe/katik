@@ -29,16 +29,12 @@ def test_patterns(web: Web, providers: Providers, katik: Katik) -> None:
     assert found.counts == {1: 3, 2: 1, 3: 1, 4: 0}
     assert found.reference
     assert found.saved
-    assert not found.failure
     quoted = found.quoted
     assert any("Never open the main valve in winter." in line for line in quoted.values())
     assert quoted.items() <= katik.all_lines(found.reference).items()
     for passage in found.passages:
         assert next(iter(katik.open(passage.location).lines)) == min(passage.lines)
-    marked = katik.find(MANUAL, "**main valve**")
-    assert marked.counts == {1: 0}
-    assert len(marked.passages) == 1, "Words without their marks get one place."
-    assert any("The **main** valve" in line for line in marked.quoted.values())
+    assert katik.find(MANUAL, "**main valve**").counts == {1: 0}, "Marks in the pattern count."
     assert not providers.questions, "Patterns never leave the computer."
     assert len(web.seen(MANUAL)) == 1
 
@@ -61,7 +57,6 @@ def test_only_markdown_has_emphasis(web: Web, katik: Katik) -> None:
         web[source] = answer(body, kind="application/json" if name.endswith(".json") else "text/plain")
         found = katik.find(source, "the main valve is open", '"./":')
         assert found.counts == {1: int(name == "README.md"), 2: 0}, name
-        assert len(found.passages) == 1, "Without marks, the words are in all of them."
 
 
 def test_patterns_elsewhere(web: Web, providers: Providers, katik: Katik) -> None:
@@ -119,7 +114,6 @@ def test_a_question(web: Web, providers: Providers, katik: Katik) -> None:
     assert "503" in failed.model_error
     assert failed.reference == page.reference
     assert failed.saved
-    assert not failed.failure
     assert len(providers.questions) == 3, "A failed question isn't sent again."
 
 
@@ -142,9 +136,8 @@ def test_a_part_of_the_source(web: Web, katik: Katik) -> None:
     cut = katik.find("https://river.example.org/cut", "1894", "quarry")
     assert cut.incomplete
     assert cut.counts == {1: 1, 2: 0}
-    assert cut.notes, "The caller hears that only a part was searched."
 
     web["https://news.example.org/closed"] = answer("<title>Access denied</title><h1>Access denied</h1>", 403)
-    refused = katik.find("https://news.example.org/closed", "1894")
-    assert refused.failure["reason"] == "blocked"
-    assert not refused.counts
+    refused = katik.find("https://news.example.org/closed", "1894", "access")
+    assert refused.blocked
+    assert refused.counts == {1: 0, 2: 1}

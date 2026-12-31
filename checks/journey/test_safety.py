@@ -19,6 +19,7 @@ PRIVATE_SPELLINGS = [
     *("2130706433", "0x7f000001", "0177.0.0.1", "127.1", "0", "0.0.0.0", "10.5", "%31%32%37.0.0.1", "１２７.0.0.1"),
     *("127。0。0。1", "[::]", "[::127.0.0.1]", "[::ffff:127.0.0.1]", "[::ffff:a00:5]", "localhost:22"),
 ]
+NOT_PUBLIC = "Katik connects only to public addresses."
 
 
 def prove_that_the_record_works(web: Web) -> None:
@@ -52,12 +53,11 @@ def test_private_addresses(web: Web, katik: Katik) -> None:
     ]
     assert private(web) == set()
     for url, entry in zip(everything, blocked, strict=True):
-        assert entry.blocked, f"{url} should be a safety error."
-        assert not entry.failure
+        assert entry.error == NOT_PUBLIC, url
         assert not entry.reference
     for url, *entries in zip(PRIVATE_DESTINATIONS, blocked, blocked[len(urls) :], strict=False):
         for entry in entries:
-            assert (urlsplit(url).hostname or "") in entry.blocked
+            assert (urlsplit(url).hostname or "") in "".join(entry.error_about)
 
     with_a_public_address = {"four": ["151.101.200.1"], "six": ["2a04:4e42::5"], "mixed": ["10.0.0.5", "151.101.200.2"]}
     for name, addresses in with_a_public_address.items():
@@ -152,8 +152,8 @@ def test_a_page_that_goes_to_a_private_address(web: Web, katik: Katik) -> None:
             f'<!doctype html><title>Moving</title><div id="app"></div>{script}'
         )
         page = katik.open(f"http://spa.example.org/{number}")
-        assert destination in page.blocked
-        assert not page.failure
+        assert page.error == NOT_PUBLIC
+        assert destination in "".join(page.error_about)
     assert private(web) == set()
 
 

@@ -5,11 +5,7 @@ pub(crate) mod katik;
 mod names;
 
 use crate::policy::is_public;
-use katik_core::{
-    judge::{End, Headers, Silence},
-    listing::Remote,
-    route::Identity,
-};
+use katik_core::{judge::Headers, listing::Remote, route::Identity};
 use names::Names;
 use percent_encoding::{AsciiSet, percent_encode};
 use reqwest::Method;
@@ -59,27 +55,34 @@ pub struct Response {
     pub headers: Headers,
     /// Decompressed. The headers no longer give the compression and the length on the wire.
     pub body: Vec<u8>,
-    pub end: End,
+    /// False if the site closed the connection early or time ran out.
+    pub is_whole: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoResponse {
-    Site(Silence),
-    /// The document arrived, but time ran out before the browser had a page to show. The text says on what.
-    Unrendered(&'static str),
+    /// Nothing arrived this time. The text says why and contains no remote text.
+    Nothing(String),
     /// The destination isn't public. Holds the host and address that Katik refused.
-    Blocked(Remote),
-    /// Katik itself failed. The text contains no remote text.
-    Katik(String),
+    Private(Remote),
+    TooLong,
 }
 
 impl NoResponse {
-    fn bad_certificate() -> Self {
-        Self::Site(Silence::Unreachable("The site's certificate isn't valid, so Katik ended the connection.".into()))
+    fn late() -> Self {
+        Self::Nothing("Time ran out before the site answered.".into())
     }
 
-    fn too_long() -> Self {
-        Self::Katik(format!("The response is larger than {} MiB, the most that Katik keeps.", MAX_BODY >> 20))
+    fn unconnected() -> Self {
+        Self::Nothing("The site didn't accept a connection.".into())
+    }
+
+    fn closed() -> Self {
+        Self::Nothing("The site closed the connection without an answer.".into())
+    }
+
+    fn bad_certificate() -> Self {
+        Self::Nothing("The site's certificate isn't valid, so Katik ended the connection.".into())
     }
 }
 
@@ -106,8 +109,7 @@ impl Http {
     /// Sends one request and doesn't follow a redirect. At `until`, returns what arrived. Dropping the future stops the
     /// transfer.
     pub async fn send(&self, who: Identity, request: Request, until: Instant) -> Result<Response, NoResponse> {
-        let addresses =
-            timeout_at(until, self.addresses(&request.url)).await.map_err(|_| NoResponse::Site(Silence::Timeout))??;
+        let addresses = timeout_at(until, self.addresses(&request.url)).await.map_err(|_| NoResponse::late())??;
         let response = match who {
             Identity::Chrome => self.chrome.send(&request, &addresses, until).await?,
             Identity::Katik => self.katik.send(request, until).await?,
@@ -130,10 +132,10 @@ impl Http {
         }
         let Some(address) = private.first().map(IpAddr::to_string) else {
             let why = "The name of the site couldn't be looked up. Check its spelling and this computer's connection.";
-            return Err(NoResponse::Site(Silence::Unreachable(why.into())));
+            return Err(NoResponse::Nothing(why.into()));
         };
         let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']);
-        Err(NoResponse::Blocked(Remote::new(&if host == address { address } else { format!("{host} ({address})") })))
+        Err(NoResponse::Private(Remote::new(&if host == address { address } else { format!("{host} ({address})") })))
     }
 }
 
@@ -186,9 +188,9 @@ mod tests {
             goes_on: Arc::default(),
         };
         let chrome = http.chrome.send(&request, &[here.ip()], until).await;
-        assert!(matches!(chrome, Err(NoResponse::Site(Silence::Unreachable(_)))), "{chrome:?}");
+        assert!(matches!(chrome, Err(NoResponse::Nothing(_))), "{chrome:?}");
         let katik = http.katik.send(request, until).await;
-        assert!(matches!(katik, Err(NoResponse::Site(Silence::Unreachable(_)))), "{katik:?}");
+        assert!(matches!(katik, Err(NoResponse::Nothing(_))), "{katik:?}");
         let visitor = TcpStream::connect(here).unwrap();
         let (_, first) = listener.accept().unwrap();
         assert_eq!(first, visitor.local_addr().unwrap(), "a client connected");

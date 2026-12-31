@@ -3,7 +3,6 @@ use super::{inline, math, values};
 use crate::html::{class_hides, declares};
 use dom_query::{Element, NodeData, NodeRef};
 use html5ever::tendril::StrTendril;
-use katik_core::args::names_page;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use url::{Position, Url};
@@ -63,17 +62,13 @@ enum Target {
     Unopenable,
 }
 
-struct Numbers {
-    next: i64,
-    step: i64,
-}
-
 struct Reader<'a> {
     address: &'a Url,
     base: &'a Url,
     nodes: Vec<Node>,
     steps: Vec<Step<'a>>,
-    lists: Vec<Option<Numbers>>,
+    /// The next number of each open list, if it has numbers.
+    lists: Vec<Option<i64>>,
     explained: HashSet<StrTendril>,
     controlled: HashSet<String>,
 }
@@ -205,18 +200,14 @@ impl<'a> Reader<'a> {
             "caption" => Kind::Caption,
             "tr" => {
                 let group = node.parent();
-                Kind::Row {
-                    group: group.map(|group| group.id),
-                    header: group.is_some_and(|group| group.has_name("thead")),
-                }
+                Kind::Row { header: group.is_some_and(|group| group.has_name("thead")) }
             }
             "td" | "th" => {
                 let span = |name: &str| attribute(name).and_then(|value| value.trim().parse().ok()).unwrap_or(1);
-                let to_the_end = |rows: usize| if rows == 0 { usize::MAX } else { rows };
                 Kind::Cell {
                     header: name == "th",
                     columns: span("colspan").clamp(1, MOST_COLUMNS_IN_A_CELL),
-                    rows: to_the_end(span("rowspan")),
+                    rows: span("rowspan").max(1),
                 }
             }
             "body" | "html" | "div" | "center" | "summary" | "legend" | "figcaption" | "hgroup" | "search"
@@ -336,23 +327,17 @@ impl<'a> Reader<'a> {
     }
 
     fn list(&mut self, name: &str, node: NodeRef<'_>, element: &Element) -> Kind {
-        let numbers = (name == "ol").then(|| {
-            let step = if element.has_attr("reversed") { -1 } else { 1 };
-            let items = || node.children_it(false).filter(|child| child.has_name("li")).map(|_| 1).sum();
-            let first = attribute(element, "start").and_then(|start| start.trim().parse().ok());
-            let next = first.unwrap_or_else(|| if step < 0 { items() } else { 1 });
-            Numbers { next, step }
-        });
-        self.lists.push(numbers);
+        let start = || attribute(element, "start").and_then(|start| start.trim().parse().ok()).unwrap_or(1);
+        self.lists.push((name == "ol").then(start));
         // A list right inside a list looks like part of the item before it.
         let nested = node.parent().is_some_and(|parent| parent.has_name("ul") || parent.has_name("ol"));
         if nested { Kind::Item("  ".to_owned()) } else { Kind::List }
     }
 
     fn marker(&mut self, element: &Element) -> String {
-        let Some(Some(list)) = self.lists.last_mut() else { return "- ".to_owned() };
-        let number = attribute(element, "value").and_then(|value| value.trim().parse().ok()).unwrap_or(list.next);
-        list.next = number.saturating_add(list.step);
+        let Some(Some(next)) = self.lists.last_mut() else { return "- ".to_owned() };
+        let number = attribute(element, "value").and_then(|value| value.trim().parse().ok()).unwrap_or(*next);
+        *next = number.saturating_add(1);
         format!("{number}. ")
     }
 
@@ -361,7 +346,7 @@ impl<'a> Reader<'a> {
         if href.strip_prefix('#').is_some_and(|fragment| !names_page(fragment)) {
             return Target::SamePage;
         }
-        let Ok(url) = self.base.join(href).map(without_google) else { return Target::Unopenable };
+        let Ok(url) = self.base.join(href) else { return Target::Unopenable };
         if matches!(url.scheme(), "javascript" | "vbscript" | "data" | "blob" | "about") {
             return Target::Unopenable;
         }
@@ -410,11 +395,7 @@ impl<'a> Reader<'a> {
         let source = |element: &Element| ["src", "data", "data-src"].iter().find_map(|name| attribute(element, name));
         let inside = || node.children_it(false).find(|child| child.has_name("source"));
         let source = source(element).or_else(|| source(&*inside()?.element_ref()?));
-        let tiny = |side| attribute(element, side).is_some_and(|length| matches!(&*length, "0" | "1"));
-        if let Some(address) = source.and_then(|source| self.address(&source))
-            && !tiny("width")
-            && !tiny("height")
-        {
+        if let Some(address) = source.and_then(|source| self.address(&source)) {
             let title = attribute(element, "title").or_else(|| attribute(element, "aria-label"));
             let title = title.map_or_else(|| address.clone(), |title| values::flat(&title));
             self.open_with(Kind::Block, Kind::FinishedMarkdown(inline::link(&title, &address)));
@@ -493,11 +474,7 @@ fn is_left_out(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
         // In Rust's documentation this button runs the sample before it, and its address holds the sample once more.
         "a" => class == "test-arrow",
         "script" => !element.attr("type").is_some_and(|kind| kind.starts_with("math/tex")),
-        "img" => is_before_tex(node) || node.parent().is_some_and(is_before_tex),
-        "span" | "div" | "i" => {
-            class.starts_with("MathJax") && is_before_tex(node)
-                || class == "katex-html" && node.prev_element_sibling().is_some()
-        }
+        "span" => class == "katex-html" && node.prev_element_sibling().is_some(),
         _ => false,
     }
 }
@@ -506,15 +483,6 @@ fn is_left_out(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
 fn is_icon(name: &str, element: &Element) -> bool {
     let is_font = |class: StrTendril| class.contains("material-icons") || class.contains("material-symbols");
     matches!(name, "span" | "div" | "i") && element.class().is_some_and(is_font)
-}
-
-fn is_before_tex(node: NodeRef<'_>) -> bool {
-    let next = node.next_element_sibling();
-    let after = next.and_then(|next| next.next_element_sibling());
-    [next, after]
-        .into_iter()
-        .flatten()
-        .any(|script| script.has_name("script") && script.attr("type").is_some_and(|kind| kind.starts_with("math/tex")))
 }
 
 fn hides(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
@@ -622,11 +590,9 @@ fn treatment<'n>(name: &'n str, element: &Element, node: NodeRef<'_>) -> (&'n st
         _ if ["dropdown-menu", "dropdown-panel"].iter().any(|class| node.has_class(class)) => Some(Region::Dropdown),
         _ => None,
     };
-    // Lobsters calls each comment a heading.
-    let is_heading = role == "heading" && !node.descendants_it().any(|inside| inside.has_name("p"));
     // The documentation sites of Mintlify have their paragraphs in such a `<span>`.
     let is_paragraph = element.attr("data-as").is_some_and(|name| &*name == "p");
-    let treated_as = if is_heading {
+    let treated_as = if role == "heading" {
         "heading"
     } else if is_paragraph {
         "p"
@@ -639,9 +605,7 @@ fn treatment<'n>(name: &'n str, element: &Element, node: NodeRef<'_>) -> (&'n st
 }
 
 fn is_beside_text(node: NodeRef<'_>) -> bool {
-    const NAMES: [&str; 12] = ["p", "ul", "ol", "dl", "pre", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6"];
-    let beside = [node.prev_element_sibling(), node.next_element_sibling()];
-    beside.into_iter().flatten().any(|other| other.node_name().is_some_and(|name| NAMES.contains(&&*name)))
+    [node.prev_element_sibling(), node.next_element_sibling()].into_iter().flatten().any(|other| other.has_name("p"))
 }
 
 fn level(name: &str, element: &Element) -> usize {
@@ -650,13 +614,9 @@ fn level(name: &str, element: &Element) -> usize {
     level.unwrap_or(2).clamp(1, 6)
 }
 
-/// The links of a Google document lead to `https://www.google.com/url?q=ADDRESS` and more parameters.
-fn without_google(url: Url) -> Url {
-    if url.host_str() != Some("www.google.com") || url.path() != "/url" {
-        return url;
-    }
-    let address = url.query_pairs().find(|(name, _)| name == "q");
-    address.and_then(|(_, address)| Url::parse(&address).ok()).unwrap_or(url)
+/// Does what follows the `#` of an address name a page, as in `#/docs` or `#!docs`, or only a place on one?
+fn names_page(fragment: &str) -> bool {
+    fragment.starts_with(['/', '!'])
 }
 
 fn link_safe(url: &Url) -> String {

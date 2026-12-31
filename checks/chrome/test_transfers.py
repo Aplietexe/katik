@@ -51,7 +51,7 @@ def test_bodies_arrive_unpacked(site: Site, send: Send, who: str) -> None:
         site.answers[f"/packed/{name}"] = Answer(body, [("Content-Encoding", line) for line in encoding.splitlines()])
     pages = [f"{scheme}://site.example/packed/{name}" for scheme, name in product(("http", "https"), bodies)]
     for page, result in zip(pages, send(*({"who": who, "url": page} for page in pages)), strict=True):
-        assert (result["start"], result["length"], result["end"]) == (TEXT, len(BODY), "Complete"), page
+        assert (result["start"], result["length"], result["is_whole"]) == (TEXT, len(BODY), True), page
         assert "content-encoding" not in dict(result["headers"]), page
 
 
@@ -79,14 +79,14 @@ def test_a_cut_body_keeps_what_arrived(site: Site, send: Send, who: str) -> None
     bases = ("http://site.example", "https://site.example:8443")
     for base in bases:
         for result in send(*({"who": who, "url": f"{base}/cut/{name}"} for name in ("counted", "chunked"))):
-            assert (result["status"], result["end"], result["start"]) == (200, "Cut", TEXT), result["address"]
+            assert (result["status"], result["is_whole"], result["start"]) == (200, False, TEXT), result["address"]
         paths = [f"{folder}/{name}" for folder in ("cut", "cut/quietly") for name in PACKED]
         for result in send(*({"who": who, "url": f"{base}/{path}"} for path in paths)):
-            assert (result["status"], result["end"]) == (200, "Cut"), result["address"]
+            assert (result["status"], result["is_whole"]) == (200, False), result["address"]
             assert result["start"].encode() == HARD_TO_COMPRESS[:4096], result["address"]
             assert 0.3 < result["length"] / len(HARD_TO_COMPRESS) < 0.6, result["address"]
         [result] = send({"who": who, "url": f"{base}/cut/second-part"})
-        assert (result["end"], result["start"][: len(TEXT)]) == ("Cut", TEXT)
+        assert (result["is_whole"], result["start"][: len(TEXT)]) == (False, TEXT)
 
 
 @BOTH
@@ -123,7 +123,7 @@ def test_a_body_can_end_with_the_connection(site: Site, send: Send, who: str) ->
     pages = [f"{base}/{path}" for base in ("http://site.example", "https://site.example:8443")
              for path in ("until-close", "until-rude-close")]  # fmt: skip
     for result in send(*({"who": who, "url": page} for page in pages)):
-        assert (result["start"], result["end"]) == (TEXT, "Complete"), result["address"]
+        assert (result["start"], result["is_whole"]) == (TEXT, True), result["address"]
 
 
 @BOTH
@@ -149,9 +149,9 @@ def test_time_runs_out(site: Site, send: Send, who: str) -> None:
     pages = [f"{base}/start", f"{base}/headers", f"{base}/body", f"{base}/packed", "http://silent.example/"]
     results = send(*({"who": who, "url": page, "within": 700} for page in pages))
     release.set()
-    assert [result.get("silence") for result in results] == ["Timeout", "Timeout", None, None, "Timeout"]
+    assert ["nothing" in result for result in results] == [True, True, False, False, True]
     for result in results[2:4]:
-        assert (result["start"], result["end"]) == (TEXT, "Late"), result["address"]
+        assert (result["start"], result["is_whole"]) == (TEXT, False), result["address"]
     # libcurl gets whole milliseconds, which can make the time a little shorter.
     assert all(690 <= result["ms"] < 1100 for result in results), [result["ms"] for result in results]
 
@@ -173,24 +173,19 @@ def test_sites_that_do_not_answer(site: Site, send: Send, who: str) -> None:
     site.answers["/hangup"] = lambda exchange: exchange.socket.shutdown(socket.SHUT_RDWR)
     site.greet = greet
     pages = {
-        "http://site.example/hangup": "silence",
-        "https://site.example:8443/hangup": "silence",
-        "http://other.example/": "silence",
-        "https://other.example/": "silence",
-        "https://other.example:8443/": "silence",
-        "http://closed.example:81/": "unreachable",
-        "https://untrusted.example/": "unreachable",
-        "https://unknown.example/": "unreachable",
+        "http://site.example/hangup": "closed the connection",
+        "https://site.example:8443/hangup": "closed the connection",
+        "http://other.example/": "closed the connection",
+        "https://other.example/": "closed the connection",
+        "https://other.example:8443/": "closed the connection",
+        "http://closed.example:81/": "accept",
+        "https://untrusted.example/": "certificate",
+        "https://unknown.example/": "name",
     }
     results = send(*({"who": who, "url": page} for page in pages))
     site.greet = lambda _client, _connection: False
-    for (page, kind), result in zip(pages.items(), results, strict=True):
-        assert kind in result, (page, result)
-        assert kind != "silence" or result["silence"] == "Cut", (page, result)
-    reasons = [result["unreachable"] for result in results if "unreachable" in result]
-    assert "accept" in reasons[0], reasons
-    assert "certificate" in reasons[1], reasons
-    assert "name" in reasons[2], reasons
+    for (page, problem), result in zip(pages.items(), results, strict=True):
+        assert problem in result["nothing"], (page, result)
 
 
 @BOTH
@@ -252,7 +247,7 @@ def test_dropped_transfers_stop_and_the_rest_go_on(site: Site, send: Send, who: 
         if n % 2:
             assert result["dropped"]
         else:
-            assert (result["start"], result["end"]) == (TEXT, "Complete"), n
+            assert (result["start"], result["is_whole"]) == (TEXT, True), n
 
 
 def test_a_dropped_transfer_leaves_the_others_on_its_connection_alone(site: Site, send: Send) -> None:
@@ -269,7 +264,7 @@ def test_a_dropped_transfer_leaves_the_others_on_its_connection_alone(site: Site
     assert sorted(connection.reset_paths) == sorted(f"/half/{n}" for n in range(1, 20, 2))
     for n, result in enumerate(results[1:-1]):
         assert (
-            result.get("dropped") if n % 2 else (result["length"], result["end"]) == (len(HARD_TO_COMPRESS), "Complete")
+            result.get("dropped") if n % 2 else (result["length"], result["is_whole"]) == (len(HARD_TO_COMPRESS), True)
         ), n
 
 
@@ -331,4 +326,4 @@ def test_a_body_over_the_limit_as_katik(site: Site, send: Send) -> None:
     bomb = b"".join(packer.compress(bytes(1 << 20)) for _ in range(257)) + packer.flush()
     site.answers["/bomb"] = Answer(bomb, [("Content-Encoding", "gzip")])
     [result] = send({"who": "katik", "url": "http://site.example/bomb"})
-    assert "256 MiB" in result["katik"]
+    assert result["nothing"] == "too long"

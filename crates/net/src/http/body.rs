@@ -1,7 +1,6 @@
 //! Undoes the compression of a body with the decoders that libcurl-impersonate brings along.
 
 use super::{MAX_BODY, NoResponse, Response};
-use katik_core::judge::End;
 use std::ffi::{c_int, c_void};
 
 const GZIP: c_int = 1;
@@ -52,11 +51,9 @@ pub fn decompress(mut response: Response) -> Result<Response, NoResponse> {
         if response.body.is_empty() {
             continue;
         }
-        let (plain, whole) = plain(encoding, &response.body).ok_or_else(NoResponse::too_long)?;
+        let (plain, whole) = plain(encoding, &response.body).ok_or(NoResponse::TooLong)?;
         response.body = plain;
-        if !whole && response.end == End::Complete {
-            response.end = End::Cut;
-        }
+        response.is_whole &= whole;
     }
     if !names.is_empty() {
         response.headers.0.retain(|(name, _)| name != "content-encoding" && name != "content-length");

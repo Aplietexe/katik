@@ -1,22 +1,16 @@
-#[cfg(test)]
-mod tests;
-
 use super::{Html, class_hides, declares};
 use dom_query::{Element, NodeData, NodeRef};
-use katik_core::judge::{MIN_PARAGRAPH_LETTERS, Page, letters};
+use katik_core::judge::{Page, letters};
 
 /// Where a text belongs. An element inside another takes the later of the two places.
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Place {
     #[default]
     Main,
-    /// Menus and footers.
-    Menu,
-    Dialog,
-    Hidden,
     Title,
+    /// Menus, footers, notices, styles and what is hidden.
+    Aside,
     Code,
-    Nowhere,
 }
 
 /// What the elements around a text make of it.
@@ -24,7 +18,6 @@ enum Place {
 struct Context {
     place: Place,
     in_link_or_button: bool,
-    in_heading: bool,
     in_article: bool,
 }
 
@@ -42,7 +35,7 @@ impl Html {
         let mut reader = Reader::default();
         reader.walk(self.document.root());
         let mut page = reader.page;
-        page.article_data_letters = letters(&self.data().article);
+        page.letters += letters(&self.article());
         page
     }
 }
@@ -99,8 +92,8 @@ impl Reader {
     fn text(&mut self, text: &str, context: Context) {
         match context.place {
             Place::Code => return add(&mut self.page.code, text),
-            Place::Nowhere => return,
-            Place::Main | Place::Menu | Place::Dialog | Place::Hidden | Place::Title => {}
+            Place::Aside => return,
+            Place::Main | Place::Title => {}
         }
         if self.block.text.is_empty() {
             self.block.context = context;
@@ -119,29 +112,15 @@ impl Reader {
         }
         let page = &mut self.page;
         let unlinked = letters(&text).saturating_sub(linked_letters);
-        let in_paragraph = if unlinked >= MIN_PARAGRAPH_LETTERS { unlinked } else { 0 };
-        if context.in_heading && context.place < Place::Hidden {
-            add(&mut page.headings, &text);
-        }
-        match context.place {
-            Place::Main => {
-                page.unlinked_letters += unlinked;
-                page.heading_letters += if context.in_heading { unlinked } else { 0 };
-                page.paragraph_letters += in_paragraph;
-                add(&mut page.text, &text);
-                if unlinked == 0 {
-                    add(&mut page.linked_lines, &text);
-                }
-            }
-            Place::Menu => page.menu_letters += letters(&text),
-            Place::Title => add(&mut page.title, &text),
-            Place::Hidden => page.hidden_paragraph_letters += in_paragraph,
-            _ => {}
+        if context.place == Place::Title {
+            add(&mut page.title, &text);
+        } else if unlinked > 0 {
+            page.letters += unlinked;
+            add(&mut page.text, &text);
         }
     }
 
-    fn element(&mut self, node: &NodeRef<'_>, element: &Element, around: Context) -> (Context, bool) {
-        let mut context = around;
+    fn element(&mut self, node: &NodeRef<'_>, element: &Element, mut context: Context) -> (Context, bool) {
         let name: &str = &element.name.local;
         let attribute =
             |name: &str| element.attrs.iter().find(|a| &a.name.local == name).map(|a| a.value.as_ref() as &str);
@@ -153,16 +132,10 @@ impl Reader {
         let place = match name {
             "title" => Place::Title,
             "script" if !is_data => Place::Code,
-            "script" | "style" | "svg" | "noscript" | "select" | "iframe" => Place::Nowhere,
+            "script" | "style" | "svg" | "noscript" | "select" | "iframe" => Place::Aside,
             // Some sites hide the whole page until a script has run.
             "body" | "html" => Place::Main,
-            // Before what is hidden, because a closed dialog is no part of the article. The sign-in forms of Reddit and X
-            // are dialogs with nothing behind them.
-            _ if (name == "dialog" || role.contains("dialog")) && !asks_for_password(node)
-                || asks_for_consent(node, id) =>
-            {
-                Place::Dialog
-            }
+            _ if name == "dialog" || role.contains("dialog") || asks_for_consent(node, id) => Place::Aside,
             // An open dialog hides the page behind it this way too, but only from screen readers and the keyboard.
             _ if attribute("hidden").is_some()
                 || (is("aria-hidden", "true") || attribute("inert").is_some())
@@ -170,44 +143,33 @@ impl Reader {
                     && !node.descendants_it().any(|inside| inside.has_name("main"))
                 // Pages such as those of geeksforgeeks.org have `visibility:hidden` around all of their text at first.
                 || attribute("style").is_some_and(|style| declares(style, &["display:none"]))
-                || attribute("class").is_some_and(class_hides) =>
+                || attribute("class").is_some_and(class_hides)
+                || is_menu(name, role, context.in_article) =>
             {
-                Place::Hidden
+                Place::Aside
             }
-            _ if is_menu(name, role, context.in_article) => Place::Menu,
             _ => Place::Main,
         };
         context.place = context.place.max(place);
         context.in_article |= matches!(name, "article" | "main");
         context.in_link_or_button |= matches!(name, "a" | "button");
-        context.in_heading |= name == "h1";
 
         let page = &mut self.page;
-        let is_visible = context.place < Place::Hidden;
         match name {
-            "a" => {
-                page.links += usize::from(attribute("href").is_some() && context.place == Place::Main);
-                add(&mut page.code, attribute("name").unwrap_or_default());
-            }
-            "iframe" => add(&mut page.code, attribute("src").unwrap_or_default()),
+            "a" => page.links += usize::from(attribute("href").is_some() && context.place == Place::Main),
             "form" => add(&mut page.code, attribute("action").unwrap_or_default()),
-            "frame" => page.frames += 1,
-            "input" if is_visible && ["text", "search"].contains(&attribute("type").unwrap_or("text")) => {
-                add(&mut page.fields, attribute("value").unwrap_or_default());
-            }
+            "iframe" => add(&mut page.code, attribute("src").unwrap_or_default()),
             "script" => {
                 add(&mut page.code, attribute("src").unwrap_or_default());
                 page.scripts += usize::from(!is_data);
             }
-            "meta" => {
-                page.moves_on |= is("http-equiv", "refresh") && attribute("content").is_some_and(moves_on);
+            "meta" if is("http-equiv", "refresh") => {
+                page.scripts += usize::from(attribute("content").is_some_and(moves_on));
             }
             _ => {}
         }
         add(&mut page.code, id);
-        // The hidden name of an icon says nothing about the line it stands in.
-        let is_hidden_part = place == Place::Hidden && around.place < Place::Hidden;
-        (context, is_block(name) || is_hidden_part)
+        (context, is_block(name))
     }
 }
 
@@ -221,11 +183,6 @@ fn is_menu(name: &str, role: &str, in_article: bool) -> bool {
     matches!(name, "nav" | "footer" | "aside")
         || name == "header" && !in_article
         || matches!(role, "banner" | "contentinfo")
-}
-
-fn asks_for_password(node: &NodeRef<'_>) -> bool {
-    node.descendants_it()
-        .any(|inside| inside.has_name("input") && inside.attr("type").is_some_and(|t| &*t == "password"))
 }
 
 /// The documentation of cookies has such ids too, but the heading of the page as well.
@@ -294,3 +251,6 @@ fn add(text: &mut String, more: &str) {
         text.push('\n');
     }
 }
+
+#[cfg(test)]
+mod tests;

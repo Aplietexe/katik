@@ -9,10 +9,7 @@ pub fn read<'a>(math: NodeRef<'a>, element: &Element, steps: &mut Vec<Step<'a>>)
         node.has_name("annotation")
             && node.attr("encoding").is_some_and(|encoding| encoding.to_ascii_lowercase().contains("tex"))
     });
-    let tex = noted
-        .map(|note| note.text().to_string())
-        .or_else(|| element.attr("alttext").map(|text| text.to_string()))
-        .or_else(|| wiki_source(element));
+    let tex = noted.map(|note| note.text().to_string()).or_else(|| wiki_source(element));
     match tex.filter(|tex| !tex.trim().is_empty()) {
         Some(tex) => steps.push(Step::Say(in_dollars(&tex, display).into())),
         None => steps.extend(math.children_it(true).map(Step::Visit)),

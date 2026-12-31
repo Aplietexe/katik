@@ -8,7 +8,6 @@ use katik_core::{
     listing::{Line, Listing, Remote},
     reference::Place,
     reply::Reply,
-    verdict::{Failure, Reason},
 };
 use katik_read::{
     decode::decode,
@@ -108,10 +107,10 @@ async fn prepare(
     let source = source.as_ref().map_err(mistake)?;
     let opened = session.open(source, args.refresh, until).await?;
     let (saved, reused) = (opened.saved.clone(), opened.reused);
-    in_time(&saved, reused, until, view(session, opened, args.format)).await?
+    in_time(&saved, reused, until, view(opened, args.format)).await?
 }
 
-async fn view(session: &Session, opened: Opened, format: Format) -> Result<View, Reply> {
+async fn view(opened: Opened, format: Format) -> Result<View, Reply> {
     let Opened { saved, mut place, file_line, reused } = opened;
     let (mut words, shown_file) = (Vec::new(), saved.auto_file.clone());
     if let Some(line) = file_line {
@@ -128,13 +127,7 @@ async fn view(session: &Session, opened: Opened, format: Format) -> Result<View,
     Ok(match (format, &saved.original) {
         (Format::Auto, _) => view.auto(place).await,
         (_, None) => return Err(mistake("A saved search opens only with format auto.")),
-        (Format::Raw, Some(original)) => {
-            if matches!(saved.failure, Some(Failure::Site { reason: Reason::Blocked, .. })) {
-                session.visitor.keep_for_review(&original.final_url, "caller looked closer");
-            }
-            view.raw(original, place).await
-        }
-        (Format::Image, Some(_)) if saved.failure.is_some() => view,
+        (Format::Raw, Some(original)) => view.raw(original, place).await,
         (Format::Image, Some(original)) => match original.kind.kind {
             Kind::Image => view.auto(place).await,
             Kind::Pdf => view.drawn(original, place).await,
@@ -151,14 +144,12 @@ async fn view(session: &Session, opened: Opened, format: Format) -> Result<View,
 impl View {
     async fn auto(mut self, place: Place) -> Self {
         let saved = self.saved.clone();
-        self.words.extend_from_slice(&saved.auto_notes);
+        self.words.extend_from_slice(&saved.notes);
         let problem = match &saved.text {
             Ok(_) => return self.start(place),
             Err(problem) => problem,
         };
-        let Some(original) = saved.original.as_ref().filter(|_| saved.failure.is_none()) else {
-            return self;
-        };
+        let Some(original) = &saved.original else { return self };
         match original.kind.kind {
             Kind::Image => match shrink(original.file.clone(), "read this image").await {
                 Ok(image) => {
@@ -186,12 +177,11 @@ impl View {
                 return self;
             }
         };
-        if original.ended_early {
+        if !original.is_whole {
             self.words.push("The download didn't finish, so the text stops there.".into());
         }
         if original.ran_scripts {
-            let result = if self.saved.failure.is_none() { " auto shows the result." } else { "" };
-            self.words.push(format!("Scripts may have changed this page in the browser.{result}"));
+            self.words.push("Scripts may have changed this page in the browser. auto shows the result.".into());
         }
         let (file, content_type) = (original.file.clone(), original.content_type.clone());
         let text = move || {

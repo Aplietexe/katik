@@ -71,7 +71,7 @@ def test_a_page_whose_data_keeps_arriving(web: Web, katik: Katik) -> None:
 
 def test_a_page_that_listens_to_events(web: Web, katik: Katik) -> None:
     events = [Gate() for _ in range(6)]
-    text = "".join(f"<p>{p}</p>" for p in ("The gauge read 41 metres.", *PROSE))
+    text = "".join(f"<p>{p}</p>" for p in ("The gauge read 41 metres.", *PROSE * 4))
     web["https://spa.example.org/"] = answer(SHELL)
     script = f'document.getElementById("app").innerHTML = {json.dumps(text)}; new EventSource("/events");'
     web["https://spa.example.org/app.js"] = answer(script, kind=kind("text/javascript"))
@@ -104,14 +104,12 @@ def test_a_page_that_is_refused_its_data(web: Web, katik: Katik) -> None:
     data = Gate()
     web["https://spa.example.org/"] = answer(SHELL)
     web["https://spa.example.org/app.js"] = answer(APP, kind=kind("text/javascript"))
-    web["https://spa.example.org/api/level"] = answer("Slow down.", 429, before_status=data)
+    web["https://spa.example.org/api/level"] = answer("Slow down.", 403, before_status=data, cf_mitigated="challenge")
     call = katik.begin("web_open", sources=["https://spa.example.org/"])
     data.reached()
     assert call.still_waits_after(2), "The program replied before the page had its data."
     data.release()
-    page = call.entry()
-    assert page.failure["reason"] == "blocked"
-    assert page.failure["stage"] == "rendered page"
+    assert call.entry().blocked
 
 
 BLOCK = "document.body.innerHTML = `<h1>Sorry, you have been blocked</h1>`"
@@ -141,63 +139,42 @@ def test_a_block_that_replaces_the_page(web: Web, katik: Katik) -> None:
     web["https://spa.example.org/"] = answer(SHELL)
     web["https://spa.example.org/app.js"] = answer(BLOCK, kind=kind("text/javascript"))
     page = katik.open("https://spa.example.org/")
-    assert page.failure["reason"] == "blocked"
-    assert page.failure["tier"] == "2"
-    assert page.failure["stage"] == "rendered page"
-    assert page.rendered
-    assert "Sorry, you have been blocked" in page.rendered.read_text()
-    assert page.saved
-    assert page.saved.read_text() == SHELL
-    raw = katik.open(page.reference, format="raw")
-    assert raw.text == SHELL
-    assert raw.notes == ["Scripts may have changed this page in the browser."]
+    assert page.blocked
+    assert "Sorry, you have been blocked" in page.text
+    assert katik.open(page.reference, format="raw").text == SHELL
 
 
+# As on ad.nl and the other newspapers of its publisher.
 GATE = """document.currentScript.remove();
-const root = document.getElementById("app").attachShadow({ mode: "closed" });
-root.innerHTML = `<div role="dialog"><h1>Welcome</h1><p>TEXT</p><button>Settings</button>
-<button>I do not agree</button> <button hidden>ACCEPT</button> <button>ACCEPT</button></div>`;
-root.querySelectorAll("button")[3].onclick = ({ isTrusted }) => {
-  if (isTrusted) location.replace("https://news.example.org/accept?to=/story");
-};"""
+const text = document.createElement("div");
+text.innerHTML = `<h1>Welcome</h1><p>We and our partners store cookies on your device.</p>
+<button id="pg-configure-btn">Settings</button> <button id="pg-accept-btn">Accept</button>`;
+document.getElementById("app").append(text);
+document.getElementById("pg-accept-btn").onclick = () => location.replace("https://news.example.org/accept?to=/story");
+"""
 
 
-@pytest.mark.parametrize(
-    ("text", "accept"),
-    [("We and our partners store cookies on your device.", "Accept all"), ("", "Accept non-essential cookies")],
-)
-def test_a_page_behind_a_question_about_cookies(web: Web, katik: Katik, text: str, accept: str) -> None:
-    def story(request: Request) -> Answer:
-        if "consent=yes" in request.headers.get("cookie", ""):
-            return answer(article("Mill", "The mill opened in 1894."))
-        return redirect("https://consent.example.org/ask?back=https://news.example.org/story")
+def test_a_page_behind_a_question_about_cookies(web: Web, katik: Katik) -> None:
+    def story(asks: str) -> Callable[[Request], Answer]:
+        def respond(request: Request) -> Answer:
+            if "consent=yes" in request.headers.get("cookie", ""):
+                return answer(article("Mill", "The mill opened in 1894."))
+            return redirect(f"{asks}/ask?back=https://news.example.org/story")
 
-    web["https://news.example.org/story"] = story
+        return respond
+
     web["https://news.example.org/accept"] = redirect("/story", set_cookie="consent=yes")
-    menu = "<nav>Today, the harbor, the island, sports, letters, the archive</nav>"
-    web["https://consent.example.org/ask"] = answer(menu + SHELL)
-    gate = GATE.replace("TEXT", text).replace("ACCEPT", accept)
-    web["https://consent.example.org/app.js"] = answer(gate, kind=kind("text/javascript"))
+    for asks in ("https://myprivacy.dpgmedia.nl", "https://consent.example.org"):
+        web[f"{asks}/ask"] = answer(SHELL)
+        web[f"{asks}/app.js"] = answer(GATE, kind=kind("text/javascript"))
+    web["https://news.example.org/story"] = story("https://myprivacy.dpgmedia.nl")
     page = katik.open("https://news.example.org/story")
     assert "The mill opened in 1894." in page.text
     assert page.url == "https://news.example.org/story"
 
-
-@pytest.mark.parametrize(
-    ("text", "accept", "reason"),
-    [
-        ("Tea on Friday", "Accept invitation", "empty"),
-        ("Tea on Friday at four, in the garden behind the harbor library", "Accept cookies", None),
-    ],
-)
-def test_a_button_that_stays_unpressed(web: Web, katik: Katik, text: str, accept: str, reason: str | None) -> None:
-    form = f"""<form method=post action=/answer><p>{text}</p><button>{accept}</button></form>
-<a href=/privacy>Privacy</a>"""
-    web["https://tea.example.org/"] = answer(SHELL)
-    web["https://tea.example.org/app.js"] = answer(f"document.body.innerHTML = `{form}`;", kind=kind("text/javascript"))
-    web["https://tea.example.org/answer"] = answer(article("Thanks", "See you on Friday."))
-    assert katik.open("https://tea.example.org/").failure.get("reason") == reason
-    assert not web.seen("https://tea.example.org/answer")
+    web["https://news.example.org/story"] = story("https://consent.example.org")
+    page = katik.open("https://news.example.org/story", refresh=True)
+    assert "We and our partners store cookies on your device." in page.text, "Katik accepts only on sites it lists."
 
 
 PASS = "techaro.lol-anubis-auth"
@@ -350,7 +327,7 @@ def test_a_site_that_accepts_one_identity(web: Web, start: Callable[[], Katik]) 
 
 def test_a_site_that_refuses_everybody(web: Web, katik: Katik) -> None:
     web["https://club.example.org/list"] = only_for("nobody")
-    assert katik.open("https://club.example.org/list").failure["reason"] == "blocked"
+    assert katik.open("https://club.example.org/list").blocked
     seen = agents(web, "https://club.example.org/list")
     assert set(seen) == {"Chrome", "Katik"}
     assert max(map(seen.count, seen)) <= 2, "Each identity gets one attempt per tier."

@@ -1,179 +1,96 @@
-use crate::{lock, paths};
-use hmac::{Hmac, KeyInit, Mac};
-use katik_core::route::{Identity, Method, USUAL};
-use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
-use sha2::Sha256;
+use crate::{paths, setup::sha256};
+use katik_core::route::{Identity, Method};
 use std::{
-    error::Error,
     fs, io,
-    path::Path,
-    sync::Mutex,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    path::{Path, PathBuf},
+    time::Duration,
 };
-use tempfile::NamedTempFile;
-use url::{Position, Url};
+use url::Url;
 
-const DAY: i64 = 24 * 60 * 60;
-const URL_LASTS: i64 = DAY;
-const HOST_LASTS: i64 = 30 * DAY;
-const SUSPECT_LASTS: i64 = 30 * DAY;
+const LAST: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-/// If the tables change, change the name of the file too. Sessions of an older version may still use theirs.
-const FILE: &str = "notes.db";
-const TABLES: &str = "
-    PRAGMA journal_mode = WAL;
-    CREATE TABLE methods (place BLOB PRIMARY KEY, katik INTEGER, browser INTEGER, until INTEGER) WITHOUT ROWID;
-    CREATE TABLE suspects (url TEXT, why TEXT, until INTEGER, PRIMARY KEY (url, why)) WITHOUT ROWID;";
+const WORDS: [(&str, Method); 3] = [
+    ("katik", Method { identity: Identity::Katik, browser: false }),
+    ("chrome with scripts", Method { identity: Identity::Chrome, browser: true }),
+    ("katik with scripts", Method { identity: Identity::Katik, browser: true }),
+];
 
+/// What opened each host where the usual way didn't work, for every session on this computer. A host has a file of its
+/// own, named after a hash so that the folder doesn't tell where the user went. Losing one costs only time.
 #[derive(Debug)]
-pub struct Notes {
-    secret: [u8; 64],
-    reader: Mutex<Connection>,
-    writer: Mutex<Connection>,
-}
+pub struct Notes(PathBuf);
 
 impl Notes {
-    pub fn open(directory: &Path) -> Result<Self, String> {
-        let open = || -> Result<Self, Box<dyn Error>> {
-            paths::make_private(directory)?;
-            let secret = directory.join("notes.key");
-            create_once(&secret, |new| {
-                let mut random = [0; 64];
-                getrandom::fill(&mut random).map_err(io::Error::other)?;
-                Ok(fs::write(new, random)?)
-            })?;
-            let secret = fs::read(secret)?.try_into().map_err(|_| "notes.key is damaged")?;
-            let database = directory.join(FILE);
-            create_once(&database, |new| Ok(Connection::open(new)?.execute_batch(TABLES)?))?;
-            let connect = || {
-                let db = Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-                db.busy_timeout(Duration::from_secs(30))?;
-                // Without syncing, only a power failure can lose or damage anything. Deleted URLs are overwritten.
-                db.execute_batch("PRAGMA synchronous = OFF; PRAGMA secure_delete = ON;")?;
-                Ok::<_, rusqlite::Error>(db)
-            };
-            let (reader, writer) = (connect()?, connect()?);
-            reader.busy_timeout(Duration::ZERO)?;
-            Ok(Self { secret, reader: Mutex::new(reader), writer: Mutex::new(writer) })
-        };
-        open().map_err(|e| format!("Katik can't use its notes in {}: {e}.", directory.display()))
-    }
-
-    pub fn known(&self, url: &Url, now: SystemTime) -> Option<Method> {
-        let db = lock(&self.reader);
-        self.places(url).iter().find_map(|place| {
-            let query = "SELECT katik, browser FROM methods WHERE place = ? AND until > ?";
-            db.query_row(query, (place, seconds(now)), |row| {
-                let identity = if row.get(0)? { Identity::Katik } else { Identity::Chrome };
-                Ok(Method { identity, browser: row.get(1)? })
-            })
-            .ok()
-        })
-    }
-
-    /// Can wait for other sessions, so call it where blocking is fine.
-    pub fn learn(&self, url: &Url, method: Method, now: SystemTime) {
-        let places = self.places(url);
-        self.write(now, |db| {
-            for (place, lasts) in places.iter().zip([URL_LASTS, HOST_LASTS]) {
-                if method == USUAL {
-                    db.execute("DELETE FROM methods WHERE place = ?", [place])?;
-                } else {
-                    db.execute(
-                        "REPLACE INTO methods VALUES (?, ?, ?, ?)",
-                        (place, method.identity == Identity::Katik, method.browser, seconds(now) + lasts),
-                    )?;
-                }
+    pub fn open(data: &Path) -> Self {
+        let folder = data.join("hosts");
+        if let Err(e) = paths::make_private(&folder) {
+            eprintln!("katik: couldn't create {}: {e}.", folder.display());
+        }
+        for file in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            if !is_fresh(&file.path()) {
+                let _ = fs::remove_file(file.path());
             }
-            Ok(())
-        });
+        }
+        Self(folder)
     }
 
-    /// Can wait, like `learn`.
-    pub fn keep_for_review(&self, url: &Url, why: &str, now: SystemTime) {
-        self.write(now, |db| {
-            let new = (url.as_str(), why, seconds(now) + SUSPECT_LASTS);
-            db.execute("INSERT OR IGNORE INTO suspects VALUES (?, ?, ?)", new).map(drop)
-        });
+    pub fn known(&self, url: &Url) -> Option<Method> {
+        let file = self.file(url);
+        let word = fs::read_to_string(&file).ok().filter(|_| is_fresh(&file))?;
+        WORDS.iter().find(|(known, _)| *known == word).map(|(_, method)| *method)
     }
 
-    /// Can wait, like `learn`.
-    pub fn forget(&self, now: SystemTime) {
-        self.write(now, |_| Ok(()));
-    }
-
-    fn write(&self, now: SystemTime, change: impl FnOnce(&Transaction) -> rusqlite::Result<()>) {
-        let mut db = lock(&self.writer);
-        let write = || {
-            let db = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            for table in ["methods", "suspects"] {
-                db.execute(&format!("DELETE FROM {table} WHERE until <= ?"), [seconds(now)])?;
+    pub fn learn(&self, url: &Url, method: Method) {
+        let file = self.file(url);
+        let written = match WORDS.iter().find(|(_, known)| *known == method) {
+            Some((word, _)) => fs::write(file, word),
+            None => {
+                fs::remove_file(file).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
             }
-            change(&db)?;
-            db.commit()
         };
-        if let Err(e) = write() {
-            eprintln!("Katik couldn't write its notes: {e}.");
+        if let Err(e) = written {
+            eprintln!("katik: couldn't write to {}: {e}.", self.0.display());
         }
     }
 
-    fn places(&self, url: &Url) -> [[u8; 32]; 2] {
-        [&url[..Position::AfterQuery], url.host_str().unwrap_or_default()].map(|text| {
-            let hash = Hmac::<Sha256>::new(&self.secret.into()).chain_update(text);
-            hash.finalize().into_bytes().into()
-        })
+    fn file(&self, url: &Url) -> PathBuf {
+        self.0.join(sha256(url.host_str().unwrap_or_default().as_bytes()))
     }
 }
 
-fn create_once(path: &Path, fill: impl FnOnce(&Path) -> Result<(), Box<dyn Error>>) -> Result<(), Box<dyn Error>> {
-    if path.exists() {
-        return Ok(());
-    }
-    let new = NamedTempFile::new_in(path.parent().unwrap_or(path))?;
-    fill(new.path())?;
-    match new.persist_noclobber(path) {
-        Err(e) if e.error.kind() != io::ErrorKind::AlreadyExists => Err(e.error.into()),
-        _ => Ok(()),
-    }
-}
-
-fn seconds(time: SystemTime) -> i64 {
-    time.duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs().try_into().unwrap_or(i64::MAX))
+fn is_fresh(file: &Path) -> bool {
+    let written = fs::metadata(file).and_then(|file| file.modified());
+    written.is_ok_and(|written| written.elapsed().is_ok_and(|age| age < LAST))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const KATIK: Method = Method { identity: Identity::Katik, browser: false };
-    const SCRIPTS: Method = Method { identity: Identity::Chrome, browser: true };
-    const HOUR: Duration = Duration::from_secs(60 * 60);
+    use katik_core::route::USUAL;
+    use std::{fs::File, time::SystemTime};
 
     #[test]
-    fn sessions_share_what_worked_until_it_expires_or_the_usual_way_works() -> Result<(), Box<dyn Error>> {
-        let home = tempfile::tempdir()?;
-        let (one, other) = (Notes::open(home.path())?, Notes::open(home.path())?);
-        let now = SystemTime::now();
-        let page = Url::parse("https://example.org/a?b=1#part")?;
-        let same_page = Url::parse("https://example.org/a?b=1")?;
-        let sibling = Url::parse("https://example.org/c")?;
+    fn sessions_share_what_worked_until_it_expires_or_the_usual_way_works() -> io::Result<()> {
+        let data = tempfile::tempdir()?;
+        let (one, other) = (Notes::open(data.path()), Notes::open(data.path()));
+        let [page, sibling, stranger] =
+            ["https://example.org/a?b=1", "https://example.org/c", "https://www.example.org/a?b=1"]
+                .map(|url| Url::parse(url).expect("a URL"));
+        for (_, method) in WORDS {
+            one.learn(&page, method);
+            assert_eq!([&page, &sibling, &stranger].map(|url| other.known(url)), [Some(method), Some(method), None]);
+        }
+        let file = File::options().write(true).open(one.file(&page))?;
+        file.set_modified(SystemTime::now() - LAST)?;
+        assert_eq!(other.known(&page), None);
+        assert!(one.file(&page).exists());
+        Notes::open(data.path());
+        assert!(!one.file(&page).exists());
 
-        one.learn(&page, SCRIPTS, now);
-        one.learn(&sibling, KATIK, now);
-        assert_eq!(other.known(&same_page, now), Some(SCRIPTS));
-        assert_eq!(other.known(&Url::parse("https://example.org/new")?, now), Some(KATIK));
-        assert_eq!(other.known(&Url::parse("https://www.example.org/a?b=1")?, now), None);
-
-        assert_eq!(other.known(&page, now + 23 * HOUR), Some(SCRIPTS));
-        assert_eq!(other.known(&page, now + 25 * HOUR), Some(KATIK));
-        assert_eq!(other.known(&page, now + 29 * 24 * HOUR), Some(KATIK));
-        assert_eq!(other.known(&page, now + 31 * 24 * HOUR), None);
-
-        one.learn(&sibling, KATIK, now + 20 * 24 * HOUR);
-        assert_eq!(other.known(&page, now + 31 * 24 * HOUR), Some(KATIK));
-
-        other.learn(&sibling, USUAL, now + 20 * 24 * HOUR);
-        assert_eq!(one.known(&sibling, now + 20 * 24 * HOUR), None);
+        other.learn(&page, WORDS[0].1);
+        other.learn(&page, USUAL);
+        other.learn(&page, USUAL);
+        assert_eq!(one.known(&page), None);
         Ok(())
     }
 }

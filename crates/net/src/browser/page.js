@@ -146,10 +146,10 @@
       port2.postMessage(0);
     });
 
-  // Resolves once the page has nothing to do at once. `total` counts the answers it has received so far, and `good`
-  // says whether Katik accepts what the page showed last. The browser hands over an answer one turn after the last
+  // Resolves once the page has nothing to do at once. `total` counts the answers it has received so far, and
+  // `enough` says whether the page has enough text. The browser hands over an answer one turn after the last
   // command, and what the page does with it can take another.
-  const look = async (total, good) => {
+  const look = async (total, enough) => {
     for (let quick = 0; quick < 3; ) {
       const start = performance.now();
       await turn();
@@ -168,7 +168,7 @@
     note(observer.takeRecords());
     const now = performance.now();
     const waits = [...timers.values()]
-      .filter(timer => timer.newsSeen !== news || (!good && timer.due < lately + 1000))
+      .filter(timer => timer.newsSeen !== news || (!enough && timer.due < lately + 1000))
       .map(timer => Math.max(0, Math.ceil(timer.due - now)));
     if (silent.size) waits.push(100);
     const situation = `${lately} ${waits.length}`;
@@ -211,28 +211,7 @@
     return { html: root ? "<!DOCTYPE html>" + write(root) : "", address: location.href };
   };
 
-  // Where to press to accept the cookies or terms that stand in front of a page. A button's name and the closest text
-  // around it say what it accepts, which can also be an invitation. A link with such a name can lead to the terms.
-  const accept = () => {
-    const kinds = "button, [role=button], input[type=button], input[type=submit]";
-    const yes = /\b(accept|agree|allow|akzept|zustimm|akkoord|d.accord|accett|acept|aceit|akcept|souhlas)/i;
-    const no = /\b(not|don.t|without|nicht|ohne|niet|zonder|pas|sans|non(?!-)|senza|no|sin|n.o|sem|nie|bez)\b/i;
-    const words = node => {
-      if (node.nodeType === Node.TEXT_NODE) return node.data.trim();
-      return node.matches?.(`${kinds}, a, script, style`) ? "" : [...node.childNodes].map(words).join(" ").trim();
-    };
-    const around = node => node && (words(node) || around(node.parentNode || node.host));
-    const accepts = ({ textContent, value, parentNode }) => {
-      const name = textContent.trim() || value;
-      const topic = `${name} ${around(parentNode)}`;
-      return yes.test(name) && !no.test(name) && /cookie|consent|privacy|terms|conditions/i.test(topic);
-    };
-    const buttons = roots(document).flatMap(root => [...root.querySelectorAll(kinds)]).filter(accepts);
-    // What isn't displayed has no size.
-    const place = buttons.map(button => button.getBoundingClientRect()).find(({ width, height }) => width && height);
-    return place && { x: place.x + place.width / 2, y: place.y + place.height / 2 };
-  };
-  Object.defineProperty(window, unguessableGlobal, { value: { look, read, accept } });
+  Object.defineProperty(window, unguessableGlobal, { value: { look, read } });
 
   const tell = (object, key, value) => {
     const { get, ...rest } = Object.getOwnPropertyDescriptor(object, key);

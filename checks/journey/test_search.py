@@ -28,7 +28,7 @@ def test_two_providers_in_one_list(web: Web, providers: Providers, katik: Katik)
     ]
     providers.brave[QUERY] = [
         Hit(
-            "http://www.mill.example.org/visit/?utm_source=brave",
+            MILL,
             "Visit the mill",
             "Tickets cost 4 euros &amp; children enter free.",
             "2026-12-08",

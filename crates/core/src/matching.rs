@@ -3,7 +3,7 @@
 //!
 //! A pattern is plain text, while a listing can be Markdown. Then it's also folded as its reader sees it, without the
 //! marks of links, emphasis and quotes. The address of a link moves behind the text, so that a phrase can span a link and
-//! the address can still be found. Code stays as written. Only if a pattern is nowhere do both sides lose all their marks.
+//! the address can still be found. Code stays as written.
 
 use crate::{
     listing::{Listing, Marks},
@@ -20,15 +20,12 @@ pub struct Match {
     pub last: usize,
 }
 
-/// How much folding drops. Each way includes the ones before it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Way {
     #[default]
     AsWritten,
     /// As a reader sees Markdown.
     Read,
-    /// Without marks in code either.
-    WithoutMarks,
 }
 
 /// What reading can drop. A pattern without it is in the text as read whenever it's in the text as written.
@@ -45,65 +42,45 @@ pub struct Matches {
 struct Pattern {
     way: Way,
     folded: String,
-    count: Count,
-}
-
-/// How often a pattern matches without overlap.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Count {
-    pub matches: usize,
-    /// The pattern itself is nowhere, but its words are.
-    pub without_marks: bool,
+    /// Without overlap.
+    matches: usize,
 }
 
 impl Matches {
     pub fn new(listing: &Listing, patterns: &[String]) -> Self {
         let rows = Rows::new(listing);
         let mut texts = BTreeMap::new();
-        let mut most = |folded: &str, ways: &[Way]| {
-            let counted = ways.iter().map(|way| {
-                let text = texts.entry(*way).or_insert_with(|| Folded::listing(listing, &rows, *way));
-                (*way, text.count(folded))
-            });
-            counted.max_by_key(|(_, matches)| *matches).unwrap_or_default()
-        };
         let find = |pattern: &String| {
-            let as_written = with_outer_blanks(pattern, &fold(pattern, Way::AsWritten));
+            let folded = with_outer_blanks(pattern, &fold(pattern));
             let ways: &[Way] = match pattern.contains(MARKS) {
                 _ if listing.marks() == Marks::Text => &[Way::AsWritten],
                 true => &[Way::AsWritten, Way::Read],
                 false => &[Way::Read],
             };
-            let (way, matches) = most(&as_written, ways);
-            if matches > 0 || !pattern.contains(char::is_alphanumeric) {
-                return Pattern { way, folded: as_written, count: Count { matches, without_marks: false } };
-            }
-            let folded = with_outer_blanks(pattern, &essence(pattern));
-            let (way, matches) = most(&folded, &[Way::WithoutMarks]);
-            Pattern { way, folded, count: Count { matches, without_marks: matches > 0 } }
+            let counted = ways.iter().map(|way| {
+                let text = texts.entry(*way).or_insert_with(|| Folded::listing(listing, &rows, *way));
+                (*way, text.count(&folded))
+            });
+            let (way, matches) = counted.max_by_key(|(_, matches)| *matches).unwrap_or_default();
+            Pattern { way, folded, matches }
         };
         let patterns = patterns.iter().map(find).collect();
         Self { texts, patterns }
     }
 
-    pub fn counts(&self) -> impl Iterator<Item = Count> {
-        self.patterns.iter().map(|pattern| pattern.count)
+    pub fn counts(&self) -> impl Iterator<Item = usize> {
+        self.patterns.iter().map(|pattern| pattern.matches)
     }
 
-    /// The matches of each pattern in order. Those in addresses of links come last. For words without their marks, one
-    /// is enough. Half the sentences of a page can hold the "or" of `__or__`.
+    /// The matches of each pattern in order. Those in addresses of links come last.
     pub fn by_pattern(&self) -> Vec<impl Iterator<Item = Match> + Clone> {
-        let patterns = self.patterns.iter().map(|Pattern { way, folded, count }| {
-            let matches = self.texts.get(way).map(|text| text.matches(folded));
-            matches.into_iter().flatten().take(if count.without_marks { 1 } else { count.matches })
-        });
-        patterns.collect()
+        self.patterns.iter().map(|pattern| self.texts[&pattern.way].matches(&pattern.folded)).collect()
     }
 }
 
-/// The text without everything that matching ignores. Two texts with the same essence say the same.
+/// Two texts with the same essence say the same.
 pub fn essence(text: &str) -> String {
-    fold(text, Way::WithoutMarks)
+    fold(&text.replace(['*', '_', '`', '\\'], ""))
 }
 
 /// A folded pattern with the blanks around it that count.
@@ -117,8 +94,8 @@ fn with_outer_blanks(pattern: &str, folded: &str) -> String {
     [before, folded, after].concat()
 }
 
-fn fold(text: &str, way: Way) -> String {
-    let mut folder = Folder { way, ..Folder::default() };
+fn fold(text: &str) -> String {
+    let mut folder = Folder::default();
     folder.piece(text, 0);
     folder.folded.text_then_addresses
 }
@@ -301,9 +278,7 @@ impl<'a> Folder<'a> {
                 self.row += self.row_starts[self.row..].partition_point(|next| *next <= start + offset);
                 self.go_on_in(self.row);
             }
-            if self.way != Way::WithoutMarks || !matches!(character, '*' | '_' | '`' | '\\') {
-                self.character(character);
-            }
+            self.character(character);
         }
     }
 
@@ -363,7 +338,7 @@ mod tests {
     fn lines(text: &str, pattern: &str) -> Vec<(usize, usize)> {
         let found = Matches::new(&Listing::markdown(&Remote::new(text)), &[pattern.to_owned()]);
         let lines: Vec<_> = found.by_pattern().remove(0).map(|m| (m.first, m.last)).collect();
-        assert_eq!(found.counts().next().map(|count| count.matches), Some(lines.len()));
+        assert_eq!(found.counts().next(), Some(lines.len()));
         lines
     }
 
@@ -416,7 +391,6 @@ mod tests {
         assert_eq!(lines(code, "__init__"), [(1, 1), (3, 3)]);
         assert_eq!(lines(code, "init").len(), 4);
         assert_eq!(lines(code, "a[0](x)"), [(2, 2)]);
-        assert_eq!(lines(code, "_init_()"), [(1, 1)], "emphasis in the pattern");
 
         let request = "Accept: */*\nAccept: text/* \\*\nhttps://example.org/a/b and `a/b`\n\
                        a = [[10], []]; ~~b~~\nsee [the_a [0]](https://example.org/) and ![1]\n\
@@ -430,7 +404,7 @@ mod tests {
             ("![", vec![(5, 5)]),
             ("~~", vec![(4, 4), (4, 4)]),
             ("see the_a", vec![(5, 5)]),
-            ("**accept**: *text*", vec![(2, 2)]),
+            ("**accept**: *text*", vec![]),
             ("-all", vec![(6, 6), (6, 6)]),
             ("--all", vec![(6, 6)]),
             ("5 \u{2014} 6", vec![]),
@@ -443,15 +417,14 @@ mod tests {
         let parser = "if this == \"[\":\n    find(r\"\\[a\\]\")\nset[a].b(c)";
         assert_eq!(lines(parser, "\\["), [(2, 2)]);
         assert_eq!(lines(parser, "\\"), [(2, 2), (2, 2)]);
-        assert_eq!(lines(parser, "\\."), []);
-        assert_eq!(lines(parser, "set\\[a\\]\\.b"), [(3, 3)], "escapes that only a regular expression needs");
+        assert_eq!(lines(parser, "set\\[a\\]\\.b"), [], "escapes that only a regular expression needs");
     }
 
     #[test]
     fn every_mark_in_code_counts() {
         let page = "**x2** and `x**2`, `f_ x` or `a|b`\n\n| `a\\|c` | ``a`d`` |\n|--|--|\n\
                     - > ```python\n  > [x**2 for x in y]\n  > >>> (x*2)[0](a.b)\n  > ```\n\
-                    **x2**, `quotes' and *old* `ones'\n\
+                    **x2**\n\
                     1.\t```\n\tx**2\n\t````\nan *old* backtick (`` ` ``), as in `` `x*2` ``";
         for (pattern, expected) in [
             ("x2", vec![(1, 1), (9, 9)]),
@@ -461,13 +434,10 @@ mod tests {
             ("a|c | a`d", vec![(3, 3)]),
             ("for x in y] >>> (x*2)[0](a.b)", vec![(6, 7)]),
             ("x*2 [0]", vec![]),
-            ("quotes' and old `ones'", vec![(9, 9)]),
             ("an old backtick (`), as in `x*2`", vec![(13, 13)]),
         ] {
             assert_eq!(lines(page, pattern), expected, "{pattern}");
         }
-        let near = Matches::new(&Listing::markdown(&Remote::new(page)), &["[x*2 for".into(), "f x".into()]);
-        assert_eq!(near.counts().collect::<Vec<_>>(), [Count { matches: 1, without_marks: true }; 2]);
     }
 
     #[test]
@@ -478,40 +448,32 @@ mod tests {
              - | sign<br>on | `>=4` |\n> to sign\n> off by name",
         );
         let count = |listing: &Listing, pattern: &str| {
-            let count = Matches::new(listing, &[pattern.to_owned()]).counts().next().expect("a count");
-            (count.matches, count.without_marks)
+            Matches::new(listing, &[pattern.to_owned()]).counts().next().expect("a count")
         };
         let page = Listing::markdown(&text);
         for (pattern, expected) in [
-            (">=3.9", (0, false)),
-            (">=4", (1, false)),
-            ("NOCURL", (1, true)),
-            ("a0", (0, false)),
-            ("[1]", (0, false)),
-            ("the <br> element", (1, false)),
-            ("the __init__ method", (1, false)),
-            ("sign on", (1, false)),
-            ("sign off", (1, false)),
-            ("by __name__", (1, true)),
-            ("**python**", (1, true)),
-            ("a\\[0\\]", (1, true)),
-            ("a|b", (1, true)),
-            ("Vec<i8>", (0, false)),
-            ("--force", (0, false)),
+            (">=3.9", 0),
+            (">=4", 1),
+            ("NOCURL", 0),
+            ("a0", 0),
+            ("[1]", 0),
+            ("the <br> element", 1),
+            ("the __init__ method", 1),
+            ("sign on", 1),
+            ("sign off", 1),
+            ("by __name__", 0),
+            ("**python**", 0),
+            ("a\\[0\\]", 0),
+            ("a|b", 0),
+            ("Vec<i8>", 0),
+            ("--force", 0),
         ] {
             assert_eq!(count(&page, pattern), expected, "{pattern}");
         }
-        let twice = Matches::new(&page, &["__on__".into()]);
-        assert_eq!(twice.counts().next(), Some(Count { matches: 2, without_marks: true }));
-        assert_eq!(twice.by_pattern().remove(0).count(), 1, "one place is enough");
         let source = Listing::site(&text);
-        for (pattern, expected) in [
-            ("`>=4` | > to", (1, false)),
-            ("the __init__ method", (1, true)),
-            ("a\\[0\\]", (1, true)),
-            ("a `Vec<u8>`", (1, true)),
-            ("--force", (0, false)),
-        ] {
+        for (pattern, expected) in
+            [("`>=4` | > to", 1), ("the __init__ method", 0), ("a\\[0\\]", 0), ("a `Vec<u8>`", 0), ("--force", 0)]
+        {
             assert_eq!(count(&source, pattern), expected, "in a file that isn't Markdown: {pattern}");
         }
     }
@@ -522,7 +484,7 @@ mod tests {
         let markdown = Listing::markdown(&Remote::new("[Merge](a.md)<branch> or<br />none"));
         for (listing, pattern) in [(page, "merge<branch> or none"), (markdown, "merge or none")] {
             let found = Matches::new(&listing, &[pattern.to_owned()]);
-            assert_eq!(found.counts().next(), Some(Count { matches: 1, without_marks: false }), "{pattern}");
+            assert_eq!(found.counts().next(), Some(1), "{pattern}");
         }
     }
 
@@ -543,7 +505,7 @@ mod tests {
             listing.push_site(&Remote::new(page));
         }
         let found = Matches::new(&listing, &["half second".into(), "page".into()]);
-        assert_eq!(found.counts().map(|count| count.matches).collect::<Vec<_>>(), [1, 0]);
+        assert_eq!(found.counts().collect::<Vec<_>>(), [1, 0]);
         assert_eq!(found.by_pattern().remove(0).next(), Some(Match { first: 2, last: 4 }));
     }
 
