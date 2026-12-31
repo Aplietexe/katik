@@ -24,7 +24,7 @@ LINE_NUMBER_CLASS = re.compile(r"(?i)(?:^|[\s-])(?:ln|lnt|lines|line-?nos?|line-
 # more for small screens, and the file names that Google has in its samples.
 BESIDE_THE_TEXT = (
     "pre .twoslash-popover[aria-hidden=true], pre [class=twoslash-hover] > .twoslash-popup-container, "
-    "pre .v-popper__popper--hidden, .fragment .ttc, "
+    "pre .v-popper__popper--hidden, pre [data-component=Tooltip], .fragment .ttc, "
     "details-menu, .react-directory-row-name-cell-small-screen, pre div.nocode"
 )
 SHOWING_CLASSES = "block inline inline-block flex inline-flex grid table table-row table-cell contents".split()
@@ -224,6 +224,9 @@ type Places = Counter[tuple[str, str, str]]
 
 
 def _tables_with_moved_values(body: LexborNode, markdown: str) -> Iterator[str]:
+    # Katik explains an abbreviation after its first mention.
+    for name in body.css("abbr[title], acronym[title]"):
+        markdown = markdown.replace(f" ({name.attributes['title']})", "", 1)
     made = [(rows, set(chain(*rows))) for rows in _pipe_tables(markdown)]
     for table in body.css("table"):
         if table.css("table table, script, style, pre, select, [style*=display]") or any(map(_hidden, table.css("*"))):
