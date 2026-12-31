@@ -135,7 +135,7 @@ fn tables_keep_every_value_in_its_column() {
     );
     check(
         "<table><tr><td colspan=2>Bridges<br>and|or fords<tr><td>a<td>b</tr><caption>In metres</caption></table>",
-        &format!("In metres\nBridges and|or fords\n{TWO_COLUMNS}\n| a | b |"),
+        &format!("In metres\nBridges and|or fords\n\n{TWO_COLUMNS}\n| a | b |"),
     );
     check(
         "<table><tr><td>a<td>b<tr><td colspan=9999999999999>c<td>d</table>",

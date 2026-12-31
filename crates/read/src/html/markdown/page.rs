@@ -104,10 +104,11 @@ impl Page {
                 self.push(Context::Indent { unwritten_marker: None, width: 2 });
             }
             Kind::Table { .. } if table::is_data(outline, node) => {
-                self.end_line(Gap::EmptyLine);
-                let lines = table::lines(outline, node);
-                if !lines.is_empty() {
-                    self.put(lines, 0);
+                for lines in table::titles_and_rows(outline, node) {
+                    self.end_line(Gap::EmptyLine);
+                    if !lines.is_empty() {
+                        self.put(lines, 0);
+                    }
                 }
                 self.gap = Gap::EmptyLine;
                 walk.skip_subtree();

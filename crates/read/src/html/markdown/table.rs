@@ -51,7 +51,7 @@ pub fn is_data(outline: &Outline, node: usize) -> bool {
     most_side_by_side >= 2 && unfit_cells * 4 < filled_cells && characters_in_long_cells * 2 <= outline.characters(node)
 }
 
-pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
+pub fn titles_and_rows(outline: &Outline, table: usize) -> [Vec<String>; 2] {
     let rows: Vec<Row> = rows(outline, table).collect();
     let width = |row: &Row| row.cells.iter().map(|cell| cell.columns).sum();
     let widest = rows.iter().filter(|row| row.cells.len() > 1).map(width).max().unwrap_or(1);
@@ -86,8 +86,8 @@ pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
     let captions = rows_and_captions(outline, table)
         .filter(|node| matches!(outline.nodes[*node].kind, Kind::Caption))
         .map(|caption| inline::one_line(outline, caption, " "));
-    let mut lines: Vec<String> = captions.filter(|caption| !caption.is_empty()).collect();
-    let mut started = false;
+    let mut titles: Vec<String> = captions.filter(|caption| !caption.is_empty()).collect();
+    let mut lines: Vec<String> = Vec::new();
     for (row, slots) in rows.iter().zip(&grid) {
         let slot = |x: &usize| slots.get(*x).copied().flatten();
         let text = |x: &usize| slot(x).map_or("", |cell| cells[cell].1.as_str());
@@ -100,7 +100,11 @@ pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
             .filter(|first| columns_with_text.len() > 1 && columns_with_text.iter().all(|x| slot(x) == Some(*first)));
         if let Some(cell) = across_the_table {
             let (node, text) = &cells[cell];
-            lines.push(if started { format!("| {text} |") } else { inline::one_line(outline, *node, " ") });
+            if lines.is_empty() {
+                titles.push(inline::one_line(outline, *node, " "));
+            } else {
+                lines.push(format!("| {text} |"));
+            }
             continue;
         }
         let mut line = String::from("|");
@@ -108,8 +112,7 @@ pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
             let text = text(x);
             line.extend([if text.is_empty() { "" } else { " " }, text, " |"]);
         }
-        if !started {
-            started = true;
+        if lines.is_empty() {
             let separator = format!("|{}", " --- |".repeat(columns_with_text.len()));
             if row.header || row.cells.iter().all(|cell| cell.header) {
                 lines.extend([line, separator]);
@@ -120,5 +123,5 @@ pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
         }
         lines.push(line);
     }
-    lines
+    [titles, lines]
 }
