@@ -103,6 +103,8 @@ With `raw`, show the final document as the server sent it, without rewriting lin
 
 Reuse a complete response, including one from a failed visit, for 15 minutes after its last open by URL. Failures for `cut`, `timeout` and `katik` don't count as complete, since another visit may succeed. On reuse, say when Katik fetched the copy and how to refresh it. Opening the copy by reference doesn't depend on that window or extend it.
 
+URLs that differ only after the `#` get separate copies, because a page's scripts can read that part. Links to several lines of a file on GitHub share one.
+
 A refresh reports the new visit's result. It never extends the earlier copy's window.
 
 | Refresh result | Copy to reuse on later opens by URL |

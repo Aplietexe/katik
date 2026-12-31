@@ -2,7 +2,8 @@ use crate::{
     exports::github_line,
     lock,
     mcp::{DELIVERY_TIME, OPEN_TIME},
-    saved::{Saved, explain},
+    reading::GITHUB_FILES,
+    saved::{Original, Saved, explain},
     visit::{self, Visitor},
 };
 use futures_util::{
@@ -103,7 +104,8 @@ impl Session {
     }
 
     async fn open_address(&self, address: &Address, refresh: bool, until: Instant) -> Result<Opened, Reply> {
-        let (download, reused) = self.download(address.url(), refresh);
+        let (file, line) = github_line(address.url()).unzip();
+        let (download, reused) = self.download(file.as_ref().unwrap_or(address.url()), refresh);
         let failed = |failure| Err(explain(&failure, None, None, None));
         let saved = match tokio::time::timeout_at(until, download).await {
             Ok(Some(visited)) => visited?,
@@ -113,7 +115,8 @@ impl Session {
                 return failed(visit::timeout(Stage::Document, problem));
             }
         };
-        let file_line = github_line(address.url(), &saved);
+        let is_file = |original: &Original| original.final_url.host_str() == Some(GITHUB_FILES);
+        let file_line = line.filter(|_| saved.original.as_ref().is_some_and(is_file));
         Ok(Opened { saved, place: Place::Start, file_line, reused })
     }
 

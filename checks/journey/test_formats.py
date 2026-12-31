@@ -264,6 +264,7 @@ def test_github_file(web: Web, katik: Katik) -> None:
     assert page.lines == {120: "let flow_120 = 120;", 121: "let flow_121 = 121;"}
     past = katik.open(f"{link}#L900")
     assert past.notes == ["There is no line 900. The text has 300."]
+    assert len(web.seen(raw)) == 1
     assert page.url == raw
     assert not web.seen(link)
     assert katik.open(f"{raw}#L120", max_lines=2).lines == page.lines

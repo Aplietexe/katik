@@ -1,7 +1,7 @@
 //! GitHub and Google have the content of some links at another address too. The page itself shows only a part of it, or
 //! nothing but a toolbar.
 
-use crate::{reading::GITHUB_FILES, saved::Saved};
+use crate::reading::GITHUB_FILES;
 use std::{collections::HashMap, num::NonZeroUsize};
 use url::{Url, form_urlencoded};
 
@@ -100,10 +100,13 @@ fn on_google(url: &Url, parts: &[&str]) -> Vec<Found> {
     found.into_iter().map(|(address, note)| (address, String::new(), note)).collect()
 }
 
-pub fn github_line(url: &Url, saved: &Saved) -> Option<NonZeroUsize> {
-    let final_url = &saved.original.as_ref()?.final_url;
+/// The address of a file on GitHub without the line that it names, so that links to several lines share a copy.
+pub fn github_line(url: &Url) -> Option<(Url, NonZeroUsize)> {
     let digits = url.fragment()?.strip_prefix('L')?.split(|c: char| !c.is_ascii_digit()).next()?;
-    (final_url.host_str() == Some(GITHUB_FILES)).then(|| digits.parse().ok())?
+    let line = digits.parse().ok().filter(|_| matches!(url.host_str(), Some("github.com" | GITHUB_FILES)))?;
+    let mut file = url.clone();
+    file.set_fragment(None);
+    Some((file, line))
 }
 
 #[cfg(test)]
