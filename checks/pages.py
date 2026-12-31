@@ -16,7 +16,7 @@ import os
 import sys
 from collections import Counter
 from collections.abc import Iterable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Executor, ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
 from hashlib import sha256
@@ -117,15 +117,15 @@ def serve(web: Web, page: Page) -> None:
         web[made_up] = redirect(destination)
 
 
-def visit(web: Web, versions: Path, page: Page) -> Visit:
+def visit(web: Web, versions: Path, processes: Executor, page: Page) -> Visit:
     try:
         with fresh_session_without_keys(versions) as katik:
-            return judge(web, katik, page)
+            return judge(web, katik, processes, page)
     except AssertionError as surprise:
         return Visit(page, inconclusive=f"The reply breaks the format. {surprise}")
 
 
-def judge(web: Web, katik: Katik, page: Page) -> Visit:
+def judge(web: Web, katik: Katik, processes: Executor, page: Page) -> Visit:
     reply = katik.open(page.url)
     if not web.seen(as_requested(page.final)):
         return Visit(page, inconclusive="Katik never asked for the saved page.")
@@ -138,7 +138,8 @@ def judge(web: Web, katik: Katik, page: Page) -> Visit:
         return Visit(page, ran_scripts=True)
     if reply.saved is None or reply.saved.suffix != ".md":
         return Visit(page)
-    return Visit(page, comparison=compare(page.source, reply.saved.read_text()))
+    comparing = processes.submit(compare, page.source, reply.saved.read_text())
+    return Visit(page, comparison=comparing.result())
 
 
 def wrong_outcomes(visits: list[Visit]) -> list[str]:
@@ -189,11 +190,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("collection", type=Path, nargs="?", default=COLLECTION)
     pages = read_collection(parser.parse_args().collection)
-    with Web() as web, ThreadPoolExecutor(VISITS_AT_ONCE) as pool:
+    with Web() as web, ThreadPoolExecutor(VISITS_AT_ONCE) as pool, ProcessPoolExecutor() as processes:
         web.missing = CUT
         for page in pages:
             serve(web, page)
-        visits = list(pool.map(partial(visit, web, Path(os.environ["KATIK_VERSIONS"])), pages))
+        visits = list(pool.map(partial(visit, web, Path(os.environ["KATIK_VERSIONS"]), processes), pages))
     open_questions = [f"{visit.page.url} {visit.inconclusive}" for visit in visits if visit.inconclusive]
     visits = [visit for visit in visits if not visit.inconclusive]
     wrong, damaged = wrong_outcomes(visits), damaged_texts(visits)
