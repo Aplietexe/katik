@@ -333,6 +333,10 @@ def test_google_documents(web: Web, katik: Katik) -> None:
     detour = "https://www.google.com/url?q=https://river.example.org/gates?v%3D2&amp;sa=D&amp;source=editors"
     web[f"{plan}/mobilebasic"] = answer(article("Flood plan", f'It follows <a href="{detour}">the manual</a>.'))
     assert "It follows [the manual](https://river.example.org/gates?v=2)." in katik.open(f"{plan}/edit?tab=t.0").text
+    web[f"{plan}/mobilebasic?tab=t.x7"] = answer(article("Flood plan", "Keep the upper gate closed."))
+    annex = katik.open(f"{plan}/edit?tab=t.x7#heading=h.2")
+    assert "Keep the upper gate closed." in annex.text
+    assert "only one tab" in annex.notes[0]
 
     web[f"{sheets}/export?format=csv&gid=7"] = answer("gate,flow\nupper,1.5\n", kind="text/csv")
     web["https://short.example.org/flows"] = redirect(f"{sheets}/edit#gid=7")

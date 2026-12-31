@@ -10,7 +10,7 @@ NUMBERS = r"\d+(?:(?: to |-)\d+)?(?:, \d+(?:(?: to |-)\d+)?)*(?: and \d+(?:(?: t
 NOTES = (
     r"The site also shows a payment notice\.",
     r"Menus are at the end\.",
-    r"This is only one sheet\. All of them are at docs\.google\.com/[\w/?=]+\.",
+    r"This is only one (?:tab|sheet)\. All of them are at docs\.google\.com/[\w/?=]+\.",
     r"The slides with their pictures are at docs\.google\.com/[\w/]+\.",
     r"This is only the diff\. The commit messages are at api\.github\.com/[\w/]+, under [\w/.]+, [\w/]+ or [\w/.]+\.",
     rf"Pages? {NUMBERS} ha(?:s|ve) little text\. Open {PLACE} with format image to see (?:one|it)\.",

@@ -93,7 +93,7 @@ For a partial result, put `Incomplete` on its own line before the reference and 
 
 For a public GitHub file link, open the raw file at the requested line, such as `#L120`. For a link to a commit, a comparison or a pull request's changed files, open GitHub's plain diff, because the page shows only part of a large one. Say where to find the messages that a diff leaves out. If GitHub doesn't have the plain text, try the original URL.
 
-For a link to a Google document, open the content that Google exports, because the page itself holds only the toolbar. That's the text of a document or of slides, the linked sheet as CSV and the file behind a link to Google Drive. Say where to find the pictures of slides and the other sheets.
+For a link to a Google document, open the content that Google exports, because the page itself holds only the toolbar. That's the text of a document, of its linked tab or of slides, the linked sheet as CSV and the file behind a link to Google Drive. Say where to find the pictures of slides and the other tabs and sheets.
 
 With `raw`, show the final document as the server sent it, without rewriting links. Flag any truncation or later changes by scripts. Since line numbers depend on the format, tell callers to keep `raw` when continuing. For binary files, return just the file details.
 

@@ -7,6 +7,7 @@ use url::{Url, form_urlencoded};
 
 const ONLY_THE_DIFF: &str = "This is only the diff. The commit messages are at api.github.com/repos/OWNER/REPO, under \
     commits/SHA, pulls/NUMBER/commits or compare/BASE...HEAD.";
+const ONLY_ONE_TAB: &str = "This is only one tab. All of them are at docs.google.com/document/d/ID/mobilebasic.";
 const ONLY_ONE_SHEET: &str =
     "This is only one sheet. All of them are at docs.google.com/spreadsheets/d/ID/export?format=xlsx.";
 const NO_PICTURES: &str = "The slides with their pictures are at docs.google.com/presentation/d/ID/export/pdf.";
@@ -59,7 +60,7 @@ fn on_github(parts: &[&str]) -> Vec<Found> {
     }
 }
 
-/// The text of a document or of slides with their notes, one sheet, or a file on Google Drive.
+/// The text of a document, of one of its tabs or of slides with their notes, one sheet, or a file on Google Drive.
 fn on_google(url: &Url, parts: &[&str]) -> Option<Found> {
     let ([kind, .., "d", id] | [kind, .., "d", id, "edit" | "view" | "preview" | "embed"]) = parts else { return None };
     let in_fragment = form_urlencoded::parse(url.fragment().unwrap_or_default().as_bytes());
@@ -67,7 +68,11 @@ fn on_google(url: &Url, parts: &[&str]) -> Option<Found> {
     let parameter = |name| parameters.get(name).map(|value| format!("&{name}={value}")).unwrap_or_default();
     let document = format!("https://docs.google.com/{kind}/d/{id}");
     let (address, note) = match *kind {
-        "document" => (format!("{document}/mobilebasic"), None),
+        "document" => match parameters.get("tab") {
+            // Browsers show this one in the address of the whole document.
+            Some(tab) if tab != "t.0" => (format!("{document}/mobilebasic?tab={tab}"), Some(ONLY_ONE_TAB)),
+            _ => (format!("{document}/mobilebasic"), None),
+        },
         "presentation" => (format!("{document}/htmlpresent"), Some(NO_PICTURES)),
         "spreadsheets" => (format!("{document}/export?format=csv{}", parameter("gid")), Some(ONLY_ONE_SHEET)),
         "file" => {
@@ -128,6 +133,7 @@ mod tests {
         for (page, expected) in [
             ("docs.google.com/document/d/1aB/edit?tab=t.0", &*document),
             ("docs.google.com/document/u/1/d/1aB/", &document),
+            ("docs.google.com/document/d/1aB/edit?tab=t.x7#heading=h.2", &format!("{document}?tab=t.x7")),
             ("docs.google.com/presentation/d/1aB/edit", &format!("{docs}/presentation/d/1aB/htmlpresent")),
             ("docs.google.com/spreadsheets/d/1aB/edit#gid=7", &format!("{sheet}&gid=7")),
             ("docs.google.com/spreadsheets/d/1aB/edit?gid=7#gid=7", &format!("{sheet}&gid=7")),
