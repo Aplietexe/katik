@@ -21,7 +21,7 @@ WRONG = {
     **{
         f"{domain!r} as domain": ("web_search", {"queries": ["a"], "domains": [domain]})
         for domain in (
-            *("https://a.org/path", "a.org/path", "a.org:8080", "a.org?b=c", "a.org#b", "user@a.org", ":secret@a.org"),
+            *("https://a.org/path", "a.org/path", "a.org:443", "a.org?b=c", "a.org#b", "user@a.org", ":secret@a.org"),
             *("10.0.0.1", ""),
         )
     },

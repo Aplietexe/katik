@@ -1,7 +1,7 @@
 //! `Err` from a `parse` rejects the whole call. An error inside `sources` or `queries` concerns that item alone.
 
 use crate::reference::Reference;
-use url::Url;
+use url::{Host, Url};
 
 /// A source or a query as the caller wrote it, or what's wrong with it.
 pub type Item = Result<String, String>;
@@ -184,10 +184,10 @@ fn parse_query(query: String) -> Result<String, String> {
 }
 
 fn parse_domain(domain: &str) -> Result<String, String> {
-    let host = domain.trim().trim_start_matches("*.").trim_end_matches('.');
-    let name = |url: Url| url.domain().filter(|name| url.as_str() == format!("https://{name}/")).map(str::to_owned);
-    let found = Url::parse(&format!("https://{host}/")).ok().and_then(name);
-    found.ok_or_else(|| "Write each domain as a host name, such as example.org.".to_owned())
+    match Host::parse(domain.trim().trim_start_matches("*.").trim_end_matches('.')) {
+        Ok(Host::Domain(name)) => Ok(name),
+        _ => Err("Write each domain as a host name, such as example.org.".into()),
+    }
 }
 
 #[cfg(test)]
