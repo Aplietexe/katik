@@ -222,15 +222,14 @@
       return node.matches?.(`${kinds}, a, script, style`) ? "" : [...node.childNodes].map(words).join(" ").trim();
     };
     const around = node => node && (words(node) || around(node.parentNode || node.host));
-    const buttons = roots(document).flatMap(root => [...root.querySelectorAll(kinds)]);
-    const button = buttons.find(({ textContent, value, parentNode }) => {
+    const accepts = ({ textContent, value, parentNode }) => {
       const name = textContent.trim() || value;
-      const accepts = yes.test(name) && !no.test(name);
-      return accepts && /cookie|consent|privacy|terms|conditions/i.test(around(parentNode));
-    });
-    if (!button) return null;
-    const { x, y, width, height } = button.getBoundingClientRect();
-    return { x: x + width / 2, y: y + height / 2 };
+      return yes.test(name) && !no.test(name) && /cookie|consent|privacy|terms|conditions/i.test(around(parentNode));
+    };
+    const buttons = roots(document).flatMap(root => [...root.querySelectorAll(kinds)]).filter(accepts);
+    // What isn't displayed has no size.
+    const place = buttons.map(button => button.getBoundingClientRect()).find(({ width, height }) => width && height);
+    return place && { x: place.x + place.width / 2, y: place.y + place.height / 2 };
   };
   Object.defineProperty(window, unguessableGlobal, { value: { look, read, accept } });
 

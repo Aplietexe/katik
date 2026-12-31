@@ -350,9 +350,8 @@ fn pages_after_their_scripts_ran() {
         <a href=/crossings>All crossings</a> <a href=/crew>The crew</a>";
     for (browser, html, expected) in [
         (&RENDERED, shell, "Empty, scripts"),
-        // Front pages can be this short. As long as scripts run, more may come.
-        (&RENDERED, links, "readable"),
-        (&RENDERED, &format!("{links}<script src=/main.js></script>"), "readable, scripts"),
+        // Front pages can be this short, but more may still come.
+        (&RENDERED, links, "readable, scripts"),
         (
             &RENDERED,
             "<title>Brass bell - Search</title><p>There are no results for brass bell.</p><p>Check your spelling.</p>
@@ -369,7 +368,7 @@ fn pages_after_their_scripts_ran() {
         (&RENDERED, gone, "readable"),
         // Many sites refuse to say who the visitor is before a sign-in.
         (&forbidden, gone, "readable"),
-        (&checked, gone, "Blocked, other identity"),
+        (&checked, gone, "Blocked, other identity, scripts"),
         (&RENDERED, ANUBIS, "Blocked, other identity, scripts"),
         (
             &RENDERED,

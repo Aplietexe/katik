@@ -76,7 +76,6 @@ struct Page<'a, F> {
     rendered: Rendered,
     arrived_at: Instant,
     reading: Reading,
-    is_readable: bool,
     /// Did Katik already look for a button that accepts cookies or terms?
     accepted: bool,
     answers: FuturesUnordered<Answer<'a>>,
@@ -117,7 +116,6 @@ pub async fn run<F: FnMut(&Rendered) -> Finding>(
         rendered: Rendered { document, html: String::new(), scripts: Scripts::default(), is_late: false },
         arrived_at: now,
         reading: Reading::default(),
-        is_readable: false,
         accepted: false,
         answers: FuturesUnordered::new(),
         data_goes_on: Arc::default(),
@@ -293,9 +291,7 @@ impl<'a, F: FnMut(&Rendered) -> Finding> Page<'a, F> {
                 if shown.address.origin() == self.rendered.document.final_url.origin() {
                     self.rendered.document.final_url = shown.address;
                 }
-                let finding = (self.visit.judge)(&self.rendered);
-                self.is_readable = matches!(finding, Finding::Readable { .. });
-                let good = !finding.can_scripts_help();
+                let good = !(self.visit.judge)(&self.rendered).can_scripts_help();
                 self.reading.read(&look, self.rendered.html.len(), good, self.arrived_at.elapsed());
                 look
             }),
@@ -331,7 +327,7 @@ impl<'a, F: FnMut(&Rendered) -> Finding> Page<'a, F> {
         }
         match self.reading.next(&look, loading, now, self.visit.until - self.arrived_at) {
             Next::Read => self.evaluate("read()", Question::Read(look)),
-            Next::End if !self.is_readable && !replace(&mut self.accepted, true) => {
+            Next::End if !self.reading.is_good() && !replace(&mut self.accepted, true) => {
                 self.evaluate("accept()", Question::Accept);
             }
             Next::End => self.ask_for_cookies(),

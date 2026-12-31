@@ -50,10 +50,6 @@ pub struct Page {
 }
 
 impl Page {
-    fn can_still_change(&self) -> bool {
-        self.scripts > 0 || self.moves_on
-    }
-
     fn letters_not_shown(&self) -> usize {
         self.hidden_paragraph_letters + self.article_data_letters
     }
@@ -77,7 +73,7 @@ impl Page {
     /// alone can be a menu, as on RTINGS, whose reviews come with scripts.
     fn scripts_could_add(&self) -> bool {
         let is_index = self.lists_links() && (self.heading_letters > 0 || self.unlinked_letters >= MIN_CONTENT_LETTERS);
-        self.can_still_change() && !is_index && self.unlinked_letters + self.article_data_letters < MAX_DOUBTFUL_LETTERS
+        !is_index && self.unlinked_letters + self.article_data_letters < MAX_DOUBTFUL_LETTERS
     }
 }
 
@@ -235,10 +231,15 @@ pub fn judge(arrival: &Arrival<'_>) -> Finding {
     }
 }
 
+/// Can the page still change? In the browser, scripts may have removed their own elements.
+fn can_change(page: &Page, arrival: &Arrival<'_>) -> bool {
+    arrival.browser.is_some() || page.scripts > 0 || page.moves_on
+}
+
 /// Could scripts bring more of a readable page, such as the results of a search?
 fn may_grow(page: &Page, arrival: &Arrival<'_>) -> bool {
     let (address, is_first_look) = (arrival.address, arrival.browser.is_none());
-    if !page.can_still_change() || arrival.status >= 400 {
+    if !can_change(page, arrival) || arrival.status >= 400 {
         return false;
     }
     if is_first_look && page.scripts_could_add() {
@@ -370,7 +371,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         return Some(Obstacle { by: Some("Meta"), ..found.quote(address.as_str()) });
     }
     if !is_absent(status)
-        && let Some(found) = bare(page)
+        && let Some(found) = bare(page, arrival)
     {
         return Some(found);
     }
@@ -409,14 +410,14 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
     }
     // Scripts can still replace a short text, unless they have run and it says that something is missing.
     let says_so = arrival.browser.is_some() && page.text.lines().any(wording::says_missing);
-    let is_shell = page.unlinked_letters <= 15 && page.can_still_change() && !says_so;
+    let is_shell = page.unlinked_letters <= 15 && can_change(page, arrival) && !says_so;
     // If a check answers instead of the site, a page of Thingiverse says that the thing never existed.
     if says_so
         && !is_absent(status)
         && page.is_doubtful()
         && let Some(found) = checked_data(arrival)
     {
-        return Some(found.scripts(page.can_still_change()));
+        return Some(found);
     }
     let is_error = status >= 400 && !told.is_empty();
     if (is_missing || is_error) && !is_shell {
@@ -428,7 +429,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         return Some(found);
     }
     let template = opening(page, MAX_LETTERS_BEFORE_A_NOTICE).into_iter().find(|line| line.starts_with("{{"));
-    if let Some(line) = template.filter(|_| arrival.browser.is_none() && page.can_still_change()) {
+    if let Some(line) = template.filter(|_| arrival.browser.is_none() && can_change(page, arrival)) {
         let finding = "The page shows a template that its scripts fill in.";
         return Some(Obstacle::new(Reason::Empty, Stage::Document, finding).quote(line).scripts(true));
     }
@@ -456,7 +457,7 @@ fn says_missing(page: &Page, requested: &Url) -> bool {
 }
 
 /// A page without text whose few scripts do one thing, such as a check.
-fn bare(page: &Page) -> Option<Obstacle> {
+fn bare(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
     if page.unlinked_letters >= 30 || page.scripts > 3 || page.code.len() > 20_000 {
         return None;
     }
@@ -466,7 +467,7 @@ fn bare(page: &Page) -> Option<Obstacle> {
     signs.iter().any(|sign| code.contains(sign)).then(|| {
         let finding = "The page holds only the code of a check.";
         let found = Obstacle::new(Reason::Blocked, Stage::Document, finding);
-        found.quote(page.title.trim()).scripts(page.can_still_change())
+        found.quote(page.title.trim()).scripts(can_change(page, arrival))
     })
 }
 
@@ -482,15 +483,15 @@ fn unfinished(page: &Page, end: End) -> Option<Obstacle> {
 
 /// Is there nothing to read, and why?
 fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
-    // Other requests may still bring the content.
     if page.is_sparse()
         && let Some(found) = checked_data(arrival).or_else(|| refused_data(arrival))
     {
-        return Some(found.scripts(page.can_still_change()));
+        return Some(found);
     }
+    let can_change = can_change(page, arrival);
     let all = letters(&page.text) + page.menu_letters + page.letters_not_shown();
     let is_blank = match arrival.browser {
-        None if page.can_still_change() => page.is_sparse(),
+        None if can_change => page.is_sparse(),
         Some(_) => all < MIN_CAPTION_LETTERS && page.frames == 0,
         None => all == 0 && page.frames == 0,
     };
@@ -500,22 +501,23 @@ fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
     let title = page.title.trim();
     let text = page.text.lines().collect::<Vec<_>>().join(" ");
     let found = Obstacle::new(Reason::Empty, Stage::Document, "The page holds little or no text.");
-    let found = found.quote(if text.is_empty() { title } else { &text }).scripts(page.can_still_change());
+    let found = found.quote(if text.is_empty() { title } else { &text }).scripts(can_change);
     // Some sites send nothing at all to visitors they don't want.
-    Some(found.other_identity(title.is_empty() && !page.can_still_change()))
+    Some(found.other_identity(title.is_empty() && !can_change))
 }
 
-/// Did a check answer what the scripts of a page asked for? They can't tell its answer from one of the site's.
+/// Did a check answer what the scripts of a page asked for? They can't tell its answer from one of the site's. Other
+/// requests may still bring the content.
 fn checked_data(arrival: &Arrival<'_>) -> Option<Obstacle> {
     let found = arrival.browser?.refused.iter().find_map(|refusal| announced_by_a_header(&refusal.headers))?;
-    Some(Obstacle { stage: Stage::Rendered, ..found })
+    Some(Obstacle { stage: Stage::Rendered, ..found.scripts(true) })
 }
 
 /// Did the site turn down what the scripts of a page asked for?
 fn refused_data(arrival: &Arrival<'_>) -> Option<Obstacle> {
     let Refusal { address, status, .. } = arrival.browser?.refused.first()?;
     let finding = "The page lacks its content because the site refused its requests for data.";
-    Some(Obstacle::new(Reason::Blocked, Stage::Rendered, finding).quote(format!("{status} {address}")))
+    Some(Obstacle::new(Reason::Blocked, Stage::Rendered, finding).quote(format!("{status} {address}")).scripts(true))
 }
 
 /// Judges a visit that brought no document at all.
