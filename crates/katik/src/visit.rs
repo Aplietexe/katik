@@ -1,9 +1,10 @@
 use crate::{
     directory::Directory,
+    exports::{self, Export},
     lock,
     notes::Notes,
     paths::CallerPaths,
-    reading::{self, GITHUB_FILES, NOTHING, Reading, read},
+    reading::{self, NOTHING, Reading, read},
     saved::{Files, Original, Saved, Tier, explain, name_ranges},
 };
 use katik_core::{
@@ -82,31 +83,33 @@ impl Visitor {
     }
 
     pub async fn visit(&self, copy: CopyId, url: &Url, until: Instant) -> Result<Arc<Saved>, Reply> {
-        let texts = github_texts(url);
-        let attempt = match self.first_text(&texts, until).await {
-            Some(text) => text,
+        let exports = exports::exports(url);
+        let attempt = match self.first_export(&exports, until).await {
+            Some(content) => content,
             None => {
                 let page = self.reach(url, until).await?;
-                // A link to a file can look like one to a folder until GitHub redirects it.
-                let others = github_texts(&page.final_url);
-                let text = if others == texts { None } else { self.first_text(&others, until).await };
-                text.unwrap_or(page)
+                // Short links lead to other ones, and one to a file on GitHub can look like one to a folder.
+                let others = exports::exports(&page.final_url);
+                let content = if others == exports { None } else { self.first_export(&others, until).await };
+                content.unwrap_or(page)
             }
         };
         self.save(copy, attempt, until).await
     }
 
-    async fn first_text(&self, texts: &[(Url, String)], until: Instant) -> Option<Attempt> {
-        for (address, start) in texts {
+    async fn first_export(&self, exports: &[Export], until: Instant) -> Option<Attempt> {
+        for Export { address, start, note, page_helps } in exports {
             let mut attempt = self.reach(address, until).await.ok()?;
-            if matches!(attempt.finding, Finding::Readable { .. })
-                && let Some(Arrived { document, reading, .. }) = &mut attempt.arrived
-                && document.response.status == 200
-                && document.response.body.starts_with(start.as_bytes())
-            {
-                if address.host_str() == Some("github.com") && address.path().ends_with(".diff") {
-                    reading.notes.push(ONLY_THE_DIFF.into());
-                }
+            let is_readable = matches!(attempt.finding, Finding::Readable { .. });
+            let content = attempt.arrived.as_mut().filter(|arrived| {
+                let response = &arrived.document.response;
+                is_readable && response.status == 200 && response.body.starts_with(start.as_bytes())
+            });
+            if let Some(Arrived { reading, .. }) = content {
+                reading.notes.extend(note.map(str::to_owned));
+                return Some(attempt);
+            }
+            if !page_helps {
                 return Some(attempt);
             }
         }
@@ -353,76 +356,5 @@ pub fn timeout(stage: Stage, finding: &str) -> Failure {
         by: None,
         retry_after: None,
         open_from: None,
-    }
-}
-
-const ONLY_THE_DIFF: &str = "This is only the diff. The commit messages are at api.github.com/repos/OWNER/REPO, under \
-    commits/SHA, pulls/NUMBER/commits or compare/BASE...HEAD.";
-
-/// Where GitHub has a file, a commit or a comparison as plain text, the best first, and how each has to start. Its pages
-/// show only part of a large diff.
-fn github_texts(url: &Url) -> Vec<(Url, String)> {
-    if url.host_str() != Some("github.com") {
-        return Vec::new();
-    }
-    let parts: Vec<&str> = url.path().trim_end_matches('/').split('/').skip(1).collect();
-    let [owner, repository, kind, name @ ..] = &parts[..] else { return Vec::new() };
-    let page = format!("https://github.com/{owner}/{repository}");
-    let any = |address: String| (address, String::new());
-    let texts = match (*kind, name) {
-        ("blob", [_, _, ..]) => vec![any(format!("https://{GITHUB_FILES}/{owner}/{repository}/{}", name.join("/")))],
-        ("commit" | "compare", [.., last]) if last.ends_with(".diff") || last.ends_with(".patch") => vec![],
-        // The patch has the message too, but for a merge GitHub sends the patches of other commits.
-        ("commit", [commit]) | ("pull", [_, "commits", commit]) => vec![
-            (format!("{page}/commit/{commit}.patch"), format!("From {commit}")),
-            any(format!("{page}/commit/{commit}.diff")),
-        ],
-        ("pull", [number, "files" | "changes"]) => vec![any(format!("{page}/pull/{number}.diff"))],
-        ("compare", [_, ..]) => vec![any(format!("{page}/compare/{}.diff", name.join("/")))],
-        _ => vec![],
-    };
-    texts.into_iter().filter_map(|(address, start)| Some((Url::parse(&address).ok()?, start))).collect()
-}
-
-pub fn github_line(url: &Url, saved: &Saved) -> Option<NonZeroUsize> {
-    let final_url = &saved.original.as_ref()?.final_url;
-    let digits = url.fragment()?.strip_prefix('L')?.split(|c: char| !c.is_ascii_digit()).next()?;
-    (final_url.host_str() == Some(GITHUB_FILES)).then(|| digits.parse().ok())?
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn github_links_name_plain_texts() {
-        let texts = |url: &str| {
-            let texts = github_texts(&Url::parse(url).expect("a URL")).into_iter();
-            texts.map(|(address, _)| address.into()).collect::<Vec<String>>().join(" ")
-        };
-        let github = "https://github.com/rust-lang/rust";
-        let commit = format!("{github}/commit/9fc6b43");
-        let both = format!("{commit}.patch {commit}.diff");
-        for (page, expected) in [
-            (
-                "/blob/master/library/std/src/lib.rs?plain=1#L120-L130",
-                "https://raw.githubusercontent.com/rust-lang/rust/master/library/std/src/lib.rs",
-            ),
-            ("/commit/9fc6b43", &both),
-            ("/pull/7/commits/9fc6b43#diff-1", &both),
-            ("/pull/7/files/", &format!("{github}/pull/7.diff")),
-            ("/compare/1.95.0...fix/a-leak", &format!("{github}/compare/1.95.0...fix/a-leak.diff")),
-            ("", ""),
-            ("/blob/master", ""),
-            ("/blob/master/", ""),
-            ("/commit/9fc6b43.diff", ""),
-            ("/compare", ""),
-            ("/compare/1.95.0...1.96.0.patch", ""),
-            ("/pull/7", ""),
-            ("/tree/master/library", ""),
-        ] {
-            assert_eq!(texts(&format!("{github}{page}")), expected, "{page}");
-        }
-        assert_eq!(texts("https://example.org/rust-lang/rust/blob/master/x.rs"), "");
     }
 }

@@ -12,7 +12,7 @@ When judging whether the requested page arrived, assume sites may resist automat
 
 For safety and privacy, treat all remote input as hostile, including redirects, scripts, downloads and provider replies. The exception is that nobody builds a page to use up this computer's memory or processor time.
 
-Sites send their full certificate chain. They can take a few more visits at once when links to other hosts redirect to them. Addresses and providers' error messages are at most a few thousand characters long. What follows the `#` in an address names a place on the page unless it starts with `/` or `!`, as in `#/docs`. A page that keeps moving on to other pages by itself, more than five times in a visit, never settles on one.
+Sites send their full certificate chain. They can take a few more visits at once when links to other hosts redirect to them. Addresses and providers' error messages are at most a few thousand characters long. What follows the `#` in an address names a place on the page unless it starts with `/` or `!`, as in `#/docs`, or names a sheet on Google Sheets, as in `#gid=7`. A page that keeps moving on to other pages by itself, more than five times in a visit, never settles on one.
 
 What a page hides on a wide screen has an attribute or a style of its own that says so, or a class of Bootstrap, Tailwind or GitHub such as `hidden`, `d-none` or `lg:hidden`. What's hidden above the main heading is a menu or a notice.
 

@@ -35,9 +35,10 @@ impl Address {
     }
 }
 
-/// Does what follows the `#` of an address name a page, as in `#/docs` or `#!docs`, or only a place on one?
+/// Does what follows the `#` of an address name a page, as in `#/docs`, `#!docs` or `#gid=7` for a sheet on Google
+/// Sheets, or only a place on one?
 pub fn names_page(fragment: &str) -> bool {
-    fragment.starts_with(['/', '!'])
+    fragment.starts_with(['/', '!']) || fragment.starts_with("gid=")
 }
 
 pub const MAX_SOURCES: usize = 4;

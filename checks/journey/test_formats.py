@@ -318,6 +318,42 @@ def test_github_diff(web: Web, katik: Katik) -> None:
     assert "Choose two branches to see what changed." in katik.open(one_side).text
 
 
+def test_google_documents(web: Web, katik: Katik) -> None:
+    plan, private, sheets, drive = (
+        f"https://{place}"
+        for place in (
+            "docs.google.com/document/d/1aB",
+            "docs.google.com/document/d/2cD",
+            "docs.google.com/spreadsheets/d/3eF",
+            "drive.google.com/file/d/4gH",
+        )
+    )
+    for page in (f"{plan}/edit", f"{private}/edit", f"{sheets}/edit", f"{drive}/view"):
+        web[page] = answer(article("Google Docs", "File Edit View Insert Format Tools Extensions Help"))
+    detour = "https://www.google.com/url?q=https://river.example.org/gates?v%3D2&amp;sa=D&amp;source=editors"
+    web[f"{plan}/mobilebasic"] = answer(article("Flood plan", f'It follows <a href="{detour}">the manual</a>.'))
+    assert "It follows [the manual](https://river.example.org/gates?v=2)." in katik.open(f"{plan}/edit?tab=t.0").text
+
+    web[f"{sheets}/export?format=csv&gid=7"] = answer("gate,flow\nupper,1.5\n", kind="text/csv")
+    web["https://short.example.org/flows"] = redirect(f"{sheets}/edit#gid=7")
+    for page in katik.open_all(f"{sheets}/edit#gid=7", "https://short.example.org/flows"):
+        assert page.lines[2] == "upper,1.5"
+        assert "only one sheet" in page.notes[0]
+
+    file = "https://drive.usercontent.google.com/download?id=4gH&confirm=t"
+    web[file] = answer(survey_pdf(), kind="application/octet-stream")
+    assert "The reservoir holds 4,521 cubic metres." in katik.open(f"{drive}/view?usp=sharing").text
+
+    web[f"{private}/mobilebasic"] = redirect("https://accounts.google.com/ServiceLogin")
+    web["https://accounts.google.com/ServiceLogin"] = answer(
+        '<title>Sign in</title><form><input name="email"><input type="password"></form>'
+    )
+    failure = katik.open(f"{private}/edit").failure
+    assert failure
+    assert failure["reason"] == "login"
+    assert not web.seen(f"{private}/edit"), "This page never has the text."
+
+
 def test_paging_to_the_end(web: Web, katik: Katik) -> None:
     source = [f"{n} {'water ' * (n % 40)}" for n in range(1, 2501)]
     web["https://files.example.org/log.txt"] = answer("\n".join(source), kind="text/plain")

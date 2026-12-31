@@ -1,6 +1,7 @@
 mod clients;
 mod directory;
 mod doctor;
+mod exports;
 mod find;
 mod keys;
 mod mcp;

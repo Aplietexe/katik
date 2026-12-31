@@ -1,4 +1,5 @@
 use crate::{
+    exports::github_line,
     lock,
     mcp::{DELIVERY_TIME, OPEN_TIME},
     saved::{Saved, explain},
@@ -112,7 +113,7 @@ impl Session {
                 return failed(visit::timeout(Stage::Document, problem));
             }
         };
-        let file_line = visit::github_line(address.url(), &saved);
+        let file_line = github_line(address.url(), &saved);
         Ok(Opened { saved, place: Place::Start, file_line, reused })
     }
 
