@@ -43,6 +43,15 @@ def test_a_page_that_needs_its_scripts(web: Web, katik: Katik) -> None:
     assert "Scripts may have changed this page in the browser. auto shows the result." in raw.notes
 
 
+def test_a_page_whose_scripts_read_its_whole_address(web: Web, katik: Katik) -> None:
+    script = f"""document.getElementById("app").innerHTML =
+      "<h1>Gauges</h1><p>This is the gauge " + location.hash.slice(1) + ".</p>" + {json.dumps(PROSE[1])};"""
+    web["https://spa.example.org/"] = answer(SHELL)
+    web["https://spa.example.org/app.js"] = answer(script, kind=kind("text/javascript"))
+    for gauge in ("in-the-north", "in-the-south"):
+        assert f"This is the gauge {gauge}." in katik.open(f"https://spa.example.org/#{gauge}").text
+
+
 def test_a_page_whose_data_keeps_arriving(web: Web, katik: Katik) -> None:
     pauses = [Gate() for _ in range(4)]
     level = json.dumps({"text": "".join(f"<p>{p}</p>" for p in ("The gauge read 41 metres.", *PROSE))}).encode()

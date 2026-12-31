@@ -184,7 +184,10 @@ impl Reader {
         let page = &mut self.page;
         let is_visible = context.place < Place::Hidden;
         match name {
-            "a" if attribute("href").is_some() && context.place == Place::Main => page.links += 1,
+            "a" => {
+                page.links += usize::from(attribute("href").is_some() && context.place == Place::Main);
+                add(&mut page.code, attribute("name").unwrap_or_default());
+            }
             "iframe" => add(&mut page.code, attribute("src").unwrap_or_default()),
             "form" => add(&mut page.code, attribute("action").unwrap_or_default()),
             "frame" => page.frames += 1,

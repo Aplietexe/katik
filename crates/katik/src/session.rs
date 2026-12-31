@@ -103,7 +103,7 @@ impl Session {
     }
 
     async fn open_address(&self, address: &Address, refresh: bool, until: Instant) -> Result<Opened, Reply> {
-        let (download, reused) = self.download(&address.page(), refresh);
+        let (download, reused) = self.download(address.url(), refresh);
         let failed = |failure| Err(explain(&failure, None, None, None));
         let saved = match tokio::time::timeout_at(until, download).await {
             Ok(Some(visited)) => visited?,

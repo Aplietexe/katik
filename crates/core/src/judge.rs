@@ -30,7 +30,7 @@ pub struct Page {
     pub linked_lines: String,
     /// What stands in text fields.
     pub fields: String,
-    /// Scripts, their addresses, and the ids of elements.
+    /// Scripts, their addresses, and the ids of elements and names of places.
     pub code: String,
     /// Menus and footers aren't part of `text`.
     pub menu_letters: usize,
@@ -244,7 +244,8 @@ fn may_grow(page: &Page, arrival: &Arrival<'_>) -> bool {
     if is_first_look && page.scripts_could_add() {
         return true;
     }
-    let is_thin = if is_first_look { address::ignores_search(address, page) } else { page.is_sparse() };
+    let is_for_scripts = || address::ignores_search(address, page) || address::lacks_place(address, page);
+    let is_thin = if is_first_look { is_for_scripts() } else { page.is_sparse() };
     (is_thin || address::lacks_results(address, page)) && !says_missing(page, arrival.requested)
 }
 

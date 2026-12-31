@@ -1,6 +1,7 @@
 //! What an address says about the page behind it.
 
 use super::Page;
+use percent_encoding::percent_decode_str;
 use std::collections::HashSet;
 use url::{Url, form_urlencoded};
 
@@ -34,6 +35,13 @@ pub(super) fn ignores_search(address: &Url, page: &Page) -> bool {
     let named = Text::new([&page.title, &page.headings]);
     // The page about `String` has the word in its title before anybody searches for it.
     searched(address).iter().any(|word| !fields.holds(word) && (path.holds(word) || !named.holds(word)))
+}
+
+/// Does an address name a place that its page doesn't have, as in `#feat=flexbox`? No server learns of it, so only scripts
+/// can make something of it. After `:~:` comes a text to look for.
+pub(super) fn lacks_place(address: &Url, page: &Page) -> bool {
+    let place = address.fragment().and_then(|fragment| fragment.split(":~:").next()).unwrap_or_default();
+    !page.code.contains(&*percent_decode_str(place).decode_utf8_lossy())
 }
 
 /// Does the page miss most of what its address searches for? Its title and its search field repeat every search.

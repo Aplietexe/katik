@@ -271,9 +271,10 @@ fn a_page_can_be_about_anything() {
 }
 
 #[test]
-fn searches_that_only_scripts_can_run() {
+fn addresses_that_only_scripts_can_serve() {
     let manual = format!("{}<script src=/search.js></script>", article(8));
     let found = format!("{manual}<input name=search value=Ice>");
+    let marked = format!("<a name=été></a><h2 id=tides>Tides</h2>{manual}");
     for (search, browser, html, expected) in [
         ("search=ice", None, &manual, "readable, scripts"),
         ("q=C", None, &manual, "readable, scripts"),
@@ -291,6 +292,11 @@ fn searches_that_only_scripts_can_run() {
         ("s=r", None, &manual, "readable"),
         ("s=20", None, &manual, "readable"),
         ("s=823889b656928620d2e9aa37eb4e0940", None, &manual, "readable"),
+        ("v=2#ice", None, &marked, "readable, scripts"),
+        ("v=2#tides", None, &marked, "readable"),
+        ("v=2#%C3%A9t%C3%A9", None, &marked, "readable"),
+        ("v=2#:~:text=ice", None, &marked, "readable"),
+        ("v=2#ice", Some(&RENDERED), &marked, "readable"),
         ("q=ice", Some(&RENDERED), &manual, "readable"),
         ("q=C", Some(&RENDERED), &manual, "readable"),
         ("q=404", Some(&RENDERED), &manual, "readable"),

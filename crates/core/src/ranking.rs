@@ -1,5 +1,5 @@
 use crate::{
-    args::{Address, Sites},
+    args::{Address, Sites, names_page},
     listing::Remote,
     matching,
 };
@@ -32,7 +32,7 @@ pub fn merge(first: Vec<Hit>, second: Vec<Hit>, sites: &Sites, oldest: Option<Da
     let mut hits: Vec<Hit> = Vec::new();
     let mut known: HashMap<String, usize> = HashMap::new();
     for hit in alternate(first, second).filter(|hit| allows(sites, &hit.address)) {
-        let at = *known.entry(page_key(&hit.address.page())).or_insert(hits.len());
+        let at = *known.entry(page_key(hit.address.url())).or_insert(hits.len());
         match hits.get_mut(at) {
             Some(same) => same.absorb(hit),
             None => hits.push(hit),
@@ -114,7 +114,8 @@ fn page_key(url: &Url) -> String {
             || name == "source" && value.starts_with("post_page-")
     };
     let query: Vec<_> = url.query_pairs().filter(|(name, value)| !tracking(name, value)).collect();
-    format!("{host} {:?} {path} {query:?} {:?}", url.port(), url.fragment())
+    let page = url.fragment().filter(|fragment| names_page(fragment));
+    format!("{host} {:?} {path} {query:?} {page:?}", url.port())
 }
 
 fn distinct(excerpts: Vec<Remote>) -> Vec<Remote> {

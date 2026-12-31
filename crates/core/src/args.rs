@@ -24,15 +24,6 @@ impl Address {
     pub fn url(&self) -> &Url {
         &self.0
     }
-
-    /// The page it leads to, without the name of a place on it.
-    pub fn page(&self) -> Url {
-        let mut url = self.0.clone();
-        if !url.fragment().is_some_and(names_page) {
-            url.set_fragment(None);
-        }
-        url
-    }
 }
 
 /// Does what follows the `#` of an address name a page, as in `#/docs`, `#!docs` or `#gid=7` for a sheet on Google
