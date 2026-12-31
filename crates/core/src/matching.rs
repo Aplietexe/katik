@@ -271,11 +271,12 @@ impl<'a> Folder<'a> {
                     self.piece(&code, start + done + backticks);
                 }
                 Event::SoftBreak | Event::HardBreak => self.blank_due = true,
-                Event::InlineHtml(tag) if tag.starts_with("<br") => self.blank_due = true,
+                Event::InlineHtml(tag) if &*tag == "<br>" => self.blank_due = true,
                 // A `<T>` can be part of a name.
                 Event::InlineHtml(tag)
                     if self.marks == Marks::Markdown && !tag[1..].starts_with(char::is_uppercase) =>
                 {
+                    self.blank_due |= tag.starts_with("<br");
                     self.addresses.push((start + done, source));
                 }
                 _ => self.piece(source, start + done),
@@ -517,10 +518,9 @@ mod tests {
 
     #[test]
     fn a_page_shows_tags_and_markdown_hides_them() {
-        let text = Remote::new("[Promise](https://example.org/)<void> or<br>none");
-        for (listing, pattern) in
-            [(Listing::page(&text), "promise<void> or none"), (Listing::markdown(&text), "promise or none")]
-        {
+        let page = Listing::page(&Remote::new("[Merge](a.md)<branch> or<br>none"));
+        let markdown = Listing::markdown(&Remote::new("[Merge](a.md)<branch> or<br />none"));
+        for (listing, pattern) in [(page, "merge<branch> or none"), (markdown, "merge or none")] {
             let found = Matches::new(&listing, &[pattern.to_owned()]);
             assert_eq!(found.counts().next(), Some(Count { matches: 1, without_marks: false }), "{pattern}");
         }
