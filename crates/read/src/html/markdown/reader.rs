@@ -566,6 +566,8 @@ fn treatment<'n>(name: &'n str, element: &Element, node: NodeRef<'_>) -> (&'n st
     let region = match (role, name) {
         ("navigation" | "search", _) | ("", "nav" | "search") => Some(Region::Navigation),
         ("banner", _) | ("", "header") => Some(Region::Header),
+        // Between paragraphs these hold a remark, the author of a quotation or, on Discourse, a quotation.
+        ("contentinfo" | "complementary", _) | ("", "footer" | "aside") if is_beside_text(node) => None,
         ("contentinfo", _) | ("", "footer") => Some(Region::Footer),
         ("complementary", _) | ("", "aside") => Some(Region::Aside),
         ("main", _) | ("", "main") => Some(Region::Main),
@@ -584,6 +586,12 @@ fn treatment<'n>(name: &'n str, element: &Element, node: NodeRef<'_>) -> (&'n st
         name
     };
     (treated_as, region)
+}
+
+fn is_beside_text(node: NodeRef<'_>) -> bool {
+    const NAMES: [&str; 12] = ["p", "ul", "ol", "dl", "pre", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6"];
+    let beside = [node.prev_element_sibling(), node.next_element_sibling()];
+    beside.into_iter().flatten().any(|other| other.node_name().is_some_and(|name| NAMES.contains(&&*name)))
 }
 
 fn level(name: &str, element: &Element) -> usize {

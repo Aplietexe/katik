@@ -221,7 +221,11 @@ fn menus_go_to_the_end() {
         assert_eq!(convert(html).menus_moved, expected.contains("---\n"), "from {html}");
     };
     moves(&format!("<nav><a href=/a>A</a></nav>{article}"), "# Title\nText\n\n---\n\n[A](https://example.org/a)");
-    moves(&format!("<header>Site</header>{article}<footer>Legal</footer>"), "# Title\nText\n\n---\n\nSite\n\nLegal");
+    moves(
+        &format!("<header>Site</header><main>{article}</main><footer>Legal</footer>"),
+        "# Title\nText\n\n---\n\nSite\n\nLegal",
+    );
+    moves("<p>Text<aside>Note</aside><p>More<footer>By Ada</footer>", "Text\n\nNote\n\nMore\n\nBy Ada");
     moves(&format!("<article><header>By Ada</header>{article}</article>"), "By Ada\n\n# Title\nText");
     moves("<article>Text<footer>By Ada</footer></article>", "Text\n\nBy Ada");
     moves(&format!("<header>{article}</header>Rest"), "# Title\nText\n\nRest");
