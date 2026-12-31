@@ -185,8 +185,11 @@ fn parse_query(query: String) -> Result<String, String> {
 }
 
 fn parse_domain(domain: &str) -> Result<String, String> {
+    let is_label = |label: &str| {
+        !label.is_empty() && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+    };
     match Host::parse(domain.trim().trim_start_matches("*.").trim_end_matches('.')) {
-        Ok(Host::Domain(name)) if !name.split('.').any(str::is_empty) => Ok(name),
+        Ok(Host::Domain(name)) if name.split('.').all(is_label) => Ok(name),
         _ => Err("Write each domain as a host name, such as example.org.".into()),
     }
 }
