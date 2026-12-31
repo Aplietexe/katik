@@ -92,7 +92,7 @@ const MIN_ARTICLE_LETTERS: usize = 1500;
 const MAX_NOTICE_LETTERS: usize = 700;
 const MAX_NOTICE_LINKS: usize = 100;
 const MAX_LETTERS_BEFORE_A_NOTICE: usize = 200;
-/// A longer page holds something to read, whatever its title and its address say.
+/// A longer page holds something to read.
 const MAX_DOUBTFUL_LETTERS: usize = 1000;
 
 pub fn letters(text: &str) -> usize {
@@ -413,8 +413,7 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         let is_among = |line: &str, lines: &str| lines.lines().any(|other| other == line);
         let fits = |wording: &Wording, line: &str| match wording.reason {
             Reason::Login => !asks_for_login,
-            Reason::Check | Reason::Country => true,
-            Reason::Empty => !is_missing,
+            Reason::Check | Reason::Country | Reason::Empty => true,
             // An error that only the title or a link names is what the page is about, as on Hacker News.
             _ => !is_missing && is_among(line, &page.text) && !is_among(line, &page.linked_lines),
         };
@@ -441,7 +440,6 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         }
     }
     if page.is_doubtful()
-        && !is_missing
         && let Some(found) = holds_a_check(arrival, title)
     {
         return Some(found);

@@ -1,6 +1,6 @@
 //! What an address says about the page behind it.
 
-use super::{MAX_DOUBTFUL_LETTERS, Page};
+use super::Page;
 use crate::args::names_page;
 use std::collections::HashSet;
 use url::{Url, form_urlencoded};
@@ -23,11 +23,10 @@ pub(super) fn mentions_login(url: &Url) -> bool {
 
 /// Is a sign-in form all that an address names?
 fn is_login(url: &Url) -> bool {
-    let is_form = |part: &str| {
-        let name: String = runs(part.split('.').next().unwrap_or_default()).collect();
+    segments(url).last().is_some_and(|last| {
+        let name: String = runs(last.split('.').next().unwrap_or_default()).collect();
         matches!(&*name, "login" | "signin")
-    };
-    is_form(subdomain(url)) || segments(url).last().is_some_and(|last| is_form(last))
+    })
 }
 
 /// Does a redirect lead from a page to a sign-in form?
@@ -58,7 +57,7 @@ pub(super) fn is_check(address: &Url, requested: &Url) -> bool {
 
 /// Is this the address of a page that a site shows in place of all others?
 pub(super) fn is_error(address: &Url, requested: &Url) -> bool {
-    ends_in(address, requested, &["maintenance", "unsupported", "error", "errorpage"])
+    ends_in(address, requested, &["maintenance", "unsupported", "error"])
 }
 
 /// Is this where GoDaddy sends the visitors of a domain that has no site?
@@ -109,11 +108,10 @@ fn follows_short_link(requested: &Url, address: &Url) -> bool {
 
 /// After a redirect, is the final page about something other than what was asked for?
 pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bool {
-    let is_login = mentions_login(requested) && mentions_login(address);
     if is_dead_microsoft_link(address) {
         return true;
     }
-    if address == requested || is_login || follows_short_link(requested, address) {
+    if address == requested || follows_short_link(requested, address) {
         return false;
     }
     if is_detour(address, requested) {
@@ -191,10 +189,7 @@ pub(super) fn is_unrelated(requested: &Url, page: &Page) -> bool {
     }
     let words = name(requested);
     let all = Text::new([&page.title, &page.headings, &page.text, &page.text_elsewhere, &page.fields]);
-    // A sign-in form rarely names itself.
-    page.unlinked_letters < MAX_DOUBTFUL_LETTERS
-        && words.len() >= 3
-        && !mentions_login(requested)
+    words.len() >= 3
         && all.is_mostly_latin()
         && !words.iter().any(|word| all.mentions(word))
         && !codes(&segments(requested).join(" ")).any(|code| all.mentions(&code))
