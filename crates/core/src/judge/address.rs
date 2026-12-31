@@ -147,7 +147,9 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
     if is_section && names_item(last) && !asked.iter().any(|word| all.mentions(word)) {
         return true;
     }
-    let words = name(requested);
+    // Some old addresses end in a word after the name, as in `/winter-crossings/story-1225924537066`.
+    let longest = from.iter().map(|part| named(part, requested)).max_by_key(HashSet::len);
+    let words = longest.unwrap_or_else(|| named("", requested));
     let mentioned_in = |text: &Text| words.iter().filter(|word| text.mentions(word)).count();
     // A long page uses many words, so its top counts by itself for a name of several words.
     all.is_mostly_latin()
@@ -320,11 +322,12 @@ fn is_in_host(run: &str, url: &Url) -> bool {
     runs(host(url)).collect::<String>().contains(run)
 }
 
-/// The words that name a page. A number often comes after the part of the address that holds them.
+/// The words that name a page. A number often comes after the part of the address that holds them. The parts before it
+/// name what the page belongs to, such as a repository on GitHub.
 fn name(url: &Url) -> HashSet<String> {
     let parts = segments(url);
-    let parts = parts.iter().map(|part| named(part, url));
-    parts.max_by_key(HashSet::len).unwrap_or_else(|| named("", url))
+    let mut names = parts.iter().rev().map(|part| named(part, url));
+    names.find(|words| !words.is_empty()).unwrap_or_else(|| named("", url))
 }
 
 /// The words of a path, or of a part of it, and of a query that's a single name, such as `?1936-winter-crossings`.

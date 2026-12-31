@@ -609,6 +609,9 @@ fn pages_that_only_look_like_failures() {
         "<title>Marrow Island light</title><p>Under construction</p><p>The light on Marrow Island is a tower.</p>";
     let number = "https://ferry.example/buildings/1936";
     Visit { requested: number, address: number, html: tower, ..VISIT }.check("readable");
+    let files = "https://github.com/ferry/frozen-harbor-tides/releases/expanded_assets/v1.2";
+    Visit { requested: files, address: files, html: "<li><a href=/v1.2.zip>Source code (zip)</a>", ..VISIT }
+        .check("readable");
     // The title of a notice doesn't name what was asked for.
     let berth = "https://ferry.example/help/change-your-berth";
     let help = "<title>Change your berth</title><p>Log in to continue, then pick another berth on the map.</p>";
