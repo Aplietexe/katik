@@ -2,7 +2,7 @@ use super::{MAX_BODY, NoResponse, Request, Response, header, is_open_ended, name
 use crate::policy::is_public;
 use katik_core::judge::{End, Headers, Silence};
 use reqwest::{
-    Certificate, Client,
+    Certificate, Client, Method,
     dns::{Name, Resolve, Resolving},
     header::ACCEPT_ENCODING,
     redirect, retry,
@@ -40,12 +40,21 @@ impl Katik {
     }
 
     pub async fn send(&self, request: Request, until: Instant) -> Result<Response, NoResponse> {
+        let only_reads = request.method == Method::GET;
         let mut order = self.0.request(request.method, request.url).body(request.body);
         order = order.header(ACCEPT_ENCODING, "gzip, deflate, br, zstd");
         for (name, value) in request.headers {
             order = order.header(name, value.into_bytes());
         }
-        let answer = timeout_at(until, order.send()).await.map_err(|_| NoResponse::Site(Silence::Timeout))?;
+        // A site can end a kept connection just as a request leaves on it. Chrome and curl send such a request again too.
+        let again = order.try_clone();
+        let answer = async {
+            match (order.send().await, again) {
+                (Err(error), Some(again)) if only_reads && !error.is_connect() => again.send().await,
+                (answer, _) => answer,
+            }
+        };
+        let answer = timeout_at(until, answer).await.map_err(|_| NoResponse::Site(Silence::Timeout))?;
         let mut answer = answer.map_err(|error| no_response(&error))?;
 
         let status = answer.status().as_u16();

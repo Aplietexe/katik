@@ -90,6 +90,23 @@ def test_a_cut_body_keeps_what_arrived(site: Site, send: Send, who: str) -> None
 
 
 @BOTH
+def test_a_kept_connection_can_end_as_a_request_leaves(site: Site, send: Send, who: str) -> None:
+    def answer(exchange: Exchange) -> None:
+        if len(exchange.connection.requests) > 1:
+            exchange.socket.shutdown(socket.SHUT_RDWR)
+        else:
+            exchange.reply(BODY)
+
+    first, second = (f"/{who}/{name}" for name in ("first", "second"))
+    site.answers |= {first: answer, second: answer}
+    for base in ("http://site.example", "https://site.example:8443"):
+        for result in send({"who": who, "url": base + first}, {"who": who, "url": base + second, "after": 300}):
+            assert result["start"] == TEXT, result["address"]
+    paths = [[request.path for request in connection.requests] for connection in site.connections]
+    assert [served for served in paths if second in served] == [[first, second], [second]] * 2
+
+
+@BOTH
 def test_a_body_can_end_with_the_connection(site: Site, send: Send, who: str) -> None:
     def close(exchange: Exchange) -> None:
         exchange.send(head(200, [("Connection", "close")]) + BODY)
