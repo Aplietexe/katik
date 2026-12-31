@@ -17,6 +17,7 @@ mod setup;
 mod visit;
 
 use katik_net::{browser::Browser, http::Http};
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use std::{
     process::ExitCode,
     sync::{Mutex, MutexGuard, PoisonError},
@@ -56,6 +57,7 @@ fn main() -> ExitCode {
 }
 
 fn serve(windows: bool) -> Result<(), String> {
+    allow_more_files();
     let installed = paths::Installed::here()?;
     let caller_paths = if windows { paths::CallerPaths::windows()? } else { paths::CallerPaths::here() };
     let notes = notes::Notes::open(&paths::data()?).inspect_err(|problem| eprintln!("katik: {problem}")).ok();
@@ -74,6 +76,17 @@ fn serve(windows: bool) -> Result<(), String> {
     runtime.shutdown_timeout(Duration::from_secs(1));
     drop(directory);
     served
+}
+
+/// Several pages at a time can need more than the 256 files and connections that macOS allows by default. It gives a
+/// program that asks up to 10,240.
+fn allow_more_files() {
+    const ENOUGH: u64 = 10_240;
+    let limit = getrlimit(Resource::Nofile);
+    if limit.current.is_some_and(|current| current < ENOUGH) {
+        let current = limit.maximum.map_or(ENOUGH, |maximum| maximum.min(ENOUGH));
+        let _ = setrlimit(Resource::Nofile, Rlimit { current: Some(current), ..limit });
+    }
 }
 
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
