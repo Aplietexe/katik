@@ -47,7 +47,9 @@ impl Html {
 
 fn is_document(kind: &Value) -> bool {
     match kind {
-        Value::String(kind) => ["Article", "Posting", "WebPage"].iter().any(|end| kind.ends_with(end)),
+        Value::String(kind) => {
+            ["Article", "Posting", "WebPage", "WebPageElement"].iter().any(|end| kind.ends_with(end))
+        }
         Value::Array(kinds) => kinds.iter().any(is_document),
         _ => false,
     }

@@ -137,7 +137,8 @@ def test_what_everybody_gets(web: Web, katik: Katik, name: str) -> None:
 
 
 def test_a_paid_page(web: Web, katik: Katik) -> None:
-    data = json.dumps({"@context": "https://schema.org", "@type": "NewsArticle", "isAccessibleForFree": False})
+    rest = {"@type": "WebPageElement", "isAccessibleForFree": "False", "cssSelector": ".paywall"}
+    data = json.dumps({"@context": "https://schema.org", "@type": "Chapter", "hasPart": rest})
     preview = article("The mill", "The mill opened in 1894 and closed in 1961.", PROSE[0])
     web[URL] = answer(preview.replace("</head>", f'<script type="application/ld+json">{data}</script></head>'))
     page = katik.open(URL)
