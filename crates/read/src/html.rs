@@ -1,7 +1,9 @@
+mod data;
 mod facts;
 mod late_parts;
 mod markdown;
 
+use dom_query::NodeRef;
 use html5ever::{ParseOpts, parse_document, tendril::TendrilSink, tree_builder::TreeBuilderOpts};
 
 pub use markdown::Markdown;
@@ -18,6 +20,13 @@ impl Html {
         let document = parse_document(dom_query::Document::default(), options).one(html);
         late_parts::put_in_place(document.root());
         Self { document }
+    }
+
+    fn elements(&self, name: &str) -> impl Iterator<Item = NodeRef<'_>> {
+        let tree = &self.document.tree;
+        tree.descendant_ids_of_it(&tree.root().id)
+            .map(|id| NodeRef::new(id, tree))
+            .filter(move |node| node.has_name(name))
     }
 }
 

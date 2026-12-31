@@ -1,10 +1,12 @@
 #[cfg(test)]
 mod tests;
 
-use super::{Html, class_hides};
+use super::{
+    Html, class_hides,
+    data::{Data, stated_words},
+};
 use dom_query::{Element, NodeData, NodeRef};
 use katik_core::judge::{MIN_PARAGRAPH_LETTERS, Page, letters};
-use serde_json::Value;
 use url::Url;
 
 /// Where a text belongs. An element inside another takes the later of the two places.
@@ -17,7 +19,6 @@ enum Place {
     Hidden,
     Title,
     Code,
-    DataForSearchEngines,
     Nowhere,
 }
 
@@ -43,43 +44,32 @@ impl Html {
     pub fn facts(&self, address: &Url) -> Page {
         let mut reader = Reader::new(address);
         reader.walk(self.document.root());
-        let Reader { mut page, paid_parts, .. } = reader;
-        if !paid_parts.is_empty() {
-            let parts = paid_parts.iter().filter_map(|selector| self.document.try_select(selector));
-            let lengths = parts.flat_map(|part| part.nodes().to_vec()).map(|part| {
-                let mut reader = Reader::new(address);
-                reader.walk(part);
-                reader.page.paragraph_letters + reader.page.hidden_paragraph_letters
-            });
-            page.paid_part_letters = lengths.sum();
-        }
-        page.stated_words = page.stated_words.or_else(|| stated_words(&page.code));
+        let mut page = reader.page;
+        let Data { article, is_paid, paid_parts, stated_words: words } = self.data();
+        page.article_data_letters = letters(&article);
+        add(&mut page.text_elsewhere, &article);
+        page.is_paid = is_paid;
+        let parts = paid_parts.iter().filter_map(|selector| self.document.try_select(selector));
+        let lengths = parts.flat_map(|part| part.nodes().to_vec()).map(|part| {
+            let mut reader = Reader::new(address);
+            reader.walk(part);
+            reader.page.paragraph_letters + reader.page.hidden_paragraph_letters
+        });
+        page.paid_part_letters = lengths.sum();
+        page.stated_words = words.or_else(|| stated_words(&page.code));
         page
     }
-}
-
-/// Different counts belong to a list of articles.
-fn stated_words(code: &str) -> Option<usize> {
-    let mut counts = code.split("wordCount").skip(1).filter_map(|rest| {
-        let rest = rest.trim_start_matches(['\\', '"', ':', ' ']);
-        let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
-        rest[..end].parse().ok().filter(|count| *count > 0)
-    });
-    let first = counts.next()?;
-    counts.all(|count| count == first).then_some(first)
 }
 
 struct Reader<'a> {
     page: Page,
     block: Block,
     address: &'a Url,
-    /// CSS selectors.
-    paid_parts: Vec<String>,
 }
 
 impl<'a> Reader<'a> {
     fn new(address: &'a Url) -> Self {
-        Self { page: Page::default(), block: Block::default(), address, paid_parts: Vec::new() }
+        Self { page: Page::default(), block: Block::default(), address }
     }
 
     fn walk(&mut self, root: NodeRef<'_>) {
@@ -127,7 +117,6 @@ impl<'a> Reader<'a> {
     fn text(&mut self, text: &str, context: Context) {
         match context.place {
             Place::Code => return add(&mut self.page.code, text),
-            Place::DataForSearchEngines => return self.data_for_search_engines(text),
             Place::Nowhere => return,
             Place::Main | Place::Aside | Place::Hidden | Place::Title => {}
         }
@@ -171,38 +160,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn data_for_search_engines(&mut self, json: &str) {
-        self.page.stated_words = self.page.stated_words.or_else(|| stated_words(json));
-        let Ok(data) = serde_json::from_str::<Value>(json) else { return };
-        let mut open = vec![&data];
-        while let Some(value) = open.pop() {
-            match value {
-                Value::Array(values) => open.extend(values),
-                Value::Object(fields) => {
-                    if let Some(Value::String(article)) = fields.get("articleBody") {
-                        self.page.article_data_letters += letters(article);
-                        add(&mut self.page.text_elsewhere, article);
-                    }
-                    let costs_money = match fields.get("isAccessibleForFree") {
-                        Some(Value::Bool(is_free)) => !is_free,
-                        Some(Value::String(is_free)) => is_free.eq_ignore_ascii_case("false"),
-                        _ => false,
-                    };
-                    // Museums and songs use the same word.
-                    self.page.is_paid |= costs_money && fields.get("@type").is_some_and(is_document);
-                    let part = fields.get("cssSelector").and_then(Value::as_str).filter(|_| costs_money);
-                    self.paid_parts.extend(part.map(str::to_owned));
-                    // The items of a list have pages of their own.
-                    let is_part = |(name, value): &(&String, &Value)| {
-                        *name != "itemListElement" && (value.is_array() || value.is_object())
-                    };
-                    open.extend(fields.iter().filter(is_part).map(|(_, value)| value));
-                }
-                _ => {}
-            }
-        }
-    }
-
     fn element(&mut self, node: &NodeRef<'_>, element: &Element, around: Context) -> (Context, bool) {
         let mut context = around;
         let name: &str = &element.name.local;
@@ -212,12 +169,11 @@ impl<'a> Reader<'a> {
 
         let role = attribute("role").unwrap_or_default();
         let id = attribute("id").unwrap_or_default();
-        let is_data = name == "script" && is("type", "application/ld+json");
+        let is_data = attribute("type").is_some_and(|kind| kind.contains("ld+json"));
         let place = match name {
             "title" => Place::Title,
-            "script" if is_data => Place::DataForSearchEngines,
-            "script" => Place::Code,
-            "style" | "svg" | "noscript" | "select" | "iframe" => Place::Nowhere,
+            "script" if !is_data => Place::Code,
+            "script" | "style" | "svg" | "noscript" | "select" | "iframe" => Place::Nowhere,
             // Some sites hide the whole page until a script has run.
             "body" | "html" => Place::Main,
             // Before what is hidden, because a closed dialog is no part of the article.
@@ -272,14 +228,6 @@ impl<'a> Reader<'a> {
 fn moves_on(refresh: &str) -> bool {
     let (seconds, target) = refresh.split_once(';').unwrap_or_default();
     !target.trim().is_empty() && seconds.trim().parse().is_ok_and(|seconds: f32| seconds < 10.0)
-}
-
-fn is_document(kind: &Value) -> bool {
-    match kind {
-        Value::String(kind) => ["Article", "Posting", "WebPage"].iter().any(|end| kind.ends_with(end)),
-        Value::Array(kinds) => kinds.iter().any(is_document),
-        _ => false,
-    }
 }
 
 fn is_menu(name: &str, role: &str, in_article: bool) -> bool {

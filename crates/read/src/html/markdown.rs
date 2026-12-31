@@ -15,7 +15,6 @@ use dom_query::NodeRef;
 use katik_core::listing::Remote;
 use outline::{Kind, Outline};
 use page::Page;
-use serde_json::Value;
 use url::Url;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,7 +48,7 @@ impl Html {
         let mut page = Page::default();
         page.add(&outline, 0..outline.nodes.len(), &menus);
 
-        let article = self.article_in_data();
+        let article = self.data().article;
         if !article.is_empty() {
             // GitHub has the Markdown of an issue there, with its pictures as HTML.
             let is_html = article.contains("</p>") || article.contains("<img ");
@@ -67,39 +66,6 @@ impl Html {
             }
         }
         Markdown { text: Remote::new(&page.text), menus_moved: !menus.is_empty() }
-    }
-
-    fn elements(&self, name: &str) -> impl Iterator<Item = NodeRef<'_>> {
-        let tree = &self.document.tree;
-        tree.descendant_ids_of_it(&tree.root().id)
-            .map(|id| NodeRef::new(id, tree))
-            .filter(move |node| node.has_name(name))
-    }
-
-    fn article_in_data(&self) -> String {
-        let mut longest = String::new();
-        for script in self.elements("script") {
-            if !script.attr("type").is_some_and(|kind| kind.contains("ld+json")) {
-                continue;
-            }
-            let Ok(data) = serde_json::from_str(&script.text()) else { continue };
-            let mut parts = vec![data];
-            while let Some(part) = parts.pop() {
-                match part {
-                    Value::Array(items) => parts.extend(items),
-                    Value::Object(mut fields) => {
-                        if let Some(Value::String(article)) = fields.remove("articleBody")
-                            && article.len() > longest.len()
-                        {
-                            longest = article;
-                        }
-                        parts.extend(fields.into_values());
-                    }
-                    _ => {}
-                }
-            }
-        }
-        longest
     }
 }
 
