@@ -253,7 +253,16 @@ fn hidden_articles_stay_and_hidden_controls_go() {
     for names in ["", "class='subscriber-only terrorism'"] {
         check(&format!("Now<div hidden {names}>{article}</div>"), &format!("Now\n\n{article}"));
     }
-    check("Now<div style='display: none'>Copied!</div>", "Now");
+    check("Now<div style='display: none'>Copied!</div><div inert>Close</div>", "Now");
+    check(
+        &format!("<div hidden>{article}</div><h1>Title</h1><div hidden>{article}</div>"),
+        &format!("# Title\n{article}"),
+    );
+    check("Sort<details-menu>By date</details-menu>", "Sort");
+    check(
+        "<table><tr><td class=react-directory-row-name-cell-small-screen>a.rs<td>a.rs<td>1 May</table>",
+        "| a.rs | 1 May |",
+    );
     check(&format!("Now<div hidden class=cookies>{article}</div><dialog>{article}<input></dialog>"), "Now");
     check(&format!("Now<dialog>{article}</dialog>"), &format!("Now\n\n{article}"));
     check("Now<script>a</script><style>b</style><template>c</template><noscript>d</noscript>", "Now");

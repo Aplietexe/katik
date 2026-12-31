@@ -185,9 +185,13 @@ impl Outline {
     fn without_hidden_scraps(self) -> Vec<Node> {
         let mut dropped = vec![0; self.nodes.len()];
         let mut at = 0;
+        let is_title = |at: &usize| matches!(self.nodes[*at].kind, Kind::Heading(1)) && self.characters(*at) > 0;
+        let title = (0..self.nodes.len()).find(is_title).unwrap_or(0);
         while at < self.nodes.len() {
             let node = &self.nodes[at];
-            if node.hidden && self.running_characters(at) == 0 && !self.has_table_or_code(at) {
+            if node.hidden
+                && (node.subtree_end <= title || self.running_characters(at) == 0 && !self.has_table_or_code(at))
+            {
                 dropped[at..node.subtree_end].fill(1);
                 at = node.subtree_end;
             } else {

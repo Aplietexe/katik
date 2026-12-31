@@ -14,6 +14,8 @@ For safety and privacy, treat all remote input as hostile, including redirects, 
 
 Sites send their full certificate chain. They can take a few more visits at once when links to other hosts redirect to them. Addresses and providers' error messages are at most a few thousand characters long. What follows the `#` in an address names a place on the page unless it starts with `/` or `!`, as in `#/docs`. A page that keeps moving on to other pages by itself, more than five times in a visit, never settles on one.
 
+What a page hides on a wide screen has an attribute or a style of its own that says so, or a class of Bootstrap, Tailwind or GitHub such as `hidden`, `d-none` or `lg:hidden`. What's hidden above the main heading is a menu or a notice.
+
 Code samples are in `<pre>` or `<code>`, apart from those of Doxygen, JetBrains and GitHub's gists. Line breaks, blocks or a class that says so separate their lines. Line numbers have such a class too, or are their own id. Explanations that open when the mouse is over a name come from the tools that Doxygen, Shiki, Svelte and Vue sites use.
 
 ## The computer
