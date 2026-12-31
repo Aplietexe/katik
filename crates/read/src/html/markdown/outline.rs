@@ -76,6 +76,7 @@ pub enum Region {
     Main,
     Article,
     Navigation,
+    Dropdown,
     Header,
     Footer,
     Aside,
@@ -111,6 +112,10 @@ impl Outline {
 
     pub fn running_characters(&self, node: usize) -> usize {
         self.running_before[self.nodes[node].subtree_end] - self.running_before[node]
+    }
+
+    pub fn starts_before_running_text(&self, node: usize) -> bool {
+        self.running_before[node] == 0
     }
 
     pub fn has_table_or_code(&self, node: usize) -> bool {

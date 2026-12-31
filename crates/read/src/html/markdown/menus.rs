@@ -17,8 +17,11 @@ pub fn find(outline: &Outline) -> Vec<usize> {
     let mut at = 0;
     while at < outline.nodes.len() {
         let node = &outline.nodes[at];
+        let in_head = at < header_end.max(content_start);
         let movable = match node.region {
-            None => at < header_end.max(content_start) && !holds_one(at) && is_menu(outline, at),
+            None => in_head && !holds_one(at) && is_menu(outline, at),
+            // Further down, such a menu belongs to what's next to it.
+            Some(Region::Dropdown) => in_head || outline.starts_before_running_text(at),
             Some(Region::Article) => {
                 article_end = article_end.max(node.subtree_end);
                 false
