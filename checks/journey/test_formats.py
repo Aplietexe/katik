@@ -297,6 +297,18 @@ def test_github_file(web: Web, katik: Katik) -> None:
     assert katik.find(raw, "_error", '"error').counts == {1: 1, 2: 0}
 
 
+def test_github_diff(web: Web, katik: Katik) -> None:
+    patch = "From 1a2b3c4\nSubject: [PATCH] Drain the river\n\n-let flow = 1;\n+let flow = 0;"
+    commit = "https://github.com/acme/river/commit/1a2b3c4"
+    web[f"{commit}.patch"] = answer(patch, kind="text/plain; charset=utf-8")
+    assert katik.open(commit).text == patch
+
+    one_side = "https://github.com/acme/river/compare/main"
+    web[f"{one_side}.patch"] = answer("", kind="text/plain")
+    web[one_side] = answer(article("Comparing changes", "Choose two branches to see what changed."))
+    assert "Choose two branches to see what changed." in katik.open(one_side).text
+
+
 def test_paging_to_the_end(web: Web, katik: Katik) -> None:
     source = [f"{n} {'water ' * (n % 40)}" for n in range(1, 2501)]
     web["https://files.example.org/log.txt"] = answer("\n".join(source), kind="text/plain")

@@ -82,23 +82,23 @@ impl Visitor {
     }
 
     pub async fn visit(&self, copy: CopyId, url: &Url, until: Instant) -> Result<Arc<Saved>, Reply> {
-        let attempt = match self.github_file(url, until).await {
+        let attempt = match self.github_text(url, until).await {
             Some(file) => file,
             None => {
                 let page = self.reach(url, until).await?;
                 // A link to a file can look like one to a folder until GitHub redirects it.
-                let file = if page.final_url == *url { None } else { self.github_file(&page.final_url, until).await };
+                let file = if page.final_url == *url { None } else { self.github_text(&page.final_url, until).await };
                 file.unwrap_or(page)
             }
         };
         self.save(copy, attempt, until).await
     }
 
-    async fn github_file(&self, url: &Url, until: Instant) -> Option<Attempt> {
-        let attempt = self.reach(&github_raw_url(url)?, until).await.ok()?;
-        let has_file = matches!(attempt.finding, Finding::Readable { .. })
+    async fn github_text(&self, url: &Url, until: Instant) -> Option<Attempt> {
+        let attempt = self.reach(&github_text_url(url)?, until).await.ok()?;
+        let has_text = matches!(attempt.finding, Finding::Readable { .. })
             && attempt.arrived.as_ref().is_some_and(|arrived| arrived.document.response.status == 200);
-        has_file.then_some(attempt)
+        has_text.then_some(attempt)
     }
 
     async fn reach(&self, requested: &Url, until: Instant) -> Result<Attempt, Reply> {
@@ -344,14 +344,24 @@ pub fn timeout(stage: Stage, finding: &str) -> Failure {
     }
 }
 
-fn github_raw_url(url: &Url) -> Option<Url> {
+/// Where GitHub has a file, a commit or a comparison as plain text. Its pages leave the signs of a diff to their styles.
+fn github_text_url(url: &Url) -> Option<Url> {
     if url.host_str() != Some("github.com") {
         return None;
     }
-    let mut parts = url.path().strip_prefix('/')?.splitn(4, '/');
-    let (owner, repository, blob, revision_and_path) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-    let named = blob == "blob" && revision_and_path.split_once('/').is_some_and(|(_, path)| !path.is_empty());
-    named.then(|| Url::parse(&format!("https://{GITHUB_FILES}/{owner}/{repository}/{revision_and_path}")).ok())?
+    let parts: Vec<&str> = url.path().split('/').skip(1).collect();
+    let [owner, repository, kind, name @ ..] = &parts[..] else { return None };
+    let page = format!("https://github.com/{owner}/{repository}");
+    let text = match (*kind, name) {
+        ("blob", [_, path @ ..]) if path.iter().any(|part| !part.is_empty()) => {
+            format!("https://{GITHUB_FILES}/{owner}/{repository}/{}", name.join("/"))
+        }
+        ("commit", [commit]) | ("pull", [_, "commits", commit]) => format!("{page}/commit/{commit}.patch"),
+        ("pull", [number, "files" | "changes"]) => format!("{page}/pull/{number}.diff"),
+        ("compare", range) => format!("{page}/compare/{}.patch", range.join("/")),
+        _ => return None,
+    };
+    Url::parse(&text).ok()
 }
 
 pub fn github_line(url: &Url, saved: &Saved) -> Option<NonZeroUsize> {
@@ -365,20 +375,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn github_links_name_a_file() {
-        let raw = |url: &str| github_raw_url(&Url::parse(url).expect("a URL")).map(String::from);
-        assert_eq!(
-            raw("https://github.com/rust-lang/rust/blob/master/library/std/src/lib.rs?plain=1#L120-L130").as_deref(),
-            Some("https://raw.githubusercontent.com/rust-lang/rust/master/library/std/src/lib.rs")
-        );
+    fn github_links_name_plain_texts() {
+        let text = |url: &str| github_text_url(&Url::parse(url).expect("a URL")).map(String::from);
+        for (page, expected) in [
+            (
+                "https://github.com/rust-lang/rust/blob/master/library/std/src/lib.rs?plain=1#L120-L130",
+                "https://raw.githubusercontent.com/rust-lang/rust/master/library/std/src/lib.rs",
+            ),
+            (
+                "https://github.com/rust-lang/rust/commit/9fc6b43",
+                "https://github.com/rust-lang/rust/commit/9fc6b43.patch",
+            ),
+            (
+                "https://github.com/rust-lang/rust/pull/7/commits/9fc6b43#diff-1",
+                "https://github.com/rust-lang/rust/commit/9fc6b43.patch",
+            ),
+            ("https://github.com/rust-lang/rust/pull/7/files", "https://github.com/rust-lang/rust/pull/7.diff"),
+            (
+                "https://github.com/rust-lang/rust/compare/1.95.0...fix/a-leak",
+                "https://github.com/rust-lang/rust/compare/1.95.0...fix/a-leak.patch",
+            ),
+        ] {
+            assert_eq!(text(page).as_deref(), Some(expected));
+        }
         for other in [
             "https://github.com/rust-lang/rust",
             "https://github.com/rust-lang/rust/blob/master",
             "https://github.com/rust-lang/rust/blob/master/",
+            "https://github.com/rust-lang/rust/pull/7",
             "https://github.com/rust-lang/rust/tree/master/library",
             "https://example.org/rust-lang/rust/blob/master/x.rs",
         ] {
-            assert_eq!(raw(other), None, "{other}");
+            assert_eq!(text(other), None, "{other}");
         }
     }
 }

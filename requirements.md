@@ -91,7 +91,7 @@ For a partial result, put `Incomplete` on its own line before the reference and 
 | Jupyter notebook | Cells without outputs. Point to `raw` for the outputs. |
 | Office files, archives, audio, video and other unsupported formats | File type, size and saved path. |
 
-For a public GitHub file link, open the raw file at the requested line, such as `#L120`. If the file is unavailable, try the original URL.
+For a public GitHub file link, open the raw file at the requested line, such as `#L120`. For a link to a commit, a comparison or a pull request's changed files, open GitHub's plain patch, which keeps the signs of the diff. If GitHub doesn't have the plain text, try the original URL.
 
 With `raw`, show the final document as the server sent it, without rewriting links. Flag any truncation or later changes by scripts. Since line numbers depend on the format, tell callers to keep `raw` when continuing. For binary files, return just the file details.
 
