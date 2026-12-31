@@ -89,7 +89,7 @@ def test_encodings(web: Web, katik: Katik) -> None:
 def test_json_is_the_same_data(web: Web, katik: Katik) -> None:
     source = (
         '{"z":12345678901234567890,"price":1.10,"depth":1234567.123456789012,"name":"caf\\u00e9 \\ud83d\\ude00",'
-        '"none":[],"a":{"b":[true,null,-0.5],"<i>":"line\\nbreak"},"note":"The `upper` gauge"}'
+        '"none":[],"a":{"b":[true,null,-0.5],"<i>":"line\\nbreak"}}'
     )
     web["https://api.example.org/stations"] = answer(source, kind="application/json")
     page = katik.open("https://api.example.org/stations")
@@ -100,7 +100,6 @@ def test_json_is_the_same_data(web: Web, katik: Katik) -> None:
     assert data(page.text) == data(source)
     assert len(page.lines) > 8, "JSON should be indented."
     assert katik.open(page.reference, format="raw").text == source
-    assert katik.find(page.reference, "the upper gauge").counts == {1: 1}
 
 
 TEXTS = {

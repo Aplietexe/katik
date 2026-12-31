@@ -53,6 +53,17 @@ def test_patterns(web: Web, providers: Providers, katik: Katik) -> None:
     assert any("in winter" in line for line in many.quoted.values()), "The rare match isn't crowded out."
 
 
+def test_only_markdown_has_emphasis(web: Web, katik: Katik) -> None:
+    text = "The **main** valve is `open`."
+    files = {"README.md": text, "valves.rst": text, "LICENSE": text, "valves.json": json.dumps({"./*": text})}
+    for name, body in files.items():
+        source = f"https://files.example.org/{name}"
+        web[source] = answer(body, kind="application/json" if name.endswith(".json") else "text/plain")
+        found = katik.find(source, "the main valve is open", '"./":')
+        assert found.counts == {1: int(name == "README.md"), 2: 0}, name
+        assert len(found.passages) == 1, "Without marks, the words are in all of them."
+
+
 def test_patterns_elsewhere(web: Web, providers: Providers, katik: Katik) -> None:
     web["https://docs.example.org/survey.pdf"] = answer(survey_pdf(), kind="application/pdf")
     web["https://docs.example.org/map.png"] = answer(red_left_blue_right("png", 40, 30), kind="image/png")

@@ -1,10 +1,10 @@
 //! The listing and the patterns are folded alike, and then compared byte by byte. Folding turns every run of blanks and
 //! line breaks into one space, and unifies case and the kinds of quotes and dashes.
 //!
-//! A pattern is plain text, while a listing is Markdown unless it's a source file. So the listing is also folded without
-//! its Markdown. The address of a link moves behind the text then, so that a phrase can span a link and the address can
-//! still be found. Marks such as `*` can be emphasis or a part of a name, which makes it two more ways to fold a listing.
-//! Both leave the code in it as written. Only if a pattern is in none of the three do both sides lose all their marks.
+//! A pattern is plain text, while a listing can be Markdown. Then it's also folded without its Markdown. The address of a
+//! link moves behind the text, so that a phrase can span a link and the address can still be found. Marks such as `*` can
+//! be emphasis or a part of a name, which makes it two more ways to fold a listing. Both leave the code in it as written.
+//! Only if a pattern is nowhere do both sides lose all their marks.
 
 use crate::{
     listing::{Line, Listing},
@@ -75,12 +75,12 @@ impl Matches {
         let find = |pattern: &String| {
             let as_written = with_outer_blanks(pattern, &fold(pattern, Way::AsWritten));
             let ways: &[Way] = match pattern.contains(MARKDOWN) {
-                _ if listing.is_code() => &[Way::AsWritten],
+                _ if !listing.is_markdown() => &[Way::AsWritten],
                 true => &[Way::AsWritten, Way::WithoutLinks, Way::WithoutEmphasis],
                 false => &[Way::WithoutEmphasis],
             };
             let (way, matches) = most(&as_written, ways);
-            if matches > 0 || ways.len() == 1 || !pattern.contains(char::is_alphanumeric) {
+            if matches > 0 || !pattern.contains(char::is_alphanumeric) {
                 return Pattern { way, folded: as_written, count: Count { matches, without_marks: false } };
             }
             let folded = with_outer_blanks(pattern, &essence(pattern));
@@ -250,6 +250,11 @@ impl<'a> Sample<'a> {
         let is_fence = fence.len() >= 3 && !language.contains('`');
         is_fence.then(|| Self { fence, quotes: before.matches('>').count() })
     }
+
+    fn ends_at(&self, line: &str) -> bool {
+        let fence = line.trim_matches(['>', ' ', '\t']);
+        fence.starts_with(self.fence) && fence.trim_start_matches('`').is_empty()
+    }
 }
 
 struct AddressOrigin {
@@ -277,7 +282,7 @@ impl<'a> Folder<'a> {
             let is_markdown = way != Way::AsWritten;
             let drops_emphasis = way >= Way::WithoutEmphasis;
             match byte {
-                b'`' if backticks_after_code.contains(&at) => at = backticks_after_code.end,
+                _ if backticks_after_code.contains(&at) => at = backticks_after_code.end,
                 b'`' if is_markdown => {
                     let (backticks, code) = code_span(&line[at..]);
                     at += backticks;
@@ -323,7 +328,7 @@ impl<'a> Folder<'a> {
         let is_first = self.folded.text_then_addresses.is_empty();
         let (way, quotes) = match self.sample {
             _ if self.way == Way::AsWritten => (Way::AsWritten, 0),
-            Some(Sample { fence, quotes }) if line.trim_matches(['>', ' ']) != fence => (Way::AsWritten, quotes),
+            Some(sample) if !sample.ends_at(line) => (Way::AsWritten, sample.quotes),
             sample => {
                 let can_start = sample.is_none() && self.way != Way::WithoutMarks;
                 self.sample = if can_start { Sample::starting(line) } else { None };
@@ -394,13 +399,17 @@ impl<'a> Folder<'a> {
     }
 }
 
-/// The number of backticks at the start of a text, and the length of the code between them and the next ones.
+/// The length of the backticks at the start of a text, and of the code between them and the next ones. A blank on both
+/// sides of the code belongs to the backticks, as in "`` `a` ``".
 fn code_span(text: &str) -> (usize, Option<usize>) {
     let after = text.trim_start_matches('`');
     let backticks = &text[..text.len() - after.len()];
-    let code = after.split_once(backticks).map(|(code, _)| code);
+    let inside = after.split_once(backticks).map_or("", |(inside, _)| inside);
+    let code = inside.strip_prefix(' ').and_then(|inside| inside.strip_suffix(' ')).unwrap_or(inside);
     // In "`this' or `that'" they're quotes.
-    (backticks.len(), code.filter(|code| code.trim() == *code).map(str::len))
+    let is_code = !code.is_empty() && code.trim() == code;
+    let blanks = if is_code { (inside.len() - code.len()) / 2 } else { 0 };
+    (backticks.len() + blanks, is_code.then_some(code.len()))
 }
 
 fn link_openings(line: &str) -> HashSet<usize> {
@@ -447,7 +456,7 @@ mod tests {
     use proptest::{prelude::*, sample::select};
 
     fn lines(text: &str, pattern: &str) -> Vec<(usize, usize)> {
-        let found = Matches::new(&Listing::site(&Remote::new(text)), &[pattern.to_owned()]);
+        let found = Matches::new(&Listing::markdown(&Remote::new(text)), &[pattern.to_owned()]);
         let lines: Vec<_> = found.by_pattern().remove(0).map(|m| (m.first, m.last)).collect();
         assert_eq!(found.counts().next().map(|count| count.matches), Some(lines.len()));
         lines
@@ -522,22 +531,23 @@ mod tests {
     #[test]
     fn every_mark_in_code_counts() {
         let page = "**x2** and `x**2`, `f_ x` or `a|b`\n| `a\\|c` | ``a`d`` |\n- > ```python\n  > [x**2 for x in y]\n\
-                    \u{20} > >>> (x*2)[0](a.b)\n  > ```\n**x2**, `quotes' and *old* `ones'";
+                    \u{20} > >>> (x*2)[0](a.b)\n  > ```\n**x2**, `quotes' and *old* `ones'\n\
+                    1.\t```\n\tx**2\n\t````\nan *old* backtick (`` ` ``), as in `` `x*2` ``";
         for (pattern, expected) in [
             ("x2", vec![(1, 1), (7, 7)]),
             ("**x2**", vec![(1, 1), (7, 7)]),
-            ("x**2", vec![(1, 1), (4, 4)]),
-            ("f x", vec![]),
+            ("x**2", vec![(1, 1), (4, 4), (9, 9)]),
             ("a|b", vec![(1, 1)]),
             ("a|c | a`d", vec![(2, 2)]),
             ("for x in y] >>> (x*2)[0](a.b)", vec![(4, 5)]),
             ("x*2 [0]", vec![]),
             ("quotes' and old `ones'", vec![(7, 7)]),
+            ("an old backtick (`), as in `x*2`", vec![(11, 11)]),
         ] {
             assert_eq!(lines(page, pattern), expected, "{pattern}");
         }
-        let near = Matches::new(&Listing::site(&Remote::new(page)), &["[x*2 for".into()]);
-        assert_eq!(near.counts().next(), Some(Count { matches: 1, without_marks: true }));
+        let near = Matches::new(&Listing::markdown(&Remote::new(page)), &["[x*2 for".into(), "f x".into()]);
+        assert_eq!(near.counts().collect::<Vec<_>>(), [Count { matches: 1, without_marks: true }; 2]);
     }
 
     #[test]
@@ -550,7 +560,7 @@ mod tests {
             let count = Matches::new(listing, &[pattern.to_owned()]).counts().next().expect("a count");
             (count.matches, count.without_marks)
         };
-        let page = Listing::site(&text);
+        let page = Listing::markdown(&text);
         for (pattern, expected) in [
             (">=3.9", (0, false)),
             (">=4", (1, false)),
@@ -571,11 +581,16 @@ mod tests {
         let twice = Matches::new(&page, &["__on__".into()]);
         assert_eq!(twice.counts().next(), Some(Count { matches: 2, without_marks: true }));
         assert_eq!(twice.by_pattern().remove(0).count(), 1, "one place is enough");
-        let source = Listing::code(&text);
-        for pattern in ["the __init__ method", "a\\[0\\]", "--force", "sign off"] {
-            assert_eq!(count(&source, pattern), (0, false), "everything counts in a source file: {pattern}");
+        let source = Listing::site(&text);
+        for (pattern, expected) in [
+            ("`>=4` | > to", (1, false)),
+            ("the __init__ method", (1, true)),
+            ("a\\[0\\]", (1, true)),
+            ("sign off", (1, true)),
+            ("--force", (0, false)),
+        ] {
+            assert_eq!(count(&source, pattern), expected, "in a file that isn't Markdown: {pattern}");
         }
-        assert_eq!(count(&source, "`>=4` | > to"), (1, false));
     }
 
     #[test]
@@ -596,7 +611,7 @@ mod tests {
         for length in 280..340 {
             let (before, after) = (filler(length), filler(3_000));
             let text = format!("x\n{before} needle {after} [link](https://example.org/{after}NEEDLE)");
-            let listing = Listing::site(&Remote::new(&text));
+            let listing = Listing::markdown(&Remote::new(&text));
             let line = text.lines().nth(1).expect("the long line");
             let shown = |m: Match| {
                 let Excerpt { from, length, .. } = Rows::new(&listing).excerpt(&listing, m.first..=m.last)?;

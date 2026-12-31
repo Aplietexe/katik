@@ -73,7 +73,7 @@ fn read_all(requested: &Url, document: &Document, rendered: Option<&Rendered>) -
                 if markdown.menus_moved {
                     notes.push("Menus are at the end.".into());
                 }
-                Listing::site(&markdown.text)
+                Listing::markdown(&markdown.text)
             });
             (finding, text.ok_or(NOTHING.into()))
         }
@@ -82,13 +82,8 @@ fn read_all(requested: &Url, document: &Document, rendered: Option<&Rendered>) -
             // GitHub sends the file even if it's empty or reads like a notice.
             let is_whole_file = is_on_github && response.end == End::Complete;
             let finding = judge(if is_whole_file { Body::File } else { Body::Text(&sent) });
-            // Files without an extension, such as `Makefile`, are "txt" as well.
-            let has_emphasis = match &*kind.extension {
-                "md" | "markdown" | "mdx" | "rst" | "adoc" => true,
-                "txt" | "json" => !is_on_github,
-                _ => false,
-            };
-            let list = if has_emphasis { Listing::site } else { Listing::code };
+            let is_markdown = matches!(&*kind.extension, "md" | "markdown" | "mdx");
+            let list = if is_markdown { Listing::markdown } else { Listing::site };
             let text = has_text(&finding).then(|| {
                 let converted = match kind.kind {
                     Kind::Json => json::indent(&sent).map(|text| list(&Remote::new(&text))),

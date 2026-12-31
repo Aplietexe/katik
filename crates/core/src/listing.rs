@@ -49,7 +49,7 @@ pub struct Listing {
     line_starts: Vec<usize>,
     katik_lines: Vec<usize>,
     part_starts: Vec<usize>,
-    is_code: bool,
+    is_markdown: bool,
 }
 
 impl Listing {
@@ -59,13 +59,12 @@ impl Listing {
         listing
     }
 
-    /// A source file. Marks such as `_` are never emphasis in it.
-    pub fn code(text: &Remote) -> Self {
-        Self { is_code: true, ..Self::site(text) }
+    pub fn markdown(text: &Remote) -> Self {
+        Self { is_markdown: true, ..Self::site(text) }
     }
 
-    pub fn is_code(&self) -> bool {
-        self.is_code
+    pub fn is_markdown(&self) -> bool {
+        self.is_markdown
     }
 
     pub fn push_site(&mut self, text: &Remote) {

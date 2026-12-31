@@ -243,7 +243,7 @@ def _model(lines: _Lines, entry: Entry) -> None:
 
 
 def _passages(lines: _Lines, entry: Entry) -> None:
-    count = r"Pattern \d+: \d+ match(?:es)?(?:, but \d+ without its marks)?\.(?: Only the first is shown\.)?"
+    count = r"Pattern \d+: \d+ match(?:es)?(?:, but \d+ without marks)?\.(?: Only the first is shown\.)?"
     if found := lines.take_own_line(rf"{count}(?: {count})*"):
         entry.counts = {int(n): int(total) for n, total in re.findall(r"Pattern (\d+): (\d+)", found[0])}
     if found := lines.take_own_line(r"Showing (\d+) of (\d+) passages\."):

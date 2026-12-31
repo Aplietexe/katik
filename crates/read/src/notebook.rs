@@ -9,7 +9,7 @@ pub fn cells(text: &str) -> Option<Listing> {
         .into_iter()
         .find_map(|path| notebook.metadata.pointer(path)?.as_str())
         .unwrap_or_default();
-    let mut listing = Listing::default();
+    let mut listing = Listing::markdown(&Remote::default());
     for cell in notebook.cells {
         if listing.total() > 0 {
             listing.push_site(&Remote::new("\n"));
