@@ -561,7 +561,7 @@ fn blank(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
     let lacks_text = if arrival.browser.is_some() || page.can_still_change() {
         shown < MIN_CAPTION_LETTERS || page.title.is_empty()
     } else {
-        page.unlinked_letters + page.letters_not_shown() + page.links == 0
+        letters(&page.text) + page.letters_not_shown() == 0
     };
     let is_blank = is_short && (lacks_text || address::ignores_title(arrival.requested, arrival.address, page));
     if !is_blank || page.frames > 0 {
