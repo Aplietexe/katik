@@ -146,11 +146,11 @@ def test_a_block_that_replaces_the_page(web: Web, katik: Katik) -> None:
 
 # As on ad.nl and the other newspapers of its publisher.
 GATE = """document.currentScript.remove();
-const text = document.createElement("div");
-text.innerHTML = `<h1>Welcome</h1><p>We and our partners store cookies on your device.</p>
+const gate = document.getElementById("app").attachShadow({ mode: "open" });
+gate.innerHTML = `<h1>Welcome</h1><p>We and our partners store cookies on your device.</p>
 <button id="pg-configure-btn">Settings</button> <button id="pg-accept-btn">Accept</button>`;
-document.getElementById("app").append(text);
-document.getElementById("pg-accept-btn").onclick = () => location.replace("https://news.example.org/accept?to=/story");
+gate.addEventListener("click", event => event.isTrusted || event.stopImmediatePropagation(), true);
+gate.querySelector("#pg-accept-btn").onclick = () => location.replace("https://news.example.org/accept?to=/story");
 """
 
 

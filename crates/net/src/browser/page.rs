@@ -51,6 +51,7 @@ type Answer<'a> = Pin<Box<dyn Future<Output = (Paused, Url, Result<Response, NoR
 enum Question {
     Look,
     Read(Look),
+    Button,
     Cookies,
 }
 
@@ -58,6 +59,12 @@ enum Question {
 struct Shown {
     html: String,
     address: Url,
+}
+
+#[derive(Deserialize)]
+struct Middle {
+    x: f64,
+    y: f64,
 }
 
 struct Page<'a, F> {
@@ -286,6 +293,17 @@ impl<'a, F: FnMut(&Document, &Rendered) -> bool> Page<'a, F> {
                 self.reading.read(&look, self.rendered.html.len(), has_enough, self.arrived_at.elapsed());
                 look
             }),
+            Question::Button => {
+                // The site ignores what a script presses.
+                for (event, at) in
+                    evaluated::<Middle>(value).iter().flat_map(|at| [("mousePressed", at), ("mouseReleased", at)])
+                {
+                    let press = json!({ "type": event, "x": at.x, "y": at.y, "button": "left", "clickCount": 1 });
+                    self.commands.send("Input.dispatchMouseEvent", press);
+                }
+                self.look_at = Some(Instant::now());
+                return ControlFlow::Continue(());
+            }
             Question::Cookies => {
                 if let Some(cookies) = value.and_then(|mut answer| Cookies::from_browser(answer["cookies"].take())) {
                     *self.visit.cookies = cookies;
@@ -308,9 +326,7 @@ impl<'a, F: FnMut(&Document, &Rendered) -> bool> Page<'a, F> {
             Next::End => match accept_button(&self.document.final_url).filter(|_| !self.accepted) {
                 Some(button) => {
                     self.accepted = true;
-                    let press = format!("document.querySelector({}).click()", json!(button));
-                    self.commands.send("Runtime.evaluate", json!({ "expression": press }));
-                    self.look_at = Some(Instant::now());
+                    self.evaluate(&format!("middle({})", json!(button)), Question::Button);
                 }
                 None => {
                     self.rendered.is_late = loading && !self.reading.has_enough();

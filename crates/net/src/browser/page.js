@@ -211,7 +211,12 @@
     return { html: root ? "<!DOCTYPE html>" + write(root) : "", address: location.href };
   };
 
-  Object.defineProperty(window, unguessableGlobal, { value: { look, read } });
+  const middle = selector => {
+    const element = roots(document).map(root => root.querySelector(selector)).find(Boolean);
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  };
+  Object.defineProperty(window, unguessableGlobal, { value: { look, read, middle } });
 
   const tell = (object, key, value) => {
     const { get, ...rest } = Object.getOwnPropertyDescriptor(object, key);
