@@ -154,8 +154,8 @@ def test_a_block_that_replaces_the_page(web: Web, katik: Katik) -> None:
 
 GATE = """const root = document.getElementById("app").attachShadow({ mode: "closed" });
 root.innerHTML = `<div role="dialog"><h1>Your privacy</h1><p>We and our partners store cookies on your device.</p>
-<button>Settings</button> <button>Accept all</button></div>`;
-root.querySelectorAll("button")[1].onclick = ({ isTrusted }) => {
+<button>Settings</button> <button>I do not agree</button> <button>Accept all</button></div>`;
+root.querySelectorAll("button")[2].onclick = ({ isTrusted }) => {
   if (isTrusted) location.replace("https://news.example.org/accept?to=/story");
 };"""
 
@@ -173,6 +173,16 @@ def test_a_page_behind_a_question_about_cookies(web: Web, katik: Katik) -> None:
     page = katik.open("https://news.example.org/story")
     assert "The mill opened in 1894." in page.text
     assert page.url == "https://news.example.org/story"
+
+
+def test_an_invitation_stays_unanswered(web: Web, katik: Katik) -> None:
+    form = """<form method=post action=/answer><p>Tea on Friday</p><button>Accept invitation</button></form>
+<a href=/privacy>Privacy</a>"""
+    web["https://tea.example.org/"] = answer(SHELL)
+    web["https://tea.example.org/app.js"] = answer(f"document.body.innerHTML = `{form}`;", kind=kind("text/javascript"))
+    web["https://tea.example.org/answer"] = answer(article("Thanks", "See you on Friday."))
+    assert katik.open("https://tea.example.org/").failure["reason"] == "empty"
+    assert not web.seen("https://tea.example.org/answer")
 
 
 PASS = "techaro.lol-anubis-auth"

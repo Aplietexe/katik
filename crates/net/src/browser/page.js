@@ -211,13 +211,23 @@
     return { html: root ? "<!DOCTYPE html>" + write(root) : "", address: location.href };
   };
 
-  // Where to press to accept what a page asks for before it shows anything, such as cookies or terms. A link with such a
-  // name can lead to the terms.
+  // Where to press to accept the cookies or terms that stand in front of a page. The closest text around a button says
+  // what it accepts, which can also be an invitation. A link with such a name can lead to the terms.
   const accept = () => {
     const kinds = "button, [role=button], input[type=button], input[type=submit]";
-    const names = /\b(accept|agree|allow|akzept|zustimm|akkoord|d.accord|accett|acept|aceit|akcept|souhlas)/i;
+    const yes = /\b(accept|agree|allow|akzept|zustimm|akkoord|d.accord|accett|acept|aceit|akcept|souhlas)/i;
+    const no = /\b(not|don.t|without|nicht|ohne|niet|zonder|pas|sans|non|senza|no|sin|n.o|sem|nie|bez)\b/i;
+    const words = node => {
+      if (node.nodeType === Node.TEXT_NODE) return node.data.trim();
+      return node.matches?.(`${kinds}, a, script, style`) ? "" : [...node.childNodes].map(words).join(" ").trim();
+    };
+    const around = node => node && (words(node) || around(node.parentNode || node.host));
     const buttons = roots(document).flatMap(root => [...root.querySelectorAll(kinds)]);
-    const button = buttons.find(({ value, textContent }) => names.test(value || textContent));
+    const button = buttons.find(({ textContent, value, parentNode }) => {
+      const name = textContent.trim() || value;
+      const accepts = yes.test(name) && !no.test(name);
+      return accepts && /cookie|consent|privacy|terms|conditions/i.test(around(parentNode));
+    });
     if (!button) return null;
     const { x, y, width, height } = button.getBoundingClientRect();
     return { x: x + width / 2, y: y + height / 2 };
