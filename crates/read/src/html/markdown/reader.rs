@@ -266,9 +266,13 @@ impl<'a> Reader<'a> {
     }
 
     fn complete(&mut self, close: &Close) {
-        let (mut text, mut has_pictures) = (String::new(), false);
-        for node in &self.nodes[close.content_start..] {
+        let (mut text, mut has_pictures, mut hidden_end) = (String::new(), false, 0);
+        for (at, node) in self.nodes.iter().enumerate().skip(close.content_start) {
+            if node.hidden {
+                hidden_end = hidden_end.max(node.subtree_end);
+            }
             match &node.kind {
+                _ if at < hidden_end => {}
                 Kind::Text(piece) => text.push_str(piece),
                 Kind::FinishedMarkdown(_) | Kind::Preformatted { .. } => has_pictures = true,
                 _ => {}

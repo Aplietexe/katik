@@ -95,6 +95,7 @@ fn links_are_complete() {
     check("<a href=/x><p>New</p><h2>Title</h2></a>", "New\n\n## [Title](https://example.org/x)");
     let icon = format!("<svg>{}<title>Search</title></svg>", "<path></path>".repeat(100));
     check(&format!("<a href=/x>{icon}</a>"), "[Search](https://example.org/x)");
+    check("<a href=/x title=News><b hidden>News</b><i></i></a>", "[News](https://example.org/x)");
     check("One<a href=/a.pdf><img src=b.png></a>two", "One [](https://example.org/a.pdf) two");
     check("<a href=/a><i></i></a> <a href=/a>Guide</a> <a href=/a><i></i></a>", "[Guide](https://example.org/a)");
     check("<a href=/a.PNG><img src=b.png></a><a href=/File:a.svg><img src=a.png></a><a href=/><svg></svg></a>", "");
