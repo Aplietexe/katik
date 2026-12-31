@@ -10,7 +10,12 @@ const ONLY_THE_DIFF: &str = "This is only the diff. The commit messages are at a
 const ONLY_ONE_TAB: &str = "This is only one tab. All of them are at docs.google.com/document/d/ID/mobilebasic.";
 const ONLY_ONE_SHEET: &str =
     "This is only one sheet. All of them are at docs.google.com/spreadsheets/d/ID/export?format=xlsx.";
+const NO_DOWNLOADS: &str = "Google doesn't offer this sheet as a file. The list of all sheets is at \
+    docs.google.com/spreadsheets/d/ID/htmlview.";
 const NO_PICTURES: &str = "The slides with their pictures are at docs.google.com/presentation/d/ID/export/pdf.";
+
+/// Google sends people here from what isn't public.
+pub const SIGN_IN: &str = "accounts.google.com";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Export {
@@ -29,7 +34,7 @@ pub fn exports(url: &Url) -> Vec<Export> {
     let parts: Vec<&str> = url.path().trim_end_matches('/').split('/').skip(1).collect();
     let (found, page_helps) = match url.host_str() {
         Some("github.com") => (on_github(&parts), true),
-        Some("docs.google.com" | "drive.google.com") => (on_google(url, &parts).into_iter().collect(), false),
+        Some("docs.google.com" | "drive.google.com") => (on_google(url, &parts), false),
         _ => (vec![], true),
     };
     let export = |(address, start, note): Found| {
@@ -61,28 +66,38 @@ fn on_github(parts: &[&str]) -> Vec<Found> {
 }
 
 /// The text of a document, of one of its tabs or of slides with their notes, one sheet, or a file on Google Drive.
-fn on_google(url: &Url, parts: &[&str]) -> Option<Found> {
-    let ([kind, .., "d", id] | [kind, .., "d", id, "edit" | "view" | "preview" | "embed"]) = parts else { return None };
+fn on_google(url: &Url, parts: &[&str]) -> Vec<Found> {
+    let ([kind, .., "d", id] | [kind, .., "d", id, "edit" | "view" | "preview" | "embed"]) = parts else {
+        return vec![];
+    };
     let in_fragment = form_urlencoded::parse(url.fragment().unwrap_or_default().as_bytes());
     let parameters: HashMap<_, _> = url.query_pairs().chain(in_fragment).collect();
     let parameter = |name| parameters.get(name).map(|value| format!("&{name}={value}")).unwrap_or_default();
     let document = format!("https://docs.google.com/{kind}/d/{id}");
-    let (address, note) = match *kind {
+    let found = match *kind {
         "document" => match parameters.get("tab") {
             // Browsers show this one in the address of the whole document.
-            Some(tab) if tab != "t.0" => (format!("{document}/mobilebasic?tab={tab}"), Some(ONLY_ONE_TAB)),
-            _ => (format!("{document}/mobilebasic"), None),
+            Some(tab) if tab != "t.0" => vec![(format!("{document}/mobilebasic?tab={tab}"), Some(ONLY_ONE_TAB))],
+            _ => vec![(format!("{document}/mobilebasic"), None)],
         },
-        "presentation" => (format!("{document}/htmlpresent"), Some(NO_PICTURES)),
-        "spreadsheets" => (format!("{document}/export?format=csv{}", parameter("gid")), Some(ONLY_ONE_SHEET)),
+        "presentation" => vec![(format!("{document}/htmlpresent"), Some(NO_PICTURES))],
+        "spreadsheets" => {
+            let gid = parameter("gid");
+            // Its owner can switch off downloads. Without a `gid`, only the list says which sheet is the first.
+            let table = if gid.is_empty() { String::new() } else { format!("/sheet?headers=true{gid}") };
+            vec![
+                (format!("{document}/export?format=csv{gid}"), Some(ONLY_ONE_SHEET)),
+                (format!("{document}/htmlview{table}"), Some(NO_DOWNLOADS)),
+            ]
+        }
         "file" => {
             // Files from before 2021 can need the key. Without `confirm`, a large file starts with a warning of viruses.
             let key = parameter("resourcekey");
-            (format!("https://drive.usercontent.google.com/download?id={id}&confirm=t{key}"), None)
+            vec![(format!("https://drive.usercontent.google.com/download?id={id}&confirm=t{key}"), None)]
         }
-        _ => return None,
+        _ => vec![],
     };
-    Some((address, String::new(), note))
+    found.into_iter().map(|(address, note)| (address, String::new(), note)).collect()
 }
 
 pub fn github_line(url: &Url, saved: &Saved) -> Option<NonZeroUsize> {
@@ -129,14 +144,15 @@ mod tests {
         let (docs, file) =
             ("https://docs.google.com", "https://drive.usercontent.google.com/download?id=0B7&confirm=t");
         let document = format!("{docs}/document/d/1aB/mobilebasic");
-        let sheet = format!("{docs}/spreadsheets/d/1aB/export?format=csv");
+        let sheet = format!("{docs}/spreadsheets/d/1aB");
+        let seventh = format!("{sheet}/export?format=csv&gid=7 {sheet}/htmlview/sheet?headers=true&gid=7");
         for (page, expected) in [
             ("docs.google.com/document/d/1aB/edit?tab=t.0", &*document),
             ("docs.google.com/document/u/1/d/1aB/", &document),
             ("docs.google.com/presentation/d/1aB/edit", &format!("{docs}/presentation/d/1aB/htmlpresent")),
-            ("docs.google.com/spreadsheets/d/1aB/edit#gid=7", &format!("{sheet}&gid=7")),
-            ("docs.google.com/spreadsheets/d/1aB/edit?gid=7#gid=7", &format!("{sheet}&gid=7")),
-            ("docs.google.com/spreadsheets/d/1aB", &sheet),
+            ("docs.google.com/spreadsheets/d/1aB/edit#gid=7", &seventh),
+            ("docs.google.com/spreadsheets/d/1aB/edit?gid=7#gid=7", &seventh),
+            ("docs.google.com/spreadsheets/d/1aB", &format!("{sheet}/export?format=csv {sheet}/htmlview")),
             ("drive.google.com/file/d/0B7/view?usp=sharing", file),
             ("docs.google.com/file/d/0B7/edit?resourcekey=0-G", &format!("{file}&resourcekey=0-G")),
             ("docs.google.com/document/d/1aB/export?format=txt", ""),

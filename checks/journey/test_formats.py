@@ -320,18 +320,20 @@ def test_github_diff(web: Web, katik: Katik) -> None:
 
 
 def test_google_documents(web: Web, katik: Katik) -> None:
-    plan, private, sheets, drive = (
+    plan, private, sheets, no_downloads, drive = (
         f"https://{place}"
         for place in (
             "docs.google.com/document/d/1aB",
             "docs.google.com/document/d/2cD",
             "docs.google.com/spreadsheets/d/3eF",
+            "docs.google.com/spreadsheets/d/5iJ",
             "drive.google.com/file/d/4gH",
         )
     )
-    editor = "https://docs.google.com/static/editor.js"
-    for page in (f"{plan}/edit", f"{private}/edit", f"{sheets}/edit", f"{drive}/view"):
+    editor, sign_in = "https://docs.google.com/static/editor.js", "https://accounts.google.com/ServiceLogin"
+    for page in (f"{plan}/edit", f"{private}/edit", f"{sheets}/edit", f"{no_downloads}/edit", f"{drive}/view"):
         web[page] = answer(f'<title>Google Docs</title><p>File Edit View</p><script src="{editor}"></script>')
+    web[sign_in] = answer(article("Sign in", '<form><input name="email"><input type="password"></form>'))
     detour = "https://www.google.com/url?q=https://river.example.org/gates?v%3D2&amp;sa=D&amp;source=editors"
     web[f"{plan}/mobilebasic"] = answer(article("Flood plan", f'It follows <a href="{detour}">the manual</a>.'))
     assert "It follows [the manual](https://river.example.org/gates?v=2)." in katik.open(f"{plan}/edit?tab=t.0").text
@@ -345,16 +347,18 @@ def test_google_documents(web: Web, katik: Katik) -> None:
     for page in katik.open_all(f"{sheets}/edit#gid=7", "https://short.example.org/flows"):
         assert page.lines[2] == "upper,1.5"
         assert "only one sheet" in page.notes[0]
+    web[f"{no_downloads}/export?format=csv&gid=7"] = redirect(sign_in)
+    web[f"{no_downloads}/htmlview/sheet?headers=true&gid=7"] = answer("<table><tr><td>upper<td>1.5</table>")
+    page = katik.open(f"{no_downloads}/edit?gid=7#gid=7")
+    assert "| upper | 1.5 |" in page.text
+    assert "sheet as a file" in page.notes[0]
 
     file = "https://drive.usercontent.google.com/download?id=4gH&confirm=t"
     web[file] = answer(survey_pdf(), kind="application/octet-stream")
     assert "The reservoir holds 4,521 cubic metres." in katik.open(f"{drive}/view?usp=sharing").text
 
-    web[f"{private}/mobilebasic"] = redirect("https://accounts.google.com/ServiceLogin")
-    web["https://accounts.google.com/ServiceLogin"] = answer(
-        article("Sign in", '<form><input name="email"><input type="password"></form>')
-    )
-    assert katik.open(f"{private}/edit").url == "https://accounts.google.com/ServiceLogin"
+    web[f"{private}/mobilebasic"] = redirect(sign_in)
+    assert katik.open(f"{private}/edit").url == sign_in
     assert not web.seen(f"{private}/edit"), "This page never has the text."
     assert not web.seen(editor), "It takes long to load."
 

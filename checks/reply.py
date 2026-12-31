@@ -11,6 +11,7 @@ NOTES = (
     r"The site marks this page as paid\. Some of it may be missing\.",
     r"Menus are at the end\.",
     r"This is only one (?:tab|sheet)\. All of them are at docs\.google\.com/[\w/?=]+\.",
+    r"Google doesn't offer this sheet as a file\. The list of all sheets is at docs\.google\.com/[\w/]+\.",
     r"The slides with their pictures are at docs\.google\.com/[\w/]+\.",
     r"This is only the diff\. The commit messages are at api\.github\.com/[\w/]+, under [\w/.]+, [\w/]+ or [\w/.]+\.",
     rf"Pages? {NUMBERS} ha(?:s|ve) little text\. Open {PLACE} with format image to see (?:one|it)\.",

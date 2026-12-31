@@ -96,22 +96,22 @@ impl Visitor {
     }
 
     async fn first_export(&self, exports: &[Export], until: Instant) -> Option<Result<Attempt, Reply>> {
+        let mut last = None;
         for Export { address, start, note, page_helps } in exports {
             let mut attempt = self.reach(address, until).await;
             let readable = attempt.as_mut().ok().filter(|it| matches!(it.finding, Finding::Readable { .. }));
             let content = readable.and_then(|it| it.arrived.as_mut()).filter(|arrived| {
-                let response = &arrived.document.response;
-                response.status == 200 && response.body.starts_with(start.as_bytes())
+                let Document { final_url, response } = &arrived.document;
+                let is_sign_in = final_url.host_str() == Some(exports::SIGN_IN);
+                response.status == 200 && response.body.starts_with(start.as_bytes()) && !is_sign_in
             });
             if let Some(Arrived { reading, .. }) = content {
                 reading.notes.extend(note.map(str::to_owned));
                 return Some(attempt);
             }
-            if !page_helps {
-                return Some(attempt);
-            }
+            last = (!page_helps).then_some(attempt);
         }
-        None
+        last
     }
 
     async fn reach(&self, requested: &Url, until: Instant) -> Result<Attempt, Reply> {
