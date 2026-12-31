@@ -291,6 +291,8 @@ fn articles_in_data_fill_gaps() {
     let picture = format!("<img alt=Image src=/{name}>");
     let with_picture = with_data(&format!("{article}<p>{picture}"), &format!("{article}\\n\\n{picture}"));
     check(&with_picture, &format!("{article}\n\n![Image](https://example.org/{name})"));
+    let [shown, link] = [format!("<a href=/{name}>Notes</a>"), format!("[Notes](https://example.org/{name})")];
+    check(&with_data(&format!("{article} {shown}"), &format!("{article} {link}")), &format!("{article} {link}"));
     let paid: Vec<_> = (10..40).map(|n| format!("Sentence {n} of a paid article.")).collect();
     let preview = &paid[..24];
     check(&with_data(&preview.join("<p>"), &paid.join("\\n")), &[preview, &paid].concat().join("\n\n"));

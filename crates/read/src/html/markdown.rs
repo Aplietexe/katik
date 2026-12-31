@@ -115,11 +115,13 @@ fn shows_most_of(page: &Outline, article: &Outline) -> bool {
     shown.len() >= hidden.len() && ending.any(shows)
 }
 
+/// The addresses in an issue's Markdown don't show on its page.
 fn letters(outline: &Outline) -> String {
     let texts = outline.nodes.iter().filter_map(|node| match &node.kind {
         Kind::Text(text) => Some(&**text),
         Kind::Preformatted { text, .. } => Some(text),
         _ => None,
     });
-    texts.flat_map(str::chars).filter(|c| c.is_alphanumeric()).collect()
+    let words = texts.flat_map(str::split_whitespace).filter(|word| !word.contains("://"));
+    words.flat_map(str::chars).filter(|c| c.is_alphanumeric()).collect()
 }
