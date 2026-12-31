@@ -6,7 +6,7 @@ Katik is a local MCP server that helps coding agents search the public web and r
 - `web_open` opens web pages, PDF files, images and other documents. When a site refuses a plain request, Katik tries again under another identity or in a browser.
 - `web_find` finds passages in pages by their words, or by a question that an OpenAI model answers with line numbers.
 
-If a page can't be read, the agent learns why, so that it doesn't mistake a login form or an error for the source. The [requirements](requirements.md) describe everything Katik does, and the [assumptions](assumptions.md) say what it doesn't handle.
+If a site turns Katik away, the agent learns why, so that it doesn't mistake a bot check or a refusal for the page. The [requirements](requirements.md) describe everything Katik does, and the [assumptions](assumptions.md) say what it doesn't handle.
 
 ## Install
 

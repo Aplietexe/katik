@@ -4,11 +4,11 @@ Katik gives Codex, Claude Code, Antigravity and OpenCode three local MCP tools t
 
 ## Reading a source
 
-Call a page readable only if it answers the request. A sign-in form is the right answer for a sign-in URL but a [failed visit](#failed-visits) in place of a public post. When in doubt, report the failure so the caller won't cite a substitute.
+Call a page readable if it's what people get in a fresh Chrome at that address. Sign-in forms, paywalls and the site's own errors count if everyone meets them. Report a [failed visit](#failed-visits) when a person somewhere could open the page and Katik can't, as with a bot check, a country block or a sign-in that only suspected bots see. When in doubt, report the failure so the caller won't cite a notice as the source. Let callers judge whether it's the page they wanted.
 
 Give callers the source's words and a way to read anything omitted for space. Preserve the meaning of numbers, dates, tables, code and links. Include text that opens within the page, such as the answer under a question, but leave out closed menus, forms and notices. If the transfer stops partway through the content, return what arrived as a partial result.
 
-A site's own "not found" page is a readable answer about that address. Return it with its HTTP `status`. If a paywall covers an article the site sent in full, return the article and mention the paywall.
+A site's own "not found" page is a readable answer about that address. Return it with its HTTP `status`. If a paywall covers an article the site sent in full, return the article. When the site marks a page as paid, say that some of it may be missing.
 
 ## Interface
 
@@ -37,7 +37,7 @@ Filters apply to every query, and an empty list filters nothing. A `site:` restr
 
 Send each valid query to OpenAI and Brave in parallel. Report provider failures and return the available results without retries or substitutions. Open a hit only when asked.
 
-Each query that finds something gets a ranked list with its own reference and a count of hits shown out of the total. List each page once with its title, date and distinct excerpts quoted from the providers. Addresses lead to the same page if they differ only in the scheme, `www.`, `.html`, `index.html`, a final slash or tracking parameters. Mark approximate or missing dates. When filtering by age, put undated hits last.
+Each query that finds something gets a ranked list with its own reference and a count of hits shown out of the total. List each page once with its title, date and distinct excerpts quoted from the providers. Addresses lead to the same page if they differ only in the scheme, `www.`, `.html`, `index.html`, a final slash, a place on the page such as `#usage`, or tracking parameters. Mark approximate or missing dates. When filtering by age, put undated hits last.
 
 ### References
 
@@ -127,32 +127,24 @@ For `question`, send the question and source text to OpenAI. Quote the `auto` te
 
 If the model selects nothing, say so without claiming the answer is absent. Report an OpenAI failure separately from the visit result.
 
-Give each passage a location for `web_open` and say when some passages didn't fit. Even on a miss or model error, include any available reference and `Saved` path. Warn callers when only a free preview or an `Incomplete` download was available to search.
+Give each passage a location for `web_open` and say when some passages didn't fit. Even on a miss or model error, include any available reference and `Saved` path. Warn callers when only an `Incomplete` download was available to search or when the site marks the page as paid.
 
 ### Failed visits
 
-Report the `reason` and `evidence`, including the stage of the visit that revealed the problem. By default, `web_open` shows the explanation. For `payment`, it also shows any free preview and marks where it ends.
+Report the `reason` and `evidence`, including the stage of the visit that revealed the problem. By default, `web_open` shows the explanation.
 
 Callers can inspect the original response with `raw`. If a browser visit failed after rendering, Katik also gives the path to the rendered HTML it judged.
 
 | `reason` | Meaning |
 |---|---|
-| `check` | A bot check or CAPTCHA replaced the page. |
-| `refused` | The site denied access. |
-| `rate_limit` | The site limited requests or reported an exhausted quota. |
+| `blocked` | The site turned Katik away with a bot check, a refusal, a limit on requests, a country block or a sign-in that only suspected bots see. |
 | `cut` | The site accepted the connection but closed it before any requested content arrived. |
 | `timeout` | Time ran out before any requested content arrived. |
 | `empty` | The requested content didn't appear and no more specific reason fits. |
-| `login` | The site asked for an account or API key. |
-| `payment` | The site withholds some or all of the content until the reader pays. |
-| `country` | The site restricted access by country. |
-| `site_error` | The site reported an error or maintenance. |
 | `unreachable` | Katik couldn't connect to the site. |
 | `katik` | Katik itself failed. Explain what went wrong. |
 
-For site failures, `cause` tells the caller what might help. Use `client` if the site rejected this visitor, `place` if it restricted the visitor's country, `page` if everyone faces the same obstacle and `unclear` if the evidence doesn't tell us. A `katik` error has no site cause.
-
-Report `tier` (1 for HTTP, 2 for a browser), HTTP `status`, `final_url` and `retry_after` when available. Identify a known check provider in `by` and any country the site says it serves in `open_from`.
+Report `tier` (1 for HTTP, 2 for a browser), HTTP `status`, `final_url` and `retry_after` when available. Identify a known check provider in `by`.
 
 ## Visits
 
@@ -160,7 +152,7 @@ Fetch independent sources in parallel while limiting simultaneous visits to each
 
 Try each identity at most once per tier. Stop when the content arrives or there's strong evidence that further attempts won't help.
 
-A site may redirect an old link to an address without the page's name or number. Then ask the site for a made-up address next to the requested one too. If both lead to the same page, the site sends everyone there, so the visit failed.
+If a page shows nothing until visitors accept cookies or terms, accept them.
 
 Remember what worked for a URL or host so later visits from this computer can skip failed attempts. If that choice fails, try the remaining options and update the preference on success.
 
@@ -180,7 +172,7 @@ Calls in the same session share a download when they need the same copy. On canc
 
 ### Investigating possible mistakes
 
-For `check`, `refused`, `rate_limit`, `login`, `payment` and `country`, Katik may keep the URL only in these two cases, locally and for up to 30 days.
+For `blocked`, Katik may keep the URL only in these two cases, locally and for up to 30 days.
 
 - The caller inspects a blocked page with `raw`. Katik may have missed the requested content.
 - The browser reveals a block that Katik mistook for a page needing JavaScript. Recognizing the block earlier could save a browser visit.
@@ -191,6 +183,6 @@ First, help callers reach more sources sooner, accounting for time spent on fail
 
 ## Out of scope
 
-Katik doesn't log in, solve CAPTCHAs, operate a page for the caller or take website screenshots. It doesn't offer country or language selection, specialized searches such as news or image search, site-specific scrapers or generated summaries. It rejects URLs with a user name or password, PDFs that need a password and downloads over 256 MiB. It doesn't read what a page loads into frames or over WebSockets, files that a repository on GitHub keeps in Git LFS, notebooks older than format 4, or PNG, GIF and WebP images that arrive incomplete.
+Katik doesn't log in, solve CAPTCHAs or take website screenshots. It doesn't operate a page for the caller beyond accepting cookies and terms. It recognizes a refusal with status 200 only if it's in English or comes from a check it knows. It doesn't offer country or language selection, specialized searches such as news or image search, site-specific scrapers or generated summaries. It rejects URLs with a user name or password, PDFs that need a password and downloads over 256 MiB. It doesn't read what a page loads into frames or over WebSockets, files that a repository on GitHub keeps in Git LFS, notebooks older than format 4, or PNG, GIF and WebP images that arrive incomplete.
 
 Callers can use the saved files for tasks such as regular expressions, table calculations and archive extraction.

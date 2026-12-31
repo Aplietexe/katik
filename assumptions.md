@@ -8,15 +8,17 @@ One person controls the machine. Local programs and agents don't deliberately ta
 
 ## Sites and providers
 
-When judging whether the requested page arrived, assume sites may resist automation but don't study Katik's rules to fool it. An ordinary site can still return a convincing substitute at the right URL. A notice in place of a page gives itself away by its address, status, headers, scripts or refused requests for data. Otherwise it stands in English near the top or in the main heading, under a title that doesn't name what the address asks for, except perhaps by a number. Search results mention at least half of the words searched for. If a page moved, the new page or its address mentions at least half of the words that named it in the old address. If its new address is shorter, that address or the title still names it. For the front page of a site the address does, as `ada.example.org` for `/@ada`. An address that carries the requested one, such as `/leaving?url=/log` or `/agecheck/app/220`, belongs to a page in front of it.
+When judging whether the requested page arrived, assume sites may resist automation but don't study Katik's rules to fool it. An ordinary site can still return a convincing substitute at the right URL.
 
 For safety and privacy, treat all remote input as hostile, including redirects, scripts, downloads and provider replies. The exception is that nobody builds a page to use up this computer's memory or processor time.
 
-Sites send their full certificate chain. They can take a few more visits at once when links to other hosts redirect to them. Addresses and providers' error messages are at most a few thousand characters long. What follows the `#` in an address names a place on the page unless it starts with `/` or `!`, as in `#/docs`, or names a sheet on Google Sheets, as in `#gid=7`. A page that keeps moving on to other pages by itself, more than five times in a visit, never settles on one.
+Sites can take a few more visits at once when links to other hosts redirect to them. We exclude sites that leave out part of their certificate chain, addresses and provider errors longer than a few thousand characters, and pages that move on to another page more than five times in a visit.
 
-What a page hides on a wide screen has an attribute or a style of its own that says so, or a class of Bootstrap, Tailwind or GitHub such as `hidden`, `d-none` or `lg:hidden`. What's hidden above the main heading is a menu or a notice.
+Sites are built in more ways than we can check. Katik goes by common signs, and a page that uses others can come out less tidy.
 
-Code samples are in `<pre>` or `<code>`, apart from those of Doxygen, JetBrains and GitHub's gists. Line breaks, blocks or a class that says so separate their lines. Line numbers have such a class too, or are their own id. Explanations that open when the mouse is over a name come from the tools that Doxygen, Shiki, Svelte and Vue sites use.
+- It doesn't load style sheets. It takes a part as hidden if an attribute, the part's own style or a class of Bootstrap, Tailwind or GitHub such as `d-none` says so. Above the main heading, it takes hidden parts for menus and notices.
+- It takes `<pre>`, `<code>` and the markup of Doxygen, JetBrains and GitHub's gists for code. In code, it knows line numbers by their class or id, and explanations that open under the mouse by the classes of Doxygen, Shiki, Svelte and Vue sites.
+- It takes a link such as `#usage` for one within the page, unless a `/` or `!` follows the `#`.
 
 ## The computer
 
