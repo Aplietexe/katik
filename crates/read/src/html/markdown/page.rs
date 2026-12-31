@@ -305,8 +305,7 @@ fn short_row(outline: &Outline, row: usize) -> Option<String> {
     if cells.iter().any(|cell| outline.overflows_a_cell(*cell) || outline.characters(*cell) > SHORT_CELL_CHARACTERS) {
         return None;
     }
-    let cells = cells.into_iter().filter(|cell| outline.characters(*cell) > 0);
-    let texts = cells.map(|cell| inline::one_line(outline, cell, " "));
+    let texts = cells.into_iter().map(|cell| inline::one_line(outline, cell, " "));
     let texts: Vec<String> = texts.filter(|text| !text.is_empty()).collect();
     (texts.len() > 1).then(|| texts.join(" | "))
 }
