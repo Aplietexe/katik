@@ -7,6 +7,9 @@ const LAST_READ_BEFORE_END: Duration = Duration::from_millis(500);
 /// How long an accepted page may stay busy while it doesn't grow and no data arrives. Real pages that did so were
 /// complete.
 const STILL: Duration = Duration::from_secs(2);
+/// No timer that ran later than this brought a page its content. JetBrains sites wait ten seconds for a sign-in in a
+/// frame, which the browser doesn't load, before they show the rest.
+const LAST_TIMER: Duration = Duration::from_secs(12);
 
 #[derive(Debug, Deserialize)]
 pub struct Look {
@@ -89,7 +92,7 @@ impl Reading {
         }
         match wait {
             _ if !self.is_unchanged(look) => Next::Read,
-            Some(wait) if !good && now + wait < end => Next::Wait(wait),
+            Some(wait) if !good && now + wait < end.min(LAST_TIMER) => Next::Wait(wait),
             _ => Next::End,
         }
     }
@@ -122,7 +125,8 @@ mod tests {
                         accepted = good;
                     }
                     Next::End => {
-                        let pending = loading || look.waits.iter().any(|wait| now + Duration::from_millis(*wait) < end);
+                        let last = end.min(LAST_TIMER);
+                        let pending = loading || look.waits.iter().any(|wait| now + Duration::from_millis(*wait) < last);
                         prop_assert!(reading.is_unchanged(&look), "ended on something else than what was read");
                         prop_assert!(accepted || !pending, "gave up while something could still come");
                     }
