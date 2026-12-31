@@ -123,6 +123,13 @@ impl<'a> Reader<'a> {
             self.say(&address);
             return;
         }
+        let picture_name = attribute("aria-label").filter(|_| element.attr("role").is_some_and(|role| &*role == "img"));
+        if is_icon(name, element) {
+            if let Some(name) = picture_name {
+                self.say(&name);
+            }
+            return;
+        }
         let (treated_as, region) = treatment(name, element, node);
         match treated_as {
             "math" => return math::read(node, element, &mut self.steps),
@@ -219,7 +226,7 @@ impl<'a> Reader<'a> {
         });
         let fallback_text = match treated_as {
             "a" => attribute("aria-label").or_else(|| attribute("title")).or_else(|| icon_name(node)),
-            _ => attribute("aria-label").filter(|_| element.attr("role").is_some_and(|role| &*role == "img")),
+            _ => picture_name,
         };
         let close = Close {
             node: kind.map(|kind| self.open(kind, region)),
@@ -460,11 +467,15 @@ fn is_left_out(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
         "span" | "div" | "i" => {
             class.starts_with("MathJax") && is_before_tex(node)
                 || class == "katex-html" && node.prev_element_sibling().is_some()
-                || class.contains("material-icons")
-                || class.contains("material-symbols")
         }
         _ => false,
     }
+}
+
+/// These fonts draw an icon in place of a word such as `check`.
+fn is_icon(name: &str, element: &Element) -> bool {
+    let is_font = |class: StrTendril| class.contains("material-icons") || class.contains("material-symbols");
+    matches!(name, "span" | "div" | "i") && element.class().is_some_and(is_font)
 }
 
 fn is_before_tex(node: NodeRef<'_>) -> bool {

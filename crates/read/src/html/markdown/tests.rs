@@ -109,6 +109,11 @@ fn tables_keep_every_value_in_its_column() {
         "| City | People | People |\n| --- | --- | --- |\n| City | 2010 | 2020 |\n| Rome | 2.6 | 2.8 |",
     );
     check("<table><tr><td>a|b<td><td>c<tr><td>d<td>e<td></table>", "| a\\|b | | c |\n| d | e | |");
+    let tick = |label: &str| format!("<span class=material-icons{label}>check</span>");
+    check(
+        &format!("<table><tr><td>a<td>{}<tr><td>b<td>{}</table>", tick(" role=img aria-label=Yes"), tick("")),
+        "| a | Yes |\n| b | |",
+    );
     check("<table><tr><td>a<td><p>b<p>c<ul><li>d</ul></table>", "| a | b<br>c<br>d |");
     check("<table><tr><td>a<td><table><tr><td>b<td>c<tr><td>d<td>e</table></table>", "a\n\n| b | c |\n| d | e |");
     check(
