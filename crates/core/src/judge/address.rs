@@ -127,8 +127,11 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
         // Some names are as short as `fmt`.
         asked.extend(runs(last).filter(|run| !is_in_host(run, requested)));
     }
+    let names_item = |part: &str| codes(part).next().is_some();
+    let is_section = is_home(address) || to.last().is_some_and(|part| runs(part).count() <= 1 && !names_item(part));
     let is_parent = from.starts_with(&to) && address.fragment().is_none();
-    let is_shallower = to.len() < from.len() && (to.len() <= 1 || is_parent) && !is_home(requested);
+    let is_above = is_section && to.len() <= 1 || is_parent;
+    let is_shallower = to.len() < from.len() && is_above && !is_home(requested);
     // Some sites give a name its own host, such as `ada.example.org` for `/@ada`.
     let inner = address.fragment().filter(|fragment| names_page(fragment)).unwrap_or_default();
     let place = [host(address), &to.join(" "), inner].join(" ");
@@ -141,8 +144,6 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
     let top = Text::new([&place, &page.title, &page.headings]);
     let query = decode(address.query().unwrap_or_default());
     let all = Text::new([&place, &query, &page.title, &page.headings, &page.text, &page.text_elsewhere, &page.fields]);
-    let names_item = |part: &str| codes(part).next().is_some();
-    let is_section = to.last().is_none_or(|part| runs(part).count() <= 1 && !names_item(part));
     if is_section && names_item(last) && !asked.iter().any(|word| all.mentions(word)) {
         return true;
     }
@@ -154,13 +155,15 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
             || words.len() >= 4 && 4 * mentioned_in(&top) < words.len())
 }
 
-/// The requested address with a made-up name in it, unless a front page was asked for or the final address and the title
-/// still say something of what the requested one says. It has no query, because `/?p=1936` finds the same item under any
-/// name.
+/// The requested address with a made-up name in it, unless a front page was asked for, or the final address or the title
+/// still has the last part or a number of the requested one. It has no query, because `/?p=1936` finds the same item
+/// under any name.
 pub(super) fn made_up_neighbor(requested: &Url, address: &Url, title: &str) -> Option<Url> {
-    let there = [&decode(address.as_str()), title].join(" ");
-    let is_there = |part: &String| Text::new([&there]).0.contains(&Text::new([part]).0);
-    if is_home(requested) || is_named_by(requested, &there) || segments(requested).iter().any(is_there) {
+    let there = Text::new([&decode(address.as_str()), title]);
+    let parts = segments(requested);
+    let is_there = |part: &String| there.0.contains(&Text::new([part]).0);
+    let has_its_number = codes(&parts.join(" ")).any(|code| there.holds(&code));
+    if is_home(requested) || parts.last().is_some_and(is_there) || has_its_number {
         return None;
     }
     let path = requested.path().trim_end_matches('/');

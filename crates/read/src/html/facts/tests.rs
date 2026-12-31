@@ -364,8 +364,10 @@ fn a_redirect_that_tells_nothing_about_the_page() {
         ("stores.htm", "brands/harbor-shop", Some("no-such-page.htm")),
         ("ships/-/logs/81936/", "news/winter-crossings", Some("ships/-/logs/999999999/")),
         ("archives?p=81936", "news/winter-crossings", Some("no-such-page")),
-        ("logs/1936", "archive/1936/winter", None),
-        ("detail_frozen-harbor?id=81936", "article/the-frozen-harbor", None),
+        ("ports/frozen-harbor", "news/farewell-to-the-ports", Some("ports/no-such-page")),
+        ("parts/81936", "brass-ship-bell.html", Some("parts/999999999")),
+        ("logs/1936/crossings", "archive/1936/winter", None),
+        ("detail/frozen-harbor?id=81936", "article/the-frozen-harbor", None),
         ("en/latest/", "welcome", None),
     ] {
         assert_eq!(ask(old, new, &article(4)).as_deref(), neighbor, "{old}");
