@@ -458,7 +458,7 @@ fn says_missing(page: &Page, requested: &Url) -> bool {
 
 /// A page without text whose few scripts do one thing, such as a check.
 fn bare(page: &Page, arrival: &Arrival<'_>) -> Option<Obstacle> {
-    if page.unlinked_letters >= 30 || page.scripts > 3 || page.code.len() > 20_000 {
+    if letters(&page.text) >= 30 || page.scripts > 3 || page.code.len() > 20_000 {
         return None;
     }
     let added_by_cloudflare_to_ordinary_pages = "challenge-platform";

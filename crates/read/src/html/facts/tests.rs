@@ -437,7 +437,7 @@ fn pages_that_only_look_like_failures() {
     check(&tabs, "readable, scripts");
 
     let days: String = (1..=31).map(|day| format!("<a href=/log/{day}>Crossings on {day} January</a> ")).collect();
-    let days = format!("<p>Loading the weather…</p>{days}<script></script>");
+    let days = format!("<p>Loading the weather…</p>{days}<script>find = () => document.forms[0].submit()</script>");
     check(&format!("<title>Winter crossings</title>{days}"), "readable, scripts");
     check(&format!("<title>Winter crossings</title><h1>January</h1>{days}"), "readable");
 
