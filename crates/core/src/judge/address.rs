@@ -22,7 +22,7 @@ pub(super) fn mentions_login(url: &Url) -> bool {
 }
 
 /// Is a sign-in form all that an address names?
-fn is_login(url: &Url) -> bool {
+pub(super) fn is_login(url: &Url) -> bool {
     let is_form = |part: &str| {
         let name: String = runs(part.split('.').next().unwrap_or_default()).collect();
         matches!(&*name, "login" | "signin")

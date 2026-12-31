@@ -207,10 +207,10 @@ pub(super) fn notice<'a>(
     })
 }
 
-/// Does a title or a heading start or end with the name of a sign-in form?
-pub(super) fn names_login(title: &str) -> bool {
-    let title = format!(" {} ", words(title).join(" "));
-    [" login ", " log in ", " sign in "].iter().any(|name| title.starts_with(name) || title.ends_with(name))
+/// Does a line start or end with the name of a sign-in form?
+pub(super) fn names_login(line: &str) -> bool {
+    let line = format!(" {} ", words(line).join(" "));
+    [" login ", " log in ", " sign in "].iter().any(|name| line.starts_with(name) || line.ends_with(name))
 }
 
 /// Does a line ask where the visitor lives?

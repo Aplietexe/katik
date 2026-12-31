@@ -471,6 +471,10 @@ fn obstacle(arrival: &Arrival<'_>, page: &Page) -> Option<Obstacle> {
         let found = Obstacle::new(Reason::Empty, Cause::Page, Stage::Redirect, found);
         return Some(found.quote(address.as_str()).scripts(is_shell));
     }
+    // The form itself consists of labels and buttons, which don't count as text below.
+    if arrival.browser.is_some() && address::is_login(requested) && page.text.lines().any(wording::names_login) {
+        return None;
+    }
     if let Some(found) = unfinished(page, arrival.end) {
         return Some(found);
     }

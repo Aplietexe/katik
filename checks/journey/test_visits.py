@@ -104,15 +104,17 @@ def test_a_page_that_is_refused_its_data(web: Web, katik: Katik) -> None:
     assert page.failure["stage"] == "rendered page"
 
 
+LOGIN = """document.title = "Log in";
+document.getElementById("app").innerHTML = `<h1>Log in to continue</h1>
+<form><input name="user"><input type="password"><button>Log in</button></form>`;
+setTimeout(() => 0, 15000);"""
+
+
 @pytest.mark.parametrize("text", ["", "<p>Two volunteers read the gauges at nine this morning.</p>"])
 def test_a_login_that_replaces_the_page(web: Web, katik: Katik, text: str) -> None:
     sent = SHELL.replace("></div>", f">{text}</div>")
     web["https://spa.example.org/post/9"] = answer(sent)
-    form = "<h1>Log in to continue</h1><form><input name='user'><input type='password'><button>Log in</button></form>"
-    script = (
-        f'document.title = "Log in"; document.getElementById("app").innerHTML = "{form}"; setTimeout(() => 0, 15000);'
-    )
-    web["https://spa.example.org/app.js"] = answer(script, kind=kind("text/javascript"))
+    web["https://spa.example.org/app.js"] = answer(LOGIN, kind=kind("text/javascript"))
     call = katik.begin("web_open", sources=["https://spa.example.org/post/9"])
     page = call.entry()
     assert call.seconds < 10, "The program waited for a timer that couldn't bring the page."
@@ -126,6 +128,12 @@ def test_a_login_that_replaces_the_page(web: Web, katik: Katik, text: str) -> No
     raw = katik.open(page.reference, format="raw")
     assert raw.text == sent
     assert raw.notes == ["Scripts may have changed this page in the browser."]
+
+
+def test_a_login_that_was_asked_for(web: Web, katik: Katik) -> None:
+    web["https://spa.example.org/login"] = answer(SHELL)
+    web["https://spa.example.org/app.js"] = answer(LOGIN, kind=kind("text/javascript"))
+    assert "# Log in to continue" in katik.open("https://spa.example.org/login").text
 
 
 PASS = "techaro.lol-anubis-auth"
