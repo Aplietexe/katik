@@ -46,7 +46,7 @@ def test_every_version_keeps_its_reference(web: Web, katik: Katik) -> None:
     assert katik.open(GAUGE, refresh=True).failure["reason"] == "cut"
     web[GAUGE] = refusal()
     refused = katik.open(GAUGE, refresh=True)
-    assert refused.failure["reason"] == "refused"
+    assert refused.failure["reason"] == "blocked"
 
     visits = len(web.requests)
     assert katik.open(GAUGE).reference == second.reference

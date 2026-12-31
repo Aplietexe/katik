@@ -100,40 +100,47 @@ def test_a_page_that_is_refused_its_data(web: Web, katik: Katik) -> None:
     assert call.still_waits_after(2), "The program replied before the page had its data."
     data.release()
     page = call.entry()
-    assert page.failure["reason"] == "rate_limit"
+    assert page.failure["reason"] == "blocked"
     assert page.failure["stage"] == "rendered page"
 
 
-LOGIN = """document.title = "Log in";
-document.getElementById("app").innerHTML = `<h1>Log in to continue</h1>
-<form><input name="user"><input type="password"><button>Log in</button></form>`;
+BLOCK = "document.body.innerHTML = `<h1>Sorry, you have been blocked</h1>`"
+FORM = """document.title = "Log in";
+document.getElementById("app").innerHTML = `<div role="dialog"><h1>Log in to continue</h1>
+<p>Only members can read the diary of the gauges.</p>
+<form><input name="user"><input type="password"><button>Log in</button></form></div>`;
 setTimeout(() => 0, 15000);"""
 
 
 @pytest.mark.parametrize("text", ["", "<p>Two volunteers read the gauges at nine this morning.</p>"])
-def test_a_login_that_replaces_the_page(web: Web, katik: Katik, text: str) -> None:
+def test_a_form_that_replaces_the_page(web: Web, katik: Katik, text: str) -> None:
     sent = SHELL.replace("></div>", f">{text}</div>")
     web["https://spa.example.org/post/9"] = answer(sent)
-    web["https://spa.example.org/app.js"] = answer(LOGIN, kind=kind("text/javascript"))
+    web["https://spa.example.org/app.js"] = answer(FORM, kind=kind("text/javascript"))
     call = katik.begin("web_open", sources=["https://spa.example.org/post/9"])
     page = call.entry()
-    assert call.seconds < 10, "The program waited for a timer that couldn't bring the page."
-    assert page.failure["reason"] == "login"
+    assert call.seconds < 10, "The program waited for a timer that changes nothing."
+    assert "Log in to continue" in page.text
+    assert "volunteers" not in page.text
+    raw = katik.open(page.reference, format="raw")
+    assert raw.text == sent
+    assert raw.notes == ["Scripts may have changed this page in the browser. auto shows the result."]
+
+
+def test_a_block_that_replaces_the_page(web: Web, katik: Katik) -> None:
+    web["https://spa.example.org/"] = answer(SHELL)
+    web["https://spa.example.org/app.js"] = answer(BLOCK, kind=kind("text/javascript"))
+    page = katik.open("https://spa.example.org/")
+    assert page.failure["reason"] == "blocked"
     assert page.failure["tier"] == "2"
     assert page.failure["stage"] == "rendered page"
     assert page.rendered
-    assert "Log in to continue" in page.rendered.read_text()
+    assert "Sorry, you have been blocked" in page.rendered.read_text()
     assert page.saved
-    assert page.saved.read_text() == sent
+    assert page.saved.read_text() == SHELL
     raw = katik.open(page.reference, format="raw")
-    assert raw.text == sent
+    assert raw.text == SHELL
     assert raw.notes == ["Scripts may have changed this page in the browser."]
-
-
-def test_a_login_that_was_asked_for(web: Web, katik: Katik) -> None:
-    web["https://spa.example.org/login"] = answer(SHELL)
-    web["https://spa.example.org/app.js"] = answer(LOGIN, kind=kind("text/javascript"))
-    assert "# Log in to continue" in katik.open("https://spa.example.org/login").text
 
 
 PASS = "techaro.lol-anubis-auth"
@@ -242,26 +249,6 @@ def test_cookies_last_one_visit(web: Web, katik: Katik) -> None:
     assert [r.headers.get("cookie") for r in web.seen("https://hall.example.org/")] == [None, "seen=yes"] * 2
 
 
-def test_a_site_that_sends_everybody_to_one_page(web: Web, katik: Katik) -> None:
-    links = {host: f"https://{host}.example.org/stores.htm" for host in ("closed", "moved", "slow")}
-    shops = {host: f"https://brand.example.org/harbor/{number}" for number, host in enumerate(links)}
-    for host, link in links.items():
-        web[link] = redirect(shops[host])
-        web[shops[host]] = answer(article("Harbor shop"))
-    arrives_once, never = iter([answer(article("Harbor shop"))]), answer(before_status=Gate())
-    web[shops["closed"]] = lambda _: next(arrives_once, never)
-    elsewhere = {"closed": redirect(shops["closed"]), "slow": never}
-    not_found = answer("<title>Not found</title>", 404)
-    web.missing = lambda request: elsewhere.get(urlsplit(request.url).netloc.partition(".")[0], not_found)
-    closed, moved, slow = katik.open_all(*links.values())
-    assert closed.failure["reason"] == "empty"
-    assert closed.failure["final_url"] == shops["closed"]
-    assert not closed.text
-    assert not katik.find(links["closed"], "harbor").notes
-    for page in (moved, slow):
-        assert "Harbor shop" in page.text
-
-
 def only_for(agent: str) -> Callable[[Request], Answer]:
     def respond(request: Request) -> Answer:
         if request.agent == agent:
@@ -306,12 +293,7 @@ def test_a_site_that_accepts_one_identity(web: Web, start: Callable[[], Katik]) 
 
 def test_a_site_that_refuses_everybody(web: Web, katik: Katik) -> None:
     web["https://club.example.org/list"] = only_for("nobody")
-    assert katik.open("https://club.example.org/list").failure["reason"] == "refused"
+    assert katik.open("https://club.example.org/list").failure["reason"] == "blocked"
     seen = agents(web, "https://club.example.org/list")
     assert set(seen) == {"Chrome", "Katik"}
     assert max(map(seen.count, seen)) <= 2, "Each identity gets one attempt per tier."
-
-    web["https://club.example.org/members"] = answer(article("Members", "Please log in to view this page."), 403)
-    page = katik.open("https://club.example.org/members")
-    assert (page.failure["reason"], page.failure["cause"]) == ("login", "page")
-    assert agents(web, "https://club.example.org/members") == ["Chrome"], "Katik isn't a member either."

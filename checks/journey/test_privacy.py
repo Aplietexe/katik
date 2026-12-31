@@ -4,7 +4,7 @@ from pathlib import Path
 from providers import Providers
 from samples import article
 from test_copies import Clock
-from test_visits import SHELL, eventually_starts_with
+from test_visits import BLOCK, SHELL, eventually_starts_with
 
 from client import Katik
 from web import Web, answer
@@ -12,7 +12,7 @@ from web import Web, answer
 GAUGE = "https://river.example.org/gauge"
 REFUSED = "https://closed.example.org/refused"
 INSPECTED = "https://closed.example.org/inspected"
-LATE_LOGIN = "https://spa.example.org/post/9"
+LATE_BLOCK = "https://spa.example.org/post/9"
 
 
 def readable_by_others(file: Path, start: Path) -> bool:
@@ -34,21 +34,20 @@ def test_what_stays_after_a_session(
     web: Web, providers: Providers, start: Callable[..., Katik], tmp_path: Path
 ) -> None:
     clock = Clock(tmp_path)
-    form = "<h1>Log in to continue</h1><form><input name=user><input type=password><button>Log in</button></form>"
     web[GAUGE] = answer(article("Gauge", "Reading number 1."))
     web[REFUSED] = web[INSPECTED] = answer("<title>Access denied</title><h1>Access denied</h1>", 403)
-    web[LATE_LOGIN] = answer(SHELL)
-    web["https://spa.example.org/app.js"] = answer(f"document.body.innerHTML = '{form}'", kind="text/javascript")
+    web[LATE_BLOCK] = answer(SHELL)
+    web["https://spa.example.org/app.js"] = answer(BLOCK, kind="text/javascript")
 
     def kept() -> set[str]:
         files = [file for file in tmp_path.rglob("*") if file.is_file() and not file.is_symlink()]
         everything = b"".join(file.read_bytes() for file in files)
-        words = (GAUGE, REFUSED, INSPECTED, LATE_LOGIN, "shop.example", "lock keeper", "Reading number", "Log in")
+        words = (GAUGE, REFUSED, INSPECTED, LATE_BLOCK, "shop.example", "lock keeper", "Reading number", "Sorry, you")
         return {word for word in words if word.encode() in everything}
 
     katik = start(**clock.environment)
-    *_, inspected, late = katik.open_all(GAUGE, REFUSED, INSPECTED, LATE_LOGIN)
-    assert late.failure["reason"] == "login"
+    *_, inspected, late = katik.open_all(GAUGE, REFUSED, INSPECTED, LATE_BLOCK)
+    assert late.failure["reason"] == "blocked"
     katik.search("lock keeper")
     assert providers.asked
     assert eventually_starts_with(web, katik, "https://shop.example.org", "Katik"), (
@@ -56,9 +55,9 @@ def test_what_stays_after_a_session(
     )
     katik.open(inspected.reference, format="raw")
     katik.leave()
-    assert kept() == {INSPECTED, LATE_LOGIN}, "Only these two may be mistakes of Katik's."
+    assert kept() == {INSPECTED, LATE_BLOCK}, "Only these two may be mistakes of Katik's."
 
-    for days, still in ((29, {INSPECTED, LATE_LOGIN}), (2, set())):
+    for days, still in ((29, {INSPECTED, LATE_BLOCK}), (2, set())):
         clock.pass_minutes(days * 24 * 60)
         katik = start(**clock.environment)
         assert "Reading number 1." in katik.open(GAUGE).text

@@ -4,15 +4,15 @@ use crate::{
     lock,
     notes::Notes,
     paths::CallerPaths,
-    reading::{self, NOTHING, Reading, read},
+    reading::{self, Reading, read},
     saved::{Files, Original, Saved, Tier, explain, name_ranges},
 };
 use katik_core::{
-    judge::{End, Finding, Hope, judge_silence, stands_for_all},
+    judge::{End, Finding, Hope, judge_silence},
     reference::{CopyId, Place, Session},
     reply::Reply,
     route::{self, Identity, Method, USUAL},
-    verdict::{Cause, Evidence, Failure, Reason, Stage},
+    verdict::{Evidence, Failure, Reason, Stage},
 };
 use katik_net::{
     browser::{Browser, Rendered},
@@ -27,14 +27,12 @@ use std::{
     num::NonZeroUsize,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::{Duration, SystemTime},
+    time::SystemTime,
 };
 use tokio::{sync::Semaphore, task::block_in_place, time::Instant};
 use url::Url;
 
 const VISITS_PER_HOST: usize = 2;
-/// A page that's ready waits this long for what the site says to a made-up address.
-const PATIENCE: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 pub struct Visitor {
@@ -140,7 +138,7 @@ impl Visitor {
             if exports::exports(&attempt.final_url).iter().any(|export| !export.page_helps) {
                 return Ok(attempt);
             }
-            if method == USUAL && reason(&attempt.finding) == Some(Reason::Check) {
+            if method == USUAL && reason(&attempt.finding) == Some(Reason::Blocked) {
                 let mut check_cookies_by_host = lock(&self.check_cookies_by_host);
                 for url in [requested, &attempt.final_url] {
                     check_cookies_by_host.remove(url.host_str().unwrap_or_default());
@@ -157,27 +155,18 @@ impl Visitor {
         let found = |method| tried.iter().find(|attempt| attempt.method == method).and_then(|a| reason(&a.finding));
         let late_block = |identity| {
             found(Method { identity, browser: false }) == Some(Reason::Empty)
-                && found(Method { identity, browser: true }).is_some_and(denies)
+                && found(Method { identity, browser: true }) == Some(Reason::Blocked)
         };
         if late_block(Identity::Chrome) || late_block(Identity::Katik) {
             self.keep_for_review(requested, "late block");
         }
         let method = tried[reported].method;
-        let checked = found(Method { browser: false, ..method }) == Some(Reason::Check);
+        let was_blocked = found(Method { browser: false, ..method }) == Some(Reason::Blocked);
         let mut attempt = tried.swap_remove(reported);
         if attempt.arrived.is_none() {
             let is_its_document =
                 |other: &&mut Attempt| other.method.identity == method.identity && other.final_url == attempt.final_url;
             attempt.arrived = tried.iter_mut().find(is_its_document).and_then(|fetched| fetched.arrived.take());
-        }
-        if let Finding::Readable { neighbor: Some(neighbor), .. } = &attempt.finding {
-            let until = until.min(Instant::now() + PATIENCE);
-            if document::destination(&self.http, method.identity, neighbor, until).await == attempt.final_url {
-                attempt.finding = stands_for_all(&attempt.final_url);
-                if let Some(Arrived { reading, .. }) = &mut attempt.arrived {
-                    (reading.text, reading.notes) = (Err(NOTHING.into()), Vec::new());
-                }
-            }
         }
         if matches!(attempt.finding, Finding::Readable { .. })
             && attempt.arrived.as_ref().is_some_and(|arrived| arrived.document.response.end == End::Complete)
@@ -187,7 +176,7 @@ impl Visitor {
                 let url = requested.clone();
                 self.with_notes(move |notes| notes.learn(&url, method, SystemTime::now()));
             }
-            if checked && method.identity == Identity::Chrome {
+            if was_blocked && method.identity == Identity::Chrome {
                 let host = attempt.final_url.host_str().unwrap_or_default();
                 if let Some(cookies) = cookies[&Identity::Chrome].only_for(host) {
                     lock(&self.check_cookies_by_host).insert(host.to_owned(), cookies);
@@ -205,15 +194,19 @@ impl Visitor {
         cookies: &mut Cookies,
         until: Instant,
     ) -> Result<Attempt, Reply> {
+        let was_blocked = tried.iter().any(|attempt| reason(&attempt.finding) == Some(Reason::Blocked));
+        let read = |document: &Document, page: Option<&Rendered>| {
+            block_in_place(|| read(requested, document, page, was_blocked))
+        };
         let fetched = tried.iter().find(|attempt| attempt.method == Method { browser: false, ..method });
         let arrived = match fetched.and_then(|attempt| attempt.arrived.as_ref()) {
             None => document::fetch(&self.http, method.identity, requested, cookies, until).await.map(|document| {
-                let (finding, reading) = block_in_place(|| read(requested, &document, None));
+                let (finding, reading) = read(&document, None);
                 (finding, Arrived { document, reading, rendered: None })
             }),
             Some(Arrived { document, .. }) => {
-                let look = |page: &Rendered| block_in_place(|| read(requested, &page.document, Some(page)));
-                let enough = |page: &Rendered| !matches!(look(page).0, Finding::Failed(_, hope) if hope.scripts);
+                let look = |page: &Rendered| read(&page.document, Some(page));
+                let enough = |page: &Rendered| !look(page).0.can_scripts_help();
                 let (who, document) = (method.identity, document.clone());
                 self.browser.render(&self.http, who, document, cookies, until, enough).await.map(|page| {
                     // Since the last look, time may have run out, or the site may have refused the page its data.
@@ -347,18 +340,11 @@ fn reason(finding: &Finding) -> Option<Reason> {
     }
 }
 
-pub fn denies(reason: Reason) -> bool {
-    use Reason::{Check, Country, Login, Payment, RateLimit, Refused};
-    matches!(reason, Check | Refused | RateLimit | Login | Payment | Country)
-}
-
 pub fn timeout(stage: Stage, finding: &str) -> Failure {
     Failure::Site {
         reason: Reason::Timeout,
-        cause: Cause::Unclear,
         evidence: Evidence { stage, finding: finding.into(), quote: None },
         by: None,
         retry_after: None,
-        open_from: None,
     }
 }

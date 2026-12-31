@@ -31,28 +31,11 @@ pub async fn fetch(
     cookies: &mut Cookies,
     until: Instant,
 ) -> Result<Document, NoDocument> {
-    follow(http, who, Method::GET, url, cookies, until).await
-}
-
-/// Where the redirects from an address lead, even if nothing comes from there. Doesn't ask for the page.
-pub async fn destination(http: &Http, who: Identity, url: &Url, until: Instant) -> Url {
-    let found = follow(http, who, Method::HEAD, url, &mut Cookies::default(), until).await;
-    found.map_or_else(|nothing| nothing.final_url, |document| document.final_url)
-}
-
-async fn follow(
-    http: &Http,
-    who: Identity,
-    method: Method,
-    url: &Url,
-    cookies: &mut Cookies,
-    until: Instant,
-) -> Result<Document, NoDocument> {
     let mut address = url.clone();
     let mut redirects = 0;
     loop {
         let request = Request {
-            method: method.clone(),
+            method: Method::GET,
             url: address.clone(),
             purpose: if redirects == 0 { Purpose::Document } else { Purpose::Redirected },
             page: None,

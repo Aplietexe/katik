@@ -8,7 +8,7 @@ REFERENCE = r"[ps]\d+-[a-z0-9]{4}"
 PLACE = rf"{REFERENCE}(?::[Lpr]\d+)?"
 NUMBERS = r"\d+(?:(?: to |-)\d+)?(?:, \d+(?:(?: to |-)\d+)?)*(?: and \d+(?:(?: to |-)\d+)?)?"
 NOTES = (
-    r"The site also shows a payment notice\.",
+    r"The site marks this page as paid\. Some of it may be missing\.",
     r"Menus are at the end\.",
     r"This is only one (?:tab|sheet)\. All of them are at docs\.google\.com/[\w/?=]+\.",
     r"The slides with their pictures are at docs\.google\.com/[\w/]+\.",
@@ -24,7 +24,6 @@ NOTES = (
     r"The download didn't finish, so the text stops there\.",
     r"Scripts may have changed this page in the browser\.(?: auto shows the result\.)?",
     r"Only the part that arrived was searched\.",
-    r"Only the free preview was searched\.",
     r"This PDF needs a password\.",
     r"[\w .+/-]+, [\d,]+ bytes\.",
     r"[A-Za-z]+ image, \d+ x \d+(?:, shown at \d+ x \d+)?\.",
@@ -66,7 +65,6 @@ class Entry:
     lines: dict[int, str] = field(default_factory=dict)
     own_lines: dict[int, str] = field(default_factory=dict)
     left_out: dict[int, int] = field(default_factory=dict)
-    preview_ends: bool = False
     failure: dict[str, str] = field(default_factory=dict)
     quote: list[str] = field(default_factory=list)
     blocked: str = ""
@@ -161,7 +159,6 @@ def _page_or_search(lines: _Lines, entry: Entry) -> None:
     _model(lines, entry)
     _passages(lines, entry)
     _numbered(lines, entry)
-    entry.preview_ends = bool(lines.take_own_line(r"The free preview ends here\."))
 
 
 def _notes(lines: _Lines, entry: Entry) -> None:
@@ -184,12 +181,9 @@ def _saved(lines: _Lines, entry: Entry) -> None:
 
 
 def _failure(lines: _Lines, entry: Entry) -> None:
-    reasons = "check|refused|rate_limit|cut|timeout|empty|login|payment|country|site_error|unreachable|katik"
-    if not (found := lines.take_own_line(f"reason: ({reasons})")):
+    if not (found := lines.take_own_line("reason: (blocked|cut|timeout|empty|unreachable|katik)")):
         return
     entry.failure["reason"] = found[1]
-    if found := lines.take_own_line("cause: (client|place|page|unclear)"):
-        entry.failure["cause"] = found[1]
     if found := lines.take_own_line(r"evidence: (.+?)(?: \((connection|headers|redirect|document|rendered page)\))?"):
         entry.failure["evidence"] = found[1]
         entry.failure["stage"] = found[2] or ""
@@ -197,7 +191,7 @@ def _failure(lines: _Lines, entry: Entry) -> None:
     for name, value in (("by", ".+"), ("tier", "[12]"), ("status", r"\d{3}")):
         if found := lines.take_own_line(f"{name}: ({value})"):
             entry.failure[name] = found[1]
-    for name in ("final_url", "retry_after", "open_from"):
+    for name in ("final_url", "retry_after"):
         if lines.take_own_line(f"{name}:"):
             entry.failure[name] = "\n".join(lines.take_marked_lines())
 

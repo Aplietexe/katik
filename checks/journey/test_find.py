@@ -144,18 +144,7 @@ def test_a_part_of_the_source(web: Web, katik: Katik) -> None:
     assert cut.counts == {1: 1, 2: 0}
     assert cut.notes, "The caller hears that only a part was searched."
 
-    data = '<script type="application/ld+json">{"@type": "NewsArticle", "isAccessibleForFree": false}</script>'
-    offer = '<div class="paywall"><p>To read the rest of this article, subscribe for 5 euros a month.</p></div>'
-    web["https://news.example.org/mill"] = answer(
-        f"<!doctype html><title>The mill</title>{data}<article><h1>The mill</h1>"
-        f"<p>The mill opened in 1894.</p><p>{PROSE[0]}</p>{offer}</article>"
-    )
-    paid = katik.find("https://news.example.org/mill", "1894", "quarry")
-    assert paid.failure["reason"] == "payment"
-    assert paid.counts == {1: 1, 2: 0}
-    assert any("preview" in note for note in paid.notes)
-
     web["https://news.example.org/closed"] = answer("<title>Access denied</title><h1>Access denied</h1>", 403)
     refused = katik.find("https://news.example.org/closed", "1894")
-    assert refused.failure["reason"] == "refused"
+    assert refused.failure["reason"] == "blocked"
     assert not refused.counts

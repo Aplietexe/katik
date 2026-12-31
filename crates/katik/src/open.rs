@@ -1,7 +1,6 @@
 use crate::{
     saved::{Original, Saved, with_thousands_separators},
     session::{Opened, Session, mistake},
-    visit::denies,
 };
 use futures_util::future::join_all;
 use katik_core::{
@@ -130,9 +129,7 @@ async fn view(session: &Session, opened: Opened, format: Format) -> Result<View,
         (Format::Auto, _) => view.auto(place).await,
         (_, None) => return Err(mistake("A saved search opens only with format auto.")),
         (Format::Raw, Some(original)) => {
-            if let Some(Failure::Site { reason, .. }) = &saved.failure
-                && denies(*reason)
-            {
+            if matches!(saved.failure, Some(Failure::Site { reason: Reason::Blocked, .. })) {
                 session.visitor.keep_for_review(&original.final_url, "caller looked closer");
             }
             view.raw(original, place).await
@@ -300,10 +297,6 @@ impl View {
             if missing > 0 {
                 reply.say(format_args!("Line {number} has {missing} more characters in the saved file."));
             }
-        }
-        let is_preview = matches!(self.saved.failure, Some(Failure::Site { reason: Reason::Payment, .. }));
-        if is_preview && self.raw.is_none() && next.is_none() {
-            reply.say("The free preview ends here.");
         }
         reply
     }

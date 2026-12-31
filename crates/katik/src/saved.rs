@@ -5,7 +5,7 @@ use katik_core::{
     listing::{Listing, Remote},
     reference::{CopyId, Place, Reference, Session},
     reply::Reply,
-    verdict::{Cause, Failure, Reason, Stage},
+    verdict::{Failure, Reason, Stage},
 };
 use katik_read::kind::Type;
 use std::{
@@ -30,7 +30,7 @@ pub struct Saved {
     pub failure: Option<Failure>,
     /// The page that the browser judged, if the visit failed.
     pub rendered: Option<PathBuf>,
-    /// The `auto` text, or in Katik's words why there's nothing to search. After a failed visit, only a free preview.
+    /// The `auto` text, or in Katik's words why there's nothing to search.
     pub text: Result<Listing, String>,
     pub notes: Vec<String>,
     pub fetched: Instant,
@@ -126,9 +126,8 @@ pub enum Tier {
 pub fn explain(failure: &Failure, tier: Option<Tier>, status: Option<u16>, final_url: Option<&Url>) -> Reply {
     let mut reply = Reply::default();
     match failure {
-        Failure::Site { reason, cause, evidence, by, .. } => {
+        Failure::Site { reason, evidence, by, .. } => {
             reply.say(format_args!("reason: {}", reason_word(*reason)));
-            reply.say(format_args!("cause: {}", cause_word(*cause)));
             reply.say(format_args!("evidence: {} ({})", evidence.finding, stage_word(evidence.stage)));
             if let Some(quote) = &evidence.quote {
                 reply.quote(quote);
@@ -155,39 +154,19 @@ pub fn explain(failure: &Failure, tier: Option<Tier>, status: Option<u16>, final
     if let Some(final_url) = final_url {
         field("final_url", &Remote::new(final_url.as_str()));
     }
-    if let Failure::Site { retry_after, open_from, .. } = failure {
-        if let Some(retry_after) = retry_after {
-            field("retry_after", retry_after);
-        }
-        if let Some(open_from) = open_from {
-            field("open_from", open_from);
-        }
+    if let Failure::Site { retry_after: Some(retry_after), .. } = failure {
+        field("retry_after", retry_after);
     }
     reply
 }
 
 fn reason_word(reason: Reason) -> &'static str {
     match reason {
-        Reason::Check => "check",
-        Reason::Refused => "refused",
-        Reason::RateLimit => "rate_limit",
+        Reason::Blocked => "blocked",
         Reason::Cut => "cut",
         Reason::Timeout => "timeout",
         Reason::Empty => "empty",
-        Reason::Login => "login",
-        Reason::Payment => "payment",
-        Reason::Country => "country",
-        Reason::SiteError => "site_error",
         Reason::Unreachable => "unreachable",
-    }
-}
-
-fn cause_word(cause: Cause) -> &'static str {
-    match cause {
-        Cause::Client => "client",
-        Cause::Place => "place",
-        Cause::Page => "page",
-        Cause::Unclear => "unclear",
     }
 }
 
@@ -342,8 +321,7 @@ pub mod tests {
         saved.original = saved.original.map(|original| Original { status: 403, tier: Tier::Browser, ..original });
         saved.rendered = Some("/tmp/p5.rendered.html".into());
         saved.failure = Some(Failure::Site {
-            reason: Reason::RateLimit,
-            cause: Cause::Client,
+            reason: Reason::Blocked,
             evidence: Evidence {
                 stage: Stage::Rendered,
                 finding: "The page asks to slow down.".into(),
@@ -351,14 +329,13 @@ pub mod tests {
             },
             by: Some("Cloudflare"),
             retry_after: Some(Remote::new("60\nstatus: 200")),
-            open_from: Some(Remote::new("United States")),
         });
         assert_eq!(
             told(&saved, false),
-            "p5-k7qm\n|River survey\nreason: rate_limit\ncause: client\n\
+            "p5-k7qm\n|River survey\nreason: blocked\n\
              evidence: The page asks to slow down. (rendered page)\n|Too many\n|tier: 1\nby: Cloudflare\ntier: 2\n\
-             status: 403\nfinal_url:\n|https://example.org/survey\nretry_after:\n|60 status: 200\nopen_from:\n\
-             |United States\nRendered /tmp/p5.rendered.html\nSaved DIR/p5.md\n"
+             status: 403\nfinal_url:\n|https://example.org/survey\nretry_after:\n|60 status: 200\n\
+             Rendered /tmp/p5.rendered.html\nSaved DIR/p5.md\n"
         );
         let unanswered = explain(&Failure::Katik("The browser stopped.".into()), None, None, None);
         assert_eq!(unanswered.into_text(), "reason: katik\nevidence: The browser stopped.\n");

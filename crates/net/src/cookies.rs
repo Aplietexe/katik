@@ -39,6 +39,10 @@ enum SameSite {
 impl Cookies {
     pub fn header(&self, url: &Url) -> Option<String> {
         let host = url.host_str()?;
+        // In Europe, Google asks for consent to its cookies in place of the page, but only if a browser keeps them.
+        if host.starts_with("consent.google.") || host == "consent.youtube.com" {
+            return None;
+        }
         let fits = |cookie: &&Cookie| {
             cookie.goes_to(host)
                 && covers(&cookie.path, url.path())
@@ -87,6 +91,10 @@ impl Cookies {
     }
 
     fn put(&mut self, cookie: Cookie) {
+        // With this one, Google's sites send a visitor back to the question.
+        if cookie.name == "SOCS" {
+            return;
+        }
         let is_same =
             |old: &&mut Cookie| old.name == cookie.name && old.domain == cookie.domain && old.path == cookie.path;
         match self.0.iter_mut().find(is_same) {

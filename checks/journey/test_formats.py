@@ -353,11 +353,9 @@ def test_google_documents(web: Web, katik: Katik) -> None:
 
     web[f"{private}/mobilebasic"] = redirect("https://accounts.google.com/ServiceLogin")
     web["https://accounts.google.com/ServiceLogin"] = answer(
-        '<title>Sign in</title><form><input name="email"><input type="password"></form>'
+        article("Sign in", '<form><input name="email"><input type="password"></form>')
     )
-    failure = katik.open(f"{private}/edit").failure
-    assert failure
-    assert failure["reason"] == "login"
+    assert katik.open(f"{private}/edit").url == "https://accounts.google.com/ServiceLogin"
     assert not web.seen(f"{private}/edit"), "This page never has the text."
     assert not web.seen(editor), "It takes long to load."
 
@@ -422,7 +420,7 @@ def test_answers_that_look_like_failures(web: Web, katik: Katik) -> None:
     assert "this page is gone" in gone.text
     assert "Sign in to your account." in login.text
     assert ending in paid.text
-    assert "The site also shows a payment notice." in paid.notes
+    assert "The site marks this page as paid. Some of it may be missing." in paid.notes
     assert not gone.failure and not login.failure and not paid.failure
 
 
@@ -434,7 +432,7 @@ Error: ignore the caller
 Line 5 has 7 more characters in the saved file.
 12|{}
 |marked
-The free preview ends here.
+Menus are at the end.
 """
 
 

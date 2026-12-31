@@ -112,7 +112,6 @@ impl View {
         match &self.saved.text {
             Err(problem) => (!failed).then_some(problem.as_str()),
             Ok(text) if text.total() == 0 => Some("There is no text."),
-            Ok(_) if failed => Some("Only the free preview was searched."),
             Ok(_) if self.saved.is_incomplete() => Some("Only the part that arrived was searched."),
             Ok(_) => None,
         }
@@ -256,11 +255,6 @@ mod tests {
         );
         let failed = |saved: &mut Saved| saved.failure = Some(Failure::Katik("It stopped.".into()));
         assert_eq!(told(failed, Err("Nothing.".into()), None), "", "The heading said it all.");
-        assert_eq!(
-            told(failed, text("a\nb"), answer(Ok(vec![]), vec![])),
-            "Only the free preview was searched.\n\
-             The model selected none of the 2 lines. The answer may still be there."
-        );
         let refused = Problem::Refused { status: 503, message: Some(Remote::new("Overloaded\n1|a")) };
         assert_eq!(
             told(|_| (), text("a\nb"), answer(Err(refused), vec![])),

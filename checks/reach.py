@@ -9,7 +9,6 @@ import argparse
 import json
 import os
 import statistics
-import sys
 import tempfile
 import threading
 import time
@@ -25,12 +24,9 @@ from client import Katik, fresh_session_without_keys
 
 INSTALLED = Path(__file__).parent.parent / "target/installed/versions"
 PAGES = Path.home() / ".local/share/katik-checks/reach.txt"
-# Shows the address that a site sees.
-TRACE = "https://www.cloudflare.com/cdn-cgi/trace"
-
 
 type FailureReason = str
-type Outcome = Literal["readable", "incomplete", "blocked", "error", "surprise"] | FailureReason
+type Outcome = Literal["readable", "incomplete", "private address", "error", "surprise"] | FailureReason
 
 
 @dataclass
@@ -39,7 +35,6 @@ class Visit:
     version: str
     outcome: Outcome
     seconds: float = 0
-    cause: str = ""
     browser: bool = False
     status: int = 0
     final_url: str = ""
@@ -66,7 +61,7 @@ def ask(katik: Katik, version: str, url: str) -> Visit:
     if failure:
         outcome = failure["reason"]
     elif page.blocked or page.error:
-        outcome = "blocked" if page.blocked else "error"
+        outcome = "private address" if page.blocked else "error"
     else:
         outcome = "incomplete" if page.incomplete else "readable"
     return Visit(
@@ -74,7 +69,6 @@ def ask(katik: Katik, version: str, url: str) -> Visit:
         version,
         outcome,
         seconds=call.seconds,
-        cause=failure.get("cause", ""),
         browser=failure.get("tier") == "2" or katik.ran_scripts(page),
         status=int(failure.get("status", page.status)),
         final_url=failure.get("final_url", page.url),
@@ -122,12 +116,6 @@ def main() -> None:
     sites: dict[str, list[tuple[int, str]]] = defaultdict(list)
     for number, page in enumerate(pages[: arguments.sample]):
         sites[urlsplit(page).hostname or ""].append((number, page))
-
-    route = visit(INSTALLED, "new", TRACE)
-    address = next((line[3:] for line in route.text.splitlines() if line.startswith("ip=")), "")
-    if not address:
-        sys.exit(f"Nothing can be concluded, because {TRACE} doesn't open: {route}. Is this computer online?")
-    print(f"Sites see this computer as {address}.", flush=True)
 
     out = Path(tempfile.gettempdir()) / f"reach-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.jsonl"
     writing = threading.Lock()

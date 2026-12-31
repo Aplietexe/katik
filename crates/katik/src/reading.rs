@@ -1,7 +1,7 @@
 use katik_core::{
     judge::{Arrival, Body, End, Finding, Hope, judge},
     listing::{Listing, Remote},
-    verdict::{Failure, Reason},
+    verdict::Failure,
 };
 use katik_net::{browser::Rendered, document::Document};
 use katik_read::{
@@ -26,9 +26,14 @@ pub struct Reading {
     pub notes: Vec<String>,
 }
 
-pub fn read(requested: &Url, document: &Document, rendered: Option<&Rendered>) -> (Finding, Reading) {
+pub fn read(
+    requested: &Url,
+    document: &Document,
+    rendered: Option<&Rendered>,
+    was_blocked: bool,
+) -> (Finding, Reading) {
     // The readers meet whatever sites send, and the original is worth saving even if one of them breaks on it.
-    catch_unwind(AssertUnwindSafe(|| read_all(requested, document, rendered))).unwrap_or_else(|_| {
+    catch_unwind(AssertUnwindSafe(|| read_all(requested, document, rendered, was_blocked))).unwrap_or_else(|_| {
         let problem = "An unexpected error stopped Katik while it read the response. Try format raw.";
         let kind = Type { kind: Kind::Text, name: "Text file", extension: "txt".into() };
         let reading = Reading { kind, title: None, text: Err(NOTHING.into()), notes: Vec::new() };
@@ -38,7 +43,12 @@ pub fn read(requested: &Url, document: &Document, rendered: Option<&Rendered>) -
 
 pub const NOTHING: &str = "This file has no text to search.";
 
-fn read_all(requested: &Url, document: &Document, rendered: Option<&Rendered>) -> (Finding, Reading) {
+fn read_all(
+    requested: &Url,
+    document: &Document,
+    rendered: Option<&Rendered>,
+    was_blocked: bool,
+) -> (Finding, Reading) {
     let response = &document.response;
     let content_type = response.headers.get("content-type");
     let mut kind = identify(&document.final_url, content_type, &response.body);
@@ -55,6 +65,7 @@ fn read_all(requested: &Url, document: &Document, rendered: Option<&Rendered>) -
             headers: &response.headers,
             end: if rendered.is_some_and(|rendered| rendered.is_late) { End::Late } else { response.end },
             browser: rendered.map(|rendered| &rendered.scripts),
+            was_blocked,
             body,
         })
     };
@@ -66,9 +77,12 @@ fn read_all(requested: &Url, document: &Document, rendered: Option<&Rendered>) -
                 Some(rendered) => Html::parse(&rendered.html),
                 None => Html::parse(&decode(&response.body, content_type, true)),
             };
-            let finding = judge(Body::Html(&html.facts(&document.final_url)));
+            let finding = judge(Body::Html(&html.facts()));
             title = html.title();
-            let text = has_text(&finding).then(|| {
+            let text = is_readable(&finding).then(|| {
+                if html.data().is_paid {
+                    notes.push("The site marks this page as paid. Some of it may be missing.".into());
+                }
                 let markdown = html.markdown(&document.final_url);
                 if markdown.menus_moved {
                     notes.push("Menus are at the end.".into());
@@ -84,7 +98,7 @@ fn read_all(requested: &Url, document: &Document, rendered: Option<&Rendered>) -
             let finding = judge(if is_whole_file { Body::File } else { Body::Text(&sent) });
             let is_markdown = matches!(&*kind.extension, "md" | "markdown" | "mdx");
             let list = if is_markdown { Listing::markdown } else { Listing::site };
-            let text = has_text(&finding).then(|| {
+            let text = is_readable(&finding).then(|| {
                 let converted = match kind.kind {
                     Kind::Json => json::indent(&sent).map(|text| list(&Remote::new(&text))),
                     Kind::Notebook => notebook::cells(&sent),
@@ -99,18 +113,11 @@ fn read_all(requested: &Url, document: &Document, rendered: Option<&Rendered>) -
         }
         Kind::Pdf | Kind::Image | Kind::Other => (judge(Body::File), Err(NOTHING.into())),
     };
-    if let Finding::Readable { paywall: true, .. } = finding {
-        notes.insert(0, "The site also shows a payment notice.".into());
-    }
     (finding, Reading { kind, title, text, notes })
 }
 
-fn has_text(finding: &Finding) -> bool {
-    match finding {
-        Finding::Readable { .. } => true,
-        Finding::Failed(Failure::Site { reason, .. }, _) => *reason == Reason::Payment,
-        Finding::Failed(Failure::Katik(_), _) => false,
-    }
+fn is_readable(finding: &Finding) -> bool {
+    matches!(finding, Finding::Readable { .. })
 }
 
 pub fn pages(pdf: &Pdf) -> Listing {
