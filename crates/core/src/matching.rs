@@ -5,9 +5,12 @@
 //! marks of links, emphasis and quotes. The address of a link moves behind the text, so that a phrase can span a link and
 //! the address can still be found. Code stays as written. Only if a pattern is nowhere do both sides lose all their marks.
 
-use crate::{listing::Listing, rows::Rows};
+use crate::{
+    listing::{Listing, Marks},
+    rows::Rows,
+};
 use memchr::memmem::{self, Finder};
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, Options, Parser, TagEnd};
 use std::{collections::BTreeMap, sync::LazyLock};
 
 /// The rows where a pattern matches.
@@ -67,7 +70,7 @@ impl Matches {
         let find = |pattern: &String| {
             let as_written = with_outer_blanks(pattern, &fold(pattern, Way::AsWritten));
             let ways: &[Way] = match pattern.contains(MARKS) {
-                _ if !listing.is_markdown() => &[Way::AsWritten],
+                _ if listing.marks() == Marks::Text => &[Way::AsWritten],
                 true => &[Way::AsWritten, Way::Read],
                 false => &[Way::Read],
             };
@@ -116,10 +119,8 @@ fn with_outer_blanks(pattern: &str, folded: &str) -> String {
 
 fn fold(text: &str, way: Way) -> String {
     let mut folder = Folder { way, ..Folder::default() };
-    folder.document(text, 0);
-    let folded = folder.finish().text_then_addresses;
-    let mut text_then_addresses = folded.split(ADDRESS_SEPARATOR);
-    text_then_addresses.find(|part| !part.is_empty()).unwrap_or_default().to_owned()
+    folder.piece(text, 0);
+    folder.folded.text_then_addresses
 }
 
 #[derive(Debug, Default)]
@@ -139,7 +140,7 @@ struct Place {
 
 impl Folded {
     fn listing(listing: &Listing, rows: &Rows, way: Way) -> Self {
-        let mut folder = Folder { way, row_starts: rows.starts(), ..Folder::default() };
+        let mut folder = Folder { way, marks: listing.marks(), row_starts: rows.starts(), ..Folder::default() };
         let blank_at_edges = ' ';
         folder.folded.text_then_addresses.push(blank_at_edges);
         for (start, text) in listing.site_parts() {
@@ -220,6 +221,7 @@ fn is_inline(event: &Event<'_>) -> bool {
 #[derive(Default)]
 struct Folder<'a> {
     way: Way,
+    marks: Marks,
     /// The first byte of each row of a listing. A pattern has no rows.
     row_starts: &'a [usize],
     row: usize,
@@ -233,7 +235,7 @@ struct Folder<'a> {
 impl<'a> Folder<'a> {
     /// Folds a text that starts at this byte of the listing.
     fn document(&mut self, text: &'a str, start: usize) {
-        if self.way == Way::AsWritten {
+        if self.way == Way::AsWritten || self.marks == Marks::Text {
             self.piece(text, start);
         } else {
             self.markdown(text, start);
@@ -242,56 +244,51 @@ impl<'a> Folder<'a> {
     }
 
     fn markdown(&mut self, text: &'a str, start: usize) {
-        let (mut done, mut follows_words, mut is_indented) = (0, false, false);
+        let (mut done, mut follows_words) = (0, false);
         let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
         for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
             let is_among_words = is_inline(&event);
             // Between words there are only marks, such as the `[` of a link.
             if done < range.start && !(follows_words && is_among_words) {
-                self.between_blocks(&text[done..range.start], start + done, done == 0);
+                self.between_blocks(&text[done..range.start], start + done);
             }
             follows_words = is_among_words;
             done = done.max(range.start);
-            let source = &text[done..range.end];
+            // A list can end a byte before its last item does.
+            let end = done.max(range.end);
+            let source = &text[done..end];
             match event {
-                Event::Start(tag) => {
-                    is_indented = tag == Tag::CodeBlock(CodeBlockKind::Indented);
-                    continue;
-                }
+                Event::Start(_) => continue,
                 _ if !is_among_words => continue,
                 // Such as `](https://example.org/)` or `][label]`.
                 Event::End(_) => {
                     let address = source.get(2..source.len().saturating_sub(1));
                     self.addresses.extend(address.map(|address| (start + done + 2, address)));
                 }
-                // Katik indents the text of nested items, without a list around them.
-                Event::Text(_) if is_indented => {
-                    let line = source.trim_start();
-                    self.markdown(line, start + range.end - line.len());
-                }
                 Event::Text(words) => self.piece(&words, start + done),
                 Event::Code(code) => {
                     let backticks = source.len() - source.trim_start_matches('`').len();
-                    // In a table, `|` in code needs the backslash.
-                    self.piece(&code.replace("\\|", "|"), start + done + backticks);
+                    self.piece(&code, start + done + backticks);
                 }
                 Event::SoftBreak | Event::HardBreak => self.blank_due = true,
                 Event::InlineHtml(tag) if tag.starts_with("<br") => self.blank_due = true,
                 // A `<T>` can be part of a name.
-                Event::InlineHtml(tag) if !tag[1..].starts_with(char::is_uppercase) => {
+                Event::InlineHtml(tag)
+                    if self.marks == Marks::Markdown && !tag[1..].starts_with(char::is_uppercase) =>
+                {
                     self.addresses.push((start + done, source));
                 }
                 _ => self.piece(source, start + done),
             }
-            done = range.end;
+            done = end;
         }
-        self.between_blocks(&text[done..], start + done, done == 0);
+        self.between_blocks(&text[done..], start + done);
     }
 
-    /// These marks can matter, such as the number of an item. The `>` of quotes drop out, but a pattern can start with
-    /// `>=`. A backslash belongs to the character after it.
-    fn between_blocks(&mut self, marks: &str, mut start: usize, is_first: bool) {
-        for part in marks.trim_end_matches('\\').split(|c| c == '>' && !is_first) {
+    /// These marks can matter, such as the number of an item. Only the `>` of quotes drop out. A backslash belongs to the
+    /// character after it.
+    fn between_blocks(&mut self, marks: &str, mut start: usize) {
+        for part in marks.trim_end_matches('\\').split('>') {
             self.piece(part, start);
             start += part.len() + 1;
         }
@@ -379,7 +376,7 @@ mod tests {
         for (pattern, expected) in [
             ("the river see the", (1, 2)),
             ("see the river survey for details", (2, 3)),
-            ("[river survey](https://example.org/)", (2, 2)),
+            ("[river survey](https://example.org/survey_(2026)", (2, 2)),
             ("survey](https://example.org/", (2, 2)),
             ("https://example.org/survey_(2026)", (2, 2)),
             ("\"title\"", (2, 2)),
@@ -451,19 +448,20 @@ mod tests {
 
     #[test]
     fn every_mark_in_code_counts() {
-        let page = "**x2** and `x**2`, `f_ x` or `a|b`\n| `a\\|c` | ``a`d`` |\n- > ```python\n  > [x**2 for x in y]\n\
-                    \u{20} > >>> (x*2)[0](a.b)\n  > ```\n**x2**, `quotes' and *old* `ones'\n\
+        let page = "**x2** and `x**2`, `f_ x` or `a|b`\n\n| `a\\|c` | ``a`d`` |\n|--|--|\n\
+                    - > ```python\n  > [x**2 for x in y]\n  > >>> (x*2)[0](a.b)\n  > ```\n\
+                    **x2**, `quotes' and *old* `ones'\n\
                     1.\t```\n\tx**2\n\t````\nan *old* backtick (`` ` ``), as in `` `x*2` ``";
         for (pattern, expected) in [
-            ("x2", vec![(1, 1), (7, 7)]),
-            ("**x2**", vec![(1, 1), (7, 7)]),
-            ("x**2", vec![(1, 1), (4, 4), (9, 9)]),
+            ("x2", vec![(1, 1), (9, 9)]),
+            ("**x2**", vec![(1, 1), (9, 9)]),
+            ("x**2", vec![(1, 1), (6, 6), (11, 11)]),
             ("a|b", vec![(1, 1)]),
-            ("a|c | a`d", vec![(2, 2)]),
-            ("for x in y] >>> (x*2)[0](a.b)", vec![(4, 5)]),
+            ("a|c | a`d", vec![(3, 3)]),
+            ("for x in y] >>> (x*2)[0](a.b)", vec![(6, 7)]),
             ("x*2 [0]", vec![]),
-            ("quotes' and old `ones'", vec![(7, 7)]),
-            ("an old backtick (`), as in `x*2`", vec![(11, 11)]),
+            ("quotes' and old `ones'", vec![(9, 9)]),
+            ("an old backtick (`), as in `x*2`", vec![(13, 13)]),
         ] {
             assert_eq!(lines(page, pattern), expected, "{pattern}");
         }
@@ -475,6 +473,7 @@ mod tests {
     fn a_pattern_is_plain_text() {
         let text = Remote::new(
             "python=3.9 in NO_CURL or a[0], brute-force\nthe `<br>` element of the `__init__` method\n\
+             a Vec<u8> of `a\\|b`\n\
              - | sign<br>on | `>=4` |\n> to sign\n> off by name",
         );
         let count = |listing: &Listing, pattern: &str| {
@@ -495,6 +494,8 @@ mod tests {
             ("by __name__", (1, true)),
             ("**python**", (1, true)),
             ("a\\[0\\]", (1, true)),
+            ("a|b", (1, true)),
+            ("Vec<i8>", (0, false)),
             ("--force", (0, false)),
         ] {
             assert_eq!(count(&page, pattern), expected, "{pattern}");
@@ -507,10 +508,30 @@ mod tests {
             ("`>=4` | > to", (1, false)),
             ("the __init__ method", (1, true)),
             ("a\\[0\\]", (1, true)),
-            ("sign off", (1, true)),
+            ("a `Vec<u8>`", (1, true)),
             ("--force", (0, false)),
         ] {
             assert_eq!(count(&source, pattern), expected, "in a file that isn't Markdown: {pattern}");
+        }
+    }
+
+    #[test]
+    fn a_page_shows_tags_and_markdown_hides_them() {
+        let text = Remote::new("[Promise](https://example.org/)<void> or<br>none");
+        for (listing, pattern) in
+            [(Listing::page(&text), "promise<void> or none"), (Listing::markdown(&text), "promise or none")]
+        {
+            let found = Matches::new(&listing, &[pattern.to_owned()]);
+            assert_eq!(found.counts().next(), Some(Count { matches: 1, without_marks: false }), "{pattern}");
+        }
+    }
+
+    #[test]
+    fn odd_lists_are_searched_too() {
+        let table_of_numbers = "0.      ".repeat(10_000) + "last";
+        let ends_a_byte_early = "- Shots\n\t* <img src=\"a.png\">\n\t- last";
+        for text in [table_of_numbers.as_str(), ends_a_byte_early] {
+            assert_eq!(lines(text, "last").len(), 1);
         }
     }
 

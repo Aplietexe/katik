@@ -44,6 +44,18 @@ pub enum Line<'a> {
     Katik(&'a str),
 }
 
+/// What the marks in a text are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Marks {
+    /// Part of the text, as in source code.
+    #[default]
+    Text,
+    /// Those of a site's own Markdown, which can hold HTML tags.
+    Markdown,
+    /// Those of the Markdown that Katik writes. Its only tag is `<br>`, and others are what a page shows.
+    Page,
+}
+
 /// Numbered lines, starting at one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Listing {
@@ -51,7 +63,7 @@ pub struct Listing {
     line_starts: Vec<usize>,
     katik_lines: Vec<usize>,
     part_starts: Vec<usize>,
-    is_markdown: bool,
+    marks: Marks,
 }
 
 impl Listing {
@@ -62,11 +74,15 @@ impl Listing {
     }
 
     pub fn markdown(text: &Remote) -> Self {
-        Self { is_markdown: true, ..Self::site(text) }
+        Self { marks: Marks::Markdown, ..Self::site(text) }
     }
 
-    pub fn is_markdown(&self) -> bool {
-        self.is_markdown
+    pub fn page(text: &Remote) -> Self {
+        Self { marks: Marks::Page, ..Self::site(text) }
+    }
+
+    pub fn marks(&self) -> Marks {
+        self.marks
     }
 
     pub fn push_site(&mut self, text: &Remote) {

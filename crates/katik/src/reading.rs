@@ -73,7 +73,7 @@ fn read_all(requested: &Url, document: &Document, rendered: Option<&Rendered>) -
                 if markdown.menus_moved {
                     notes.push("Menus are at the end.".into());
                 }
-                Listing::markdown(&markdown.text)
+                Listing::page(&markdown.text)
             });
             (finding, text.ok_or(NOTHING.into()))
         }
