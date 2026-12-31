@@ -185,7 +185,7 @@ fn parse_query(query: String) -> Result<String, String> {
 
 fn parse_domain(domain: &str) -> Result<String, String> {
     match Host::parse(domain.trim().trim_start_matches("*.").trim_end_matches('.')) {
-        Ok(Host::Domain(name)) => Ok(name),
+        Ok(Host::Domain(name)) if !name.split('.').any(str::is_empty) => Ok(name),
         _ => Err("Write each domain as a host name, such as example.org.".into()),
     }
 }
