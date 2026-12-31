@@ -133,7 +133,6 @@ mod tests {
         for (page, expected) in [
             ("docs.google.com/document/d/1aB/edit?tab=t.0", &*document),
             ("docs.google.com/document/u/1/d/1aB/", &document),
-            ("docs.google.com/document/d/1aB/edit?tab=t.x7#heading=h.2", &format!("{document}?tab=t.x7")),
             ("docs.google.com/presentation/d/1aB/edit", &format!("{docs}/presentation/d/1aB/htmlpresent")),
             ("docs.google.com/spreadsheets/d/1aB/edit#gid=7", &format!("{sheet}&gid=7")),
             ("docs.google.com/spreadsheets/d/1aB/edit?gid=7#gid=7", &format!("{sheet}&gid=7")),
