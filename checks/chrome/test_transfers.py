@@ -135,7 +135,8 @@ def test_time_runs_out(site: Site, send: Send, who: str) -> None:
     assert [result.get("silence") for result in results] == ["Timeout", "Timeout", None, None, "Timeout"]
     for result in results[2:4]:
         assert (result["start"], result["end"]) == (TEXT, "Late"), result["address"]
-    assert all(700 <= result["ms"] < 1100 for result in results), [result["ms"] for result in results]
+    # libcurl gets whole milliseconds, which can make the time a little shorter.
+    assert all(690 <= result["ms"] < 1100 for result in results), [result["ms"] for result in results]
 
 
 @BOTH
