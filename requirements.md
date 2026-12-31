@@ -37,7 +37,7 @@ Filters apply to every query, and an empty list filters nothing. A `site:` restr
 
 Send each valid query to OpenAI and Brave in parallel. Report provider failures and return the available results without retries or substitutions. Open a hit only when asked.
 
-Each query gets a ranked list with its own reference and a count of hits shown out of the total. List each page once with its title, date and distinct excerpts quoted from the providers. Addresses lead to the same page if they differ only in the scheme, `www.`, `.html`, `index.html`, a final slash or tracking parameters. Mark approximate or missing dates. When filtering by age, put undated hits last.
+Each query that finds something gets a ranked list with its own reference and a count of hits shown out of the total. List each page once with its title, date and distinct excerpts quoted from the providers. Addresses lead to the same page if they differ only in the scheme, `www.`, `.html`, `index.html`, a final slash or tracking parameters. Mark approximate or missing dates. When filtering by age, put undated hits last.
 
 ### References
 
