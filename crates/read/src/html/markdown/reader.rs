@@ -462,6 +462,9 @@ fn is_left_out(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
         "head" | "style" | "template" | "title" | "noscript" | "noframes" | "datalist" | "rp" | "colgroup"
         | "source" | "track" | "param" | "defs" | "symbol" | "desc" | "metadata" | "mjx-math" | "annotation"
         | "annotation-xml" | "mphantom" => true,
+        // GitHub has its closed menus there, and the name of each file in a folder once more for small screens.
+        "details-menu" => true,
+        "td" => class == "react-directory-row-name-cell-small-screen",
         "script" => !element.attr("type").is_some_and(|kind| kind.starts_with("math/tex")),
         "img" => is_before_tex(node) || node.parent().is_some_and(is_before_tex),
         "span" | "div" | "i" => {
