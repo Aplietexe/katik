@@ -252,6 +252,7 @@ fn may_grow(page: &Page, arrival: &Arrival<'_>) -> bool {
 fn fail(found: Obstacle, arrival: &Arrival<'_>) -> Finding {
     let provider = if found.reason == Reason::Blocked { provider::find(arrival) } else { None };
     let is_strict = provider.as_ref().is_some_and(|provider| provider.is_strict);
+    let scripts = found.hope.scripts && !is_strict && matches!(arrival.body, Body::Html(_));
     let stage = match found.stage {
         Stage::Document if arrival.browser.is_some() => Stage::Rendered,
         stage => stage,
@@ -264,7 +265,7 @@ fn fail(found: Obstacle, arrival: &Arrival<'_>) -> Finding {
         by: found.by.or(provider.map(|provider| provider.name)),
         retry_after: arrival.headers.get("retry-after").map(Remote::new),
     };
-    Finding::Failed(failure, Hope { scripts: found.hope.scripts && !is_strict, ..found.hope })
+    Finding::Failed(failure, Hope { scripts, ..found.hope })
 }
 
 fn announced_by_a_header(headers: &Headers) -> Option<Obstacle> {
@@ -286,13 +287,14 @@ fn announced_by_a_header(headers: &Headers) -> Option<Obstacle> {
 
 /// Everybody gets the site's own errors, unless one comes after a block. In doubt, any other status is about this visitor.
 fn by_status(arrival: &Arrival<'_>) -> Option<Obstacle> {
-    let is_for_everybody = match arrival.status {
-        200..=299 | 404 | 410 => true,
-        400 | 500..=599 => !arrival.was_blocked,
-        _ => false,
-    };
-    let refusal = || Obstacle::new(Reason::Blocked, Stage::Headers, "The site refused the request.");
-    (!is_for_everybody).then(|| refusal().quote(arrival.status.to_string()))
+    let status = arrival.status;
+    if is_answer(status) || matches!(status, 400 | 500..=599) && !arrival.was_blocked {
+        return None;
+    }
+    let finding =
+        if status == NOT_YET { "The site says that the page isn't ready." } else { "The site refused the request." };
+    let found = Obstacle::new(Reason::Blocked, Stage::Headers, finding);
+    Some(found.quote(status.to_string()).scripts(status == NOT_YET))
 }
 
 fn text_obstacle(arrival: &Arrival<'_>, text: &str) -> Option<Obstacle> {
@@ -324,7 +326,7 @@ fn shortfall(end: End) -> Option<(Reason, &'static str)> {
 
 /// Why a site sent an error or a refusal. Its words can explain more than the status.
 fn explained(arrival: &Arrival<'_>, lines: &[&str], told: &str) -> Option<Obstacle> {
-    if matches!(arrival.status, 200..=299) || is_absent(arrival.status) {
+    if is_answer(arrival.status) {
         return None;
     }
     if let Some(found) = wording::notice(lines.iter().copied(), |_, _| true) {
@@ -342,7 +344,14 @@ fn holds_a_check(arrival: &Arrival<'_>, told: &str) -> Option<Obstacle> {
     })
 }
 
-/// The site's own page about an address that leads nowhere.
+/// Sites send this status while they check a visitor or still prepare the page.
+const NOT_YET: u16 = 202;
+
+/// Is this the page, or the site's own page about an address that leads nowhere?
+fn is_answer(status: u16) -> bool {
+    matches!(status, 200..=299) && status != NOT_YET || is_absent(status)
+}
+
 fn is_absent(status: u16) -> bool {
     matches!(status, 404 | 410)
 }

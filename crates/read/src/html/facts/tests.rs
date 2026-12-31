@@ -251,6 +251,9 @@ fn pages_that_hold_nothing_yet() {
     let table = format!("<p>{{{{ log.count | number }}}} crossings</p>{}<script src=/main.js></script>", article(14));
     check(&table, "Empty, scripts");
     Visit { browser: Some(&RENDERED), html: &table, ..VISIT }.check("readable");
+    let working =
+        "<title>Notebooks</title><p>This notebook takes long to render. The page reloads in a few seconds.</p>";
+    Visit { status: 202, html: working, ..VISIT }.check("Blocked, other identity, scripts");
     let moved = "<meta http-equiv=refresh content='3; url=/logs/1936'><p>This page has moved to a new address. If your
         browser doesn't take you there within a few seconds, please follow the link on the left.</p>";
     check(moved, "Empty, scripts");
