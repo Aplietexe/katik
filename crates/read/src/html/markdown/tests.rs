@@ -256,6 +256,7 @@ fn menus_go_to_the_end() {
         &format!("<main><header>{article}<ul>{languages}</ul></header></main>"),
         &format!("# Title\nText\n\n---\n{list}"),
     );
+    moves("<ul class=dropdown-menu role=menu><li>Print</ul>Text", "Text\n\n---\n- Print");
     let menu = format!("<div>Menu<ul>{languages}</ul></div>");
     moves(&format!("{menu}{article}"), &format!("# Title\nText\n\n---\n\nMenu\n{list}"));
     moves(&format!("{menu}Text"), &format!("Menu\n{list}\nText"));

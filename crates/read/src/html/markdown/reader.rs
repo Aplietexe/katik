@@ -589,6 +589,8 @@ fn treatment<'n>(name: &'n str, element: &Element, node: NodeRef<'_>) -> (&'n st
         ("main", _) | ("", "main") => Some(Region::Main),
         // Google's slides are such groups, each with its notes in an `<aside>`.
         ("article" | "group", _) | ("", "article") => Some(Region::Article),
+        // Closed menus of Bootstrap and of Git's manuals.
+        _ if ["dropdown-menu", "dropdown-panel"].iter().any(|class| node.has_class(class)) => Some(Region::Navigation),
         _ => None,
     };
     // Lobsters calls each comment a heading.
