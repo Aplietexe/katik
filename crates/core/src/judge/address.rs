@@ -190,12 +190,12 @@ pub(super) fn is_unrelated(requested: &Url, page: &Page) -> bool {
         return 2 * searched.iter().filter(|word| results.mentions(word)).count() < searched.len();
     }
     let words = name(requested);
-    let all = Text::new([&page.title, &page.headings, &page.text, &page.text_elsewhere, &page.fields]);
     // A sign-in form rarely names itself.
-    page.unlinked_letters < MAX_DOUBTFUL_LETTERS
-        && words.len() >= 3
-        && !mentions_login(requested)
-        && all.is_mostly_latin()
+    if page.unlinked_letters >= MAX_DOUBTFUL_LETTERS || words.len() < 3 || mentions_login(requested) {
+        return false;
+    }
+    let all = Text::new([&page.title, &page.headings, &page.text, &page.text_elsewhere, &page.fields]);
+    all.is_mostly_latin()
         && !words.iter().any(|word| all.mentions(word))
         && !codes(&segments(requested).join(" ")).any(|code| all.mentions(&code))
 }
@@ -278,11 +278,12 @@ pub(super) fn ignores_title(requested: &Url, address: &Url, page: &Page) -> bool
 /// The parts of a path in plain letters, such as "é" for "%C3%A9", without those that name nothing, such as `-`, or a
 /// last one such as `index.html`. MediaWiki's `/index.php?title=Lock_keeper` names a page as `/Lock_keeper` would.
 fn segments(url: &Url) -> Vec<String> {
-    let mut parts: Vec<_> =
-        url.path().split('/').map(decode).filter(|part| part.contains(char::is_alphanumeric)).collect();
+    let names_something = |part: &String| part.contains(char::is_alphanumeric);
+    let mut parts: Vec<_> = url.path().split('/').map(decode).filter(names_something).collect();
     if parts.last().is_some_and(|last| matches!(last.split('.').next(), Some("index" | "default" | "home"))) {
         parts.pop();
-        parts.extend(url.query_pairs().find(|(name, _)| name == "title").map(|(_, title)| title.into_owned()));
+        let title = url.query_pairs().find(|(name, _)| name == "title").map(|(_, title)| title.into_owned());
+        parts.extend(title.filter(names_something));
     }
     parts
 }
