@@ -151,7 +151,7 @@ async fn view(session: &Session, opened: Opened, format: Format) -> Result<View,
 impl View {
     async fn auto(mut self, place: Place) -> Self {
         let saved = self.saved.clone();
-        self.words.extend_from_slice(&saved.notes);
+        self.words.extend_from_slice(&saved.auto_notes);
         let problem = match &saved.text {
             Ok(_) => return self.start(place),
             Err(problem) => problem,

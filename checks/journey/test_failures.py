@@ -141,10 +141,10 @@ def test_a_paid_page(web: Web, katik: Katik) -> None:
     data = json.dumps({"@context": "https://schema.org", "@type": "Chapter", "hasPart": rest})
     preview = article("The mill", "The mill opened in 1894 and closed in 1961.", PROSE[0])
     web[URL] = answer(preview.replace("</head>", f'<script type="application/ld+json">{data}</script></head>'))
-    page = katik.open(URL)
-    assert not page.failure
-    assert "The mill opened in 1894 and closed in 1961." in page.text
-    assert page.notes == ["The site marks this page as paid. Some of it may be missing."]
+    for page in (katik.open(URL), katik.open(URL, format="raw")):
+        assert not page.failure
+        assert "The mill opened in 1894 and closed in 1961." in page.text
+        assert page.notes == ["The site marks this page as paid. Some of it may be missing."]
 
 
 def test_a_page_too_big_for_katik(web: Web, katik: Katik) -> None:

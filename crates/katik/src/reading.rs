@@ -23,7 +23,9 @@ pub struct Reading {
     pub title: Option<Remote>,
     /// See `Saved::text`. The text of a PDF comes later, from the saved file.
     pub text: Result<Listing, String>,
+    /// See `Saved::notes`.
     pub notes: Vec<String>,
+    pub auto_notes: Vec<String>,
 }
 
 pub fn read(
@@ -36,7 +38,8 @@ pub fn read(
     catch_unwind(AssertUnwindSafe(|| read_all(requested, document, rendered, was_blocked))).unwrap_or_else(|_| {
         let problem = "An unexpected error stopped Katik while it read the response. Try format raw.";
         let kind = Type { kind: Kind::Text, name: "Text file", extension: "txt".into() };
-        let reading = Reading { kind, title: None, text: Err(NOTHING.into()), notes: Vec::new() };
+        let reading =
+            Reading { kind, title: None, text: Err(NOTHING.into()), notes: Vec::new(), auto_notes: Vec::new() };
         (Finding::Failed(Failure::Katik(problem.into()), Hope::default()), reading)
     })
 }
@@ -69,8 +72,7 @@ fn read_all(
             body,
         })
     };
-    let mut notes = Vec::new();
-    let mut title = None;
+    let (mut title, mut notes, mut auto_notes) = (None, Vec::new(), Vec::new());
     let (finding, text) = match kind.kind {
         Kind::Html => {
             let html = match rendered {
@@ -85,7 +87,7 @@ fn read_all(
                 }
                 let markdown = html.markdown(&document.final_url);
                 if markdown.menus_moved {
-                    notes.push("Menus are at the end.".into());
+                    auto_notes.push("Menus are at the end.".into());
                 }
                 Listing::page(&markdown.text)
             });
@@ -105,7 +107,7 @@ fn read_all(
                     _ => return list(&Remote::new(&sent)),
                 };
                 converted.unwrap_or_else(|| {
-                    notes.push("This isn't valid JSON, so here it is as sent.".into());
+                    auto_notes.push("This isn't valid JSON, so here it is as sent.".into());
                     list(&Remote::new(&sent))
                 })
             });
@@ -113,7 +115,7 @@ fn read_all(
         }
         Kind::Pdf | Kind::Image | Kind::Other => (judge(Body::File), Err(NOTHING.into())),
     };
-    (finding, Reading { kind, title, text, notes })
+    (finding, Reading { kind, title, text, notes, auto_notes })
 }
 
 fn is_readable(finding: &Finding) -> bool {

@@ -245,7 +245,7 @@ impl Visitor {
             let failure = failure.unwrap_or(Failure::Katik("Nothing arrived.".into()));
             return Err(explain(&failure, Some(tier), None, Some(&final_url)));
         };
-        let Reading { kind, title, text, notes } = reading;
+        let Reading { kind, title, text, notes, auto_notes } = reading;
         let files = self.files(copy);
         // The browser wraps other files in a page of its own.
         let rendered = rendered.filter(|_| kind.kind == Kind::Html);
@@ -284,6 +284,7 @@ impl Visitor {
             rendered: page,
             text,
             notes,
+            auto_notes,
             fetched: Instant::now(),
             auto_file,
             results: Vec::new(),
@@ -321,7 +322,7 @@ async fn read_pdf(saved: &mut Saved, until: Instant) {
         if let Some(first) = sparse.first().and_then(|page| NonZeroUsize::new(*page)) {
             let runs: Vec<_> = sparse.chunk_by(|a, b| a + 1 == *b).map(|run| run[0]..=run[run.len() - 1]).collect();
             let (verb, which) = if sparse.len() == 1 { ("has", "it") } else { ("have", "one") };
-            saved.notes.push(format!(
+            saved.auto_notes.push(format!(
                 "{} {verb} little text. Open {} with format image to see {which}.",
                 name_ranges("Page", &runs),
                 saved.at(Place::PdfPage(first))

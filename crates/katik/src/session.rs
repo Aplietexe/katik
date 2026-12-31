@@ -172,6 +172,7 @@ impl Session {
             rendered: None,
             text: Ok(listing),
             notes: Vec::new(),
+            auto_notes: Vec::new(),
             fetched: Instant::now(),
             auto_file: file.map_err(|e| format!("Katik couldn't save the search: {e}."))?,
             results,

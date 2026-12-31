@@ -78,7 +78,7 @@ impl View {
     fn write(&self, room: usize) -> Reply {
         let mut reply = Reply::default();
         self.saved.introduce(&mut reply, self.reused);
-        for words in self.saved.notes.iter().map(String::as_str).chain(self.warning()) {
+        for words in self.saved.auto_notes.iter().map(String::as_str).chain(self.warning()) {
             reply.say(words);
         }
         self.saved.locate(&mut reply, &self.saved.auto_file);

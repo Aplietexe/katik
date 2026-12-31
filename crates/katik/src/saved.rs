@@ -32,7 +32,10 @@ pub struct Saved {
     pub rendered: Option<PathBuf>,
     /// The `auto` text, or in Katik's words why there's nothing to search.
     pub text: Result<Listing, String>,
+    /// What to know about the source in any format.
     pub notes: Vec<String>,
+    /// What to know about `text`.
+    pub auto_notes: Vec<String>,
     pub fetched: Instant,
     pub auto_file: PathBuf,
     pub results: Vec<Address>,
@@ -87,6 +90,9 @@ impl Saved {
                 "Fetched {} ago. Open it with refresh to fetch it again.",
                 age(self.fetched.elapsed())
             ));
+        }
+        for note in &self.notes {
+            reply.say(note);
         }
     }
 
@@ -281,6 +287,7 @@ pub mod tests {
             rendered: None,
             text: Ok(Listing::site(&Remote::new("one\ntwo"))),
             notes: Vec::new(),
+            auto_notes: Vec::new(),
             fetched: Instant::now(),
             auto_file: file,
             results: Vec::new(),
