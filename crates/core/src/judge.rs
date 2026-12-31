@@ -280,7 +280,6 @@ fn announced_by_a_header(headers: &Headers) -> Option<Obstacle> {
         ("x-vercel-mitigated", "challenge", "Vercel", CHECK),
         ("x-vercel-mitigated", "deny", "Vercel", REFUSAL),
         ("sg-captcha", "challenge", "SiteGround", CHECK),
-        ("cdn-challenge", "true", "Bunny", CHECK),
         ("x-sucuri-block", "GEO", "Sucuri", BORDER),
     ] {
         if let Some(value) = headers.get(name).filter(|value| value.starts_with(start)) {
