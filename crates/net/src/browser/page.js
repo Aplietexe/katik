@@ -15,9 +15,9 @@
   };
   replace(Function.prototype, "toString", (original, self, args) => apply(original, behind.get(self) || self, args));
 
-  // News is a change to the page or an answer from the network. A timer that has run since the last news without
-  // causing any is only waiting for something that nothing else is going to bring. But some pages take several timers
-  // to get going, so each gets another second after news and after the first run of a timer.
+  // News is a change to a page's text or elements, or an answer from the network. A timer that has run since the last
+  // news without causing any is only waiting for something that nothing else is going to bring. But some pages take
+  // several timers to get going, so each gets another second after news and after the first run of a timer.
   let changes = 0;
   let news = 0;
   let lately = 0;
@@ -26,14 +26,20 @@
     news++;
     lately = performance.now();
   };
+  // A new attribute can show what was hidden. But animations set them all the time, so they count as one change after
+  // each piece of news and each first run of a timer.
+  let restyled = false;
+  let countedAfter = 0;
   const observer = new MutationObserver(note);
   function note(records) {
-    if (records.length) {
+    if (records.some(record => record.type !== "attributes")) {
       changes++;
       progress();
+    } else if (records.length) {
+      restyled = true;
     }
   }
-  const observe = root => observer.observe(root, { childList: true, characterData: true, subtree: true, attributeFilter: ["href"] });
+  const observe = root => observer.observe(root, { attributes: true, childList: true, characterData: true, subtree: true });
   let observed = false;
 
   const shadows = new WeakMap();
@@ -160,6 +166,11 @@
     }
     observed = true;
     note(observer.takeRecords());
+    if (restyled && countedAfter !== lately) {
+      changes++;
+      restyled = false;
+      countedAfter = lately;
+    }
     const now = performance.now();
     const waits = [...timers.values()]
       .filter(timer => timer.newsSeen !== news || (!good && timer.due < lately + 1000))
