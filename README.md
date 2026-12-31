@@ -25,7 +25,7 @@ A program built on a newer Linux doesn't start on Ubuntu 22.04. To build one tha
 
 ## API keys
 
-Searches need an OpenAI key and a Brave Search key, and questions in `web_find` need the OpenAI key. Everything else works without keys. Put them in `~/.config/katik/keys.env`, which setup creates for you.
+Searches ask OpenAI and Brave Search. Either key is enough to search, and with both you get the results of both. Questions in `web_find` need the OpenAI key, and everything else works without keys. Put them in `~/.config/katik/keys.env`, which setup creates for you.
 
 ```sh
 OPENAI_API_KEY=...
