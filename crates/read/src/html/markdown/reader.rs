@@ -611,8 +611,10 @@ fn level(name: &str, element: &Element) -> usize {
 
 /// The links of a Google document lead to `https://www.google.com/url?q=ADDRESS` and more parameters.
 fn without_google(url: Url) -> Url {
-    let is_detour = url.host_str() == Some("www.google.com") && url.path() == "/url";
-    let address = url.query_pairs().find(|(name, _)| is_detour && name == "q");
+    if url.host_str() != Some("www.google.com") || url.path() != "/url" {
+        return url;
+    }
+    let address = url.query_pairs().find(|(name, _)| name == "q");
     address.and_then(|(_, address)| Url::parse(&address).ok()).unwrap_or(url)
 }
 
