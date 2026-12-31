@@ -67,8 +67,9 @@ fn is_menu(outline: &Outline, node: usize) -> bool {
     if !matches!(outline.nodes[node].kind, Kind::List | Kind::Block | Kind::Paragraph) {
         return false;
     }
-    let links: Vec<usize> =
-        outline.outermost(node, |kind| matches!(kind, Kind::Link(_) | Kind::LinkedBlocks(_))).collect();
+    let links: Vec<usize> = outline
+        .outermost(node, |kind| matches!(kind, Kind::Link(_) | Kind::LinkedBlocks(_) | Kind::LinkedPicture(_)))
+        .collect();
     let linked: usize = links.iter().map(|link| outline.characters(*link)).sum();
     links.len() >= MIN_MENU_LINKS && 5 * linked >= 4 * outline.characters(node)
 }

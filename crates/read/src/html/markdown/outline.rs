@@ -1,6 +1,7 @@
 use super::table;
 use dom_query::NodeId;
 use html5ever::tendril::StrTendril;
+use std::collections::HashSet;
 
 pub const MIN_RUNNING_CHARACTERS: usize = 80;
 
@@ -14,6 +15,7 @@ pub enum Kind {
     Script { raised: bool },
     Link(String),
     LinkedBlocks(String),
+    LinkedPicture(String),
     Block,
     Paragraph,
     Heading(usize),
@@ -42,6 +44,7 @@ impl Kind {
                 | Self::Code
                 | Self::Script { .. }
                 | Self::Link(_)
+                | Self::LinkedPicture(_)
         )
     }
 }
@@ -98,12 +101,11 @@ pub struct Outline {
 impl Outline {
     pub fn new(mut nodes: Vec<Node>) -> Self {
         separate_blocks(&mut nodes);
-        let outline = Self::count(nodes);
-        if outline.nodes.iter().any(|node| node.hidden) {
-            Self::count(outline.without_hidden_scraps())
-        } else {
-            outline
+        if nodes.iter().any(|node| node.hidden) {
+            nodes = Self::count(nodes).without_hidden_scraps();
         }
+        drop_known_links_of_pictures(&mut nodes);
+        Self::count(nodes)
     }
 
     pub fn characters(&self, node: usize) -> usize {
@@ -221,6 +223,21 @@ fn prefix_sums(mut counts: Vec<usize>) -> Vec<usize> {
     }
     counts.push(sum);
     counts
+}
+
+fn drop_known_links_of_pictures(nodes: &mut [Node]) {
+    let link = |node: &Node| match &node.kind {
+        Kind::Link(address) | Kind::LinkedBlocks(address) => Some(address.clone()),
+        _ => None,
+    };
+    let mut known: HashSet<String> = nodes.iter().filter_map(link).collect();
+    for node in nodes {
+        if let Kind::LinkedPicture(address) = &node.kind
+            && !known.insert(address.clone())
+        {
+            node.kind = Kind::Text(" ".into());
+        }
+    }
 }
 
 fn separate_blocks(nodes: &mut [Node]) {

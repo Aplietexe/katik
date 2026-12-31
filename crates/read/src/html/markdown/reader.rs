@@ -51,6 +51,7 @@ pub struct Close {
     title: Option<StrTendril>,
     abbreviation: bool,
     fallback_text: Option<StrTendril>,
+    holds_picture: bool,
     link: Option<Target>,
     list: bool,
 }
@@ -236,6 +237,7 @@ impl<'a> Reader<'a> {
             title: attribute("title").filter(|_| name != "svg"),
             abbreviation: matches!(name, "abbr" | "acronym"),
             fallback_text,
+            holds_picture: treated_as == "a" && holds_picture(node),
             link,
             list: matches!(treated_as, "ul" | "ol" | "menu" | "dir"),
         };
@@ -280,12 +282,25 @@ impl<'a> Reader<'a> {
         } else if shows_nothing {
             match (&close.fallback_text, &close.link) {
                 (Some(fallback_text), None | Some(Target::Page(_))) => self.replace_content(close, fallback_text),
+                (_, Some(Target::Page(address))) if close.holds_picture && self.leads_on(address) => {
+                    self.nodes.truncate(close.content_start);
+                    let node = &mut self.nodes[close.content_start - 1];
+                    node.kind = Kind::LinkedPicture(address.clone());
+                }
                 (_, Some(_)) => self.replace_element_with_space(close),
                 _ => {}
             }
         } else {
             self.add_exact_value(close, &text);
         }
+    }
+
+    /// Many pictures lead only to a larger one, and logos to the front page.
+    fn leads_on(&self, address: &str) -> bool {
+        let Ok(url) = Url::parse(address) else { return false };
+        let is_picture = url.path().ends_with(".svg") || image::ImageFormat::from_path(url.path()).is_ok();
+        let is_front_page = url.path() == "/" && url.host() == self.address.host();
+        !is_picture && !is_front_page
     }
 
     fn remove_element(&mut self, close: &Close) {
@@ -641,6 +656,10 @@ fn picture_address(element: &Element) -> Option<StrTendril> {
         .iter()
         .find_map(address)
         .or_else(|| sets()?.split_whitespace().next().map(StrTendril::from))
+}
+
+fn holds_picture(link: NodeRef<'_>) -> bool {
+    link.descendants_it().any(|node| ["img", "svg", "i"].iter().any(|name| node.has_name(name)))
 }
 
 fn icon_name(link: NodeRef<'_>) -> Option<StrTendril> {

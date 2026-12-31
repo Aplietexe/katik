@@ -351,6 +351,11 @@ pub fn write_if_inline(line: &mut Inline, outline: &Outline, walk: &mut Walk<'_>
         Step::Enter(node) => match &outline.nodes[*node].kind {
             Kind::Text(text) => line.text(text),
             Kind::FinishedMarkdown(markdown) => line.finished_markdown(markdown),
+            Kind::LinkedPicture(address) => {
+                line.text(" ");
+                line.finished_markdown(&link("", address));
+                line.text(" ");
+            }
             Kind::Separate => line.enter_separate(),
             Kind::Mark(mark) => line.open_mark(*mark),
             Kind::Link(address) => {
@@ -370,7 +375,7 @@ pub fn write_if_inline(line: &mut Inline, outline: &Outline, walk: &mut Walk<'_>
             _ => return false,
         },
         Step::Leave(node) => match &outline.nodes[*node].kind {
-            Kind::Text(_) | Kind::FinishedMarkdown(_) | Kind::Script { .. } => {}
+            Kind::Text(_) | Kind::FinishedMarkdown(_) | Kind::LinkedPicture(_) | Kind::Script { .. } => {}
             Kind::Separate => line.leave_separate(),
             Kind::Mark(mark) => line.close_mark(*mark),
             Kind::Link(_) => {
