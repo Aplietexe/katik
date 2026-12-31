@@ -123,9 +123,9 @@ impl Text {
         self.0.contains(&format!(" {word} "))
     }
 
-    /// Finds the plural of a singular and the other way round, but only the same number or letter.
+    /// Finds the plural of a singular and the other way round, but a code such as `b16` only as it is.
     fn mentions(&self, word: &str) -> bool {
-        if word.len() < 3 || word.contains(|c: char| c.is_ascii_digit()) {
+        if word.contains(|c: char| c.is_ascii_digit()) {
             return self.holds(word);
         }
         let length = word.chars().count().saturating_sub(2).max(4);
