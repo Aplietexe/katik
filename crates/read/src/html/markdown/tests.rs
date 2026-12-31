@@ -96,6 +96,7 @@ fn links_are_complete() {
     let icon = format!("<svg>{}<title>Search</title></svg>", "<path></path>".repeat(100));
     check(&format!("<a href=/x>{icon}</a>"), "[Search](https://example.org/x)");
     check("<a href=/x title=News><b hidden>News</b><i></i></a>", "[News](https://example.org/x)");
+    check("<a href=/x><i title=News></i></a>", "[News](https://example.org/x)");
     check(
         "<map><area href=/a alt=Rome> <area href=/b></map>",
         "[Rome](https://example.org/a) [](https://example.org/b)",

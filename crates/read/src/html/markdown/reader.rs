@@ -681,8 +681,12 @@ fn holds_picture(link: NodeRef<'_>) -> bool {
 
 fn icon_name(link: NodeRef<'_>) -> Option<StrTendril> {
     link.descendants_it().find_map(|node| {
-        let name = if node.has_name("title") { node.text() } else { node.attr("aria-label")? };
-        (!name.trim().is_empty()).then_some(name)
+        let name = match &*node.node_name()? {
+            "title" => Some(node.text()),
+            "i" => node.attr("aria-label").or_else(|| node.attr("title")),
+            _ => node.attr("aria-label"),
+        };
+        name.filter(|name| !name.trim().is_empty())
     })
 }
 
