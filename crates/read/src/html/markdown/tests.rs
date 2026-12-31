@@ -263,6 +263,7 @@ fn hidden_articles_stay_and_hidden_controls_go() {
         &format!("# Title\n{article}"),
     );
     check("Sort<details-menu>By date</details-menu>", "Sort");
+    check("<details class=js-Tooltip><summary>v1.2</summary><p>Not the latest</details>", "v1.2");
     let menu = "<details><summary>Docs</summary><a href=/a>A</a></details>";
     for outer in ["nav", "header"] {
         check(&format!("<{outer}>{menu}</{outer}><p>Text"), "Text\n\n---\n\nDocs");

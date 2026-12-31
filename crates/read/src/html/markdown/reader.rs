@@ -507,8 +507,13 @@ fn is_in_closed_menu(name: &str, node: NodeRef<'_>) -> bool {
     let holds_menus = |outer: NodeRef<'_>| {
         outer.has_name("nav") || outer.has_name("header") && !outer.ancestors_it(None).any(is_article)
     };
+    let is_tip = |details: &NodeRef<'_>| {
+        let class = details.class().unwrap_or_default().to_ascii_lowercase();
+        class.contains("tooltip") || class.contains("popover")
+    };
     let is_closed = |parent: &NodeRef<'_>| parent.has_name("details") && !parent.has_attr("open");
-    name != "summary" && node.parent().filter(is_closed).is_some_and(|menu| menu.ancestors_it(None).any(holds_menus))
+    let is_menu = |details: NodeRef<'_>| is_tip(&details) || details.ancestors_it(None).any(holds_menus);
+    name != "summary" && node.parent().filter(is_closed).is_some_and(is_menu)
 }
 
 fn holds_mostly_text(node: NodeRef<'_>) -> bool {
