@@ -253,14 +253,17 @@ pub(super) fn names_another(requested: &Url, address: &Url, page: &Page) -> bool
         && !words.iter().any(|word| top.mentions(word))
 }
 
-/// Does a title name what the address names? A single word of it can be the name of a whole section, such as "forum".
+/// Does a title name what the address names? A single word of it can be the name of a whole section, such as "forum",
+/// and a number needs another word, unlike in "[40076001] - Chromium".
 pub(super) fn is_named_by(requested: &Url, title: &str) -> bool {
     let path = segments(requested).join(" ");
-    let title = Text::new([title]);
-    let (words, codes) = (name(requested), codes(&path).collect::<HashSet<_>>());
-    let mentioned = |asked: &HashSet<String>| asked.iter().filter(|word| title.mentions(word)).count();
-    let (named_words, named_codes) = (mentioned(&words), mentioned(&codes));
-    (named_codes > 0 || named_words > 1) && 2 * (named_words + named_codes) >= words.len() + codes.len()
+    let text = Text::new([title]);
+    let (asked_words, asked_codes) = (name(requested), codes(&path).collect::<HashSet<_>>());
+    let mentioned = |asked: &HashSet<String>| asked.iter().filter(|word| text.mentions(word)).count();
+    let (named_words, named_codes) = (mentioned(&asked_words), mentioned(&asked_codes));
+    let has_words = || !words(title, requested).is_empty();
+    (named_codes > 0 && has_words() || named_words > 1)
+        && 2 * (named_words + named_codes) >= asked_words.len() + asked_codes.len()
 }
 
 /// Does the title name something, apart from the site, that the text never mentions? The title of a whole site can stand

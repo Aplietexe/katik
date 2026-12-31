@@ -177,6 +177,10 @@ fn refusals() {
     refused(429, "<title>Too many requests</title><p>Please slow down.</p>").check("RateLimit Client, other identity");
     refused(429, "<p>The daily quota of this service is used up.</p>").check("RateLimit Page");
     refused(500, "<h1>Internal Server Error</h1>").check("SiteError Page");
+    // The title only repeats the number from the address.
+    let issue = "https://ferry.example/issues/1936";
+    let denied = "<title>[1936] - Ferry</title><h1>Issue 1936</h1><p>Access is denied to this issue.</p>";
+    Visit { requested: issue, address: issue, html: denied, ..VISIT }.check("Refused Unclear, other identity");
     let rules = article(14).replace("Winter crossings", "Reading room");
     refused(403, &rules).check("Refused Unclear, other identity");
     check("<title>Database Error</title><h1>Error establishing a database connection</h1>", "SiteError Page");
@@ -602,8 +606,11 @@ fn pages_that_only_look_like_failures() {
     let report =
         "<title>The export stops: database error 41 · Issue #1936</title><h1>The export stops: database error 41</h1>
         <p>I get a database error with every log since January.</p>";
-    let issue = "https://ferry.example/logs/export-stops-database-error-41";
-    Visit { requested: issue, address: issue, html: report, ..VISIT }.check("readable");
+    for issue in
+        ["logs/export-stops-database-error-41", "issues/1936"].map(|path| format!("https://ferry.example/{path}"))
+    {
+        Visit { requested: &issue, address: &issue, html: report, ..VISIT }.check("readable");
+    }
     let [old, new] = ["", "social-sign-in/"].map(|part| format!("https://ferry.example/guides/{part}auth-harbor"));
     let guide = "<title>Harbor accounts</title><p>Register your ferry at the harbor library first.</p>";
     Visit { requested: &old, address: &new, html: guide, ..VISIT }.check("readable");
