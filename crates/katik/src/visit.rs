@@ -356,8 +356,8 @@ pub fn timeout(stage: Stage, finding: &str) -> Failure {
     }
 }
 
-const ONLY_THE_DIFF: &str =
-    "This is only the diff. GitHub's API has the commit messages, as in api.github.com/repos/OWNER/REPO/commits/SHA.";
+const ONLY_THE_DIFF: &str = "This is only the diff. The commit messages are at api.github.com/repos/OWNER/REPO, under \
+    commits/SHA, pulls/NUMBER/commits or compare/BASE...HEAD.";
 
 /// Where GitHub has a file, a commit or a comparison as plain text, the best first, and how each has to start. Its pages
 /// show only part of a large diff.
