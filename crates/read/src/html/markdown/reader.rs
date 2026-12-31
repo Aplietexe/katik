@@ -227,7 +227,7 @@ impl<'a> Reader<'a> {
             _ => Kind::Separate,
         });
         let fallback_text = match treated_as {
-            "a" => attribute("aria-label").or_else(|| attribute("title")).or_else(|| icon_name(node)),
+            "a" => ["aria-label", "title", "alt"].into_iter().find_map(attribute).or_else(|| icon_name(node)),
             _ => picture_name,
         };
         let close = Close {
@@ -620,6 +620,8 @@ fn treatment<'n>(name: &'n str, element: &Element, node: NodeRef<'_>) -> (&'n st
         "heading"
     } else if is_paragraph {
         "p"
+    } else if name == "area" {
+        "a"
     } else {
         name
     };
@@ -663,7 +665,8 @@ fn picture_address(element: &Element) -> Option<StrTendril> {
 }
 
 fn holds_picture(link: NodeRef<'_>) -> bool {
-    link.descendants_it().any(|node| ["img", "svg", "i"].iter().any(|name| node.has_name(name)))
+    let is_part_of_picture = link.has_name("area");
+    is_part_of_picture || link.descendants_it().any(|node| ["img", "svg", "i"].iter().any(|name| node.has_name(name)))
 }
 
 fn icon_name(link: NodeRef<'_>) -> Option<StrTendril> {
