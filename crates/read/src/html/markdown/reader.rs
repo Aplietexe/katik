@@ -341,7 +341,7 @@ impl<'a> Reader<'a> {
         if href.strip_prefix('#').is_some_and(|fragment| !names_page(fragment)) {
             return Target::SamePage;
         }
-        let Ok(url) = self.base.join(href) else { return Target::Unopenable };
+        let Ok(url) = self.base.join(href).map(without_google) else { return Target::Unopenable };
         if matches!(url.scheme(), "javascript" | "vbscript" | "data" | "blob" | "about") {
             return Target::Unopenable;
         }
@@ -607,6 +607,13 @@ fn level(name: &str, element: &Element) -> usize {
     let level = name.strip_prefix('h').and_then(|level| level.parse().ok());
     let level = level.or_else(|| element.attr("aria-level")?.trim().parse().ok());
     level.unwrap_or(2).clamp(1, 6)
+}
+
+/// The links of a Google document lead to `https://www.google.com/url?q=ADDRESS` and more parameters.
+fn without_google(url: Url) -> Url {
+    let is_detour = url.host_str() == Some("www.google.com") && url.path() == "/url";
+    let address = url.query_pairs().find(|(name, _)| is_detour && name == "q");
+    address.and_then(|(_, address)| Url::parse(&address).ok()).unwrap_or(url)
 }
 
 fn link_safe(url: &Url) -> String {
