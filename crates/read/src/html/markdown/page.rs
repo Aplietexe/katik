@@ -90,16 +90,18 @@ impl Page {
                 self.end_line(Gap::NextLine);
                 self.push(Context::Indent { unwritten_marker: Some(marker.clone()), width: marker.len() });
             }
-            Kind::Term => self.end_line(Gap::NextLine),
+            Kind::Term => {
+                self.end_line(Gap::NextLine);
+                self.push(Context::Indent { unwritten_marker: Some("- ".to_owned()), width: 2 });
+            }
+            Kind::Definition if std::mem::take(&mut self.definition_may_join) => {
+                let has_colon = self.line.so_far().trim_end_matches('*').ends_with([':', '：']);
+                self.line.attach(if has_colon { " " } else { ": " });
+                self.joined_at = Some(self.line.so_far().len());
+            }
             Kind::Definition => {
-                let joins = std::mem::take(&mut self.definition_may_join);
-                if joins {
-                    self.line.attach(if self.line.so_far().ends_with([':', '：']) { " " } else { ": " });
-                    self.joined_at = Some(self.line.so_far().len());
-                } else {
-                    self.end_line(Gap::NextLine);
-                }
-                self.push(Context::Indent { unwritten_marker: joins.then(String::new), width: 2 });
+                self.end_line(Gap::NextLine);
+                self.push(Context::Indent { unwritten_marker: None, width: 2 });
             }
             Kind::Table { .. } if table::is_data(outline, node) => {
                 self.end_line(Gap::EmptyLine);
@@ -131,7 +133,13 @@ impl Page {
     fn leave(&mut self, outline: &Outline, node: usize) {
         match &outline.nodes[node].kind {
             Kind::LineBreak | Kind::Rule | Kind::Heading(_) | Kind::Preformatted { .. } => {}
-            Kind::Term => self.definition_may_join = !self.line.so_far().is_empty(),
+            // The definition goes on in the line of the term, or else the end of that line ends the item.
+            Kind::Term => {
+                self.definition_may_join = !self.line.so_far().is_empty();
+                if !self.definition_may_join {
+                    self.pop();
+                }
+            }
             Kind::Quote => {
                 self.end_line(Gap::EmptyLine);
                 self.pop();
@@ -177,7 +185,8 @@ impl Page {
     }
 
     fn end_line(&mut self, gap: Gap) {
-        (self.definition_may_join, self.joined_at) = (false, None);
+        self.joined_at = None;
+        let ends_term = std::mem::take(&mut self.definition_may_join);
         if let Some(paragraph) = self.line.take() {
             let mut lines: Vec<Cow<'_, str>> = sentences::lines(&paragraph).into_iter().map(Cow::Borrowed).collect();
             if let Some(link) = self.unwritten_link.take_if(|link| !link.on_heading) {
@@ -187,6 +196,9 @@ impl Page {
                 line.to_mut().insert(0, '\\');
             }
             self.put(&lines, paragraph.characters_outside_links);
+        }
+        if ends_term {
+            self.pop();
         }
         self.gap = self.gap.max(gap);
     }

@@ -19,7 +19,7 @@ fn blocks_get_lines_of_their_own() {
     check("<ol start=9><li>a<li>b<pre>x\n y</pre></ol>", "9. a\n10. b\n\n    ```\n    x\n     y\n    ```");
     check("<ol reversed type=a><li>x<li>y</ol>", "2. x\n1. y");
     check("<blockquote><p>a<p>b</blockquote>c", "> a\n>\n> b\n\nc");
-    check("<dl><dt>Size</dt><dd>4 cm</dd><dt>Use:</dt><dd><p>indoors</p></dd></dl>", "Size: 4 cm\nUse: indoors");
+    check("<dl><dt>Size<dd>4 cm<dt><b>Use:</b><dd><p>indoors</p></dl>", "- Size: 4 cm\n- **Use:** indoors");
     check("<div>(a)</div><div>the first case</div>", "(a) the first case");
     check("<ul><li><span>•</span><div>x</div></ul>", "- x");
     check("a<hr><hr>b", "a\n\n---\n\nb");
