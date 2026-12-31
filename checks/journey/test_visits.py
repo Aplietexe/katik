@@ -155,15 +155,18 @@ def test_a_block_that_replaces_the_page(web: Web, katik: Katik) -> None:
 
 GATE = """document.currentScript.remove();
 const root = document.getElementById("app").attachShadow({ mode: "closed" });
-root.innerHTML = `<div role="dialog"><h1>Your privacy</h1><p>We and our partners store cookies on your device.</p>
-<button>Settings</button> <button>I do not agree</button> <button hidden>Accept all</button> <button>Accept all</button>
-</div>`;
+root.innerHTML = `<div role="dialog"><h1>Welcome</h1><p>TEXT</p><button>Settings</button>
+<button>I do not agree</button> <button hidden>ACCEPT</button> <button>ACCEPT</button></div>`;
 root.querySelectorAll("button")[3].onclick = ({ isTrusted }) => {
   if (isTrusted) location.replace("https://news.example.org/accept?to=/story");
 };"""
 
 
-def test_a_page_behind_a_question_about_cookies(web: Web, katik: Katik) -> None:
+@pytest.mark.parametrize(
+    ("text", "accept"),
+    [("We and our partners store cookies on your device.", "Accept all"), ("", "Accept non-essential cookies")],
+)
+def test_a_page_behind_a_question_about_cookies(web: Web, katik: Katik, text: str, accept: str) -> None:
     def story(request: Request) -> Answer:
         if "consent=yes" in request.headers.get("cookie", ""):
             return answer(article("Mill", "The mill opened in 1894."))
@@ -173,7 +176,8 @@ def test_a_page_behind_a_question_about_cookies(web: Web, katik: Katik) -> None:
     web["https://news.example.org/accept"] = redirect("/story", set_cookie="consent=yes")
     menu = "<nav>Today, the harbor, the island, sports, letters, the archive</nav>"
     web["https://consent.example.org/ask"] = answer(menu + SHELL)
-    web["https://consent.example.org/app.js"] = answer(GATE, kind=kind("text/javascript"))
+    gate = GATE.replace("TEXT", text).replace("ACCEPT", accept)
+    web["https://consent.example.org/app.js"] = answer(gate, kind=kind("text/javascript"))
     page = katik.open("https://news.example.org/story")
     assert "The mill opened in 1894." in page.text
     assert page.url == "https://news.example.org/story"
