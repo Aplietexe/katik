@@ -59,13 +59,14 @@ impl Html {
                 page.add(&article, 0..article.nodes.len(), &[]);
             }
         }
+        let menus_moved = !menus.is_empty() && !page.text.is_empty();
         if !menus.is_empty() {
             page.rule();
             for menu in &menus {
                 page.add(&outline, *menu..outline.nodes[*menu].subtree_end, &[]);
             }
         }
-        Markdown { text: Remote::new(&page.text), menus_moved: !menus.is_empty() }
+        Markdown { text: Remote::new(&page.text), menus_moved }
     }
 }
 
