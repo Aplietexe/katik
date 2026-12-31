@@ -78,6 +78,10 @@ def test_text_arrives_however_a_page_brings_it(site: Site, render: Render) -> No
         ),
         "/link": page("setTimeout(() => link.href = '/nee' + 'dle', 300)", "<a id=link href=#>read on</a>"),
         "/class": page("setTimeout(() => box.className = 'nee' + 'dle', 300)", "<p id=box class=hidden>"),
+        "/fade": page(
+            "setTimeout(() => { box.style.opacity = 0; setTimeout(() => box.className = 'nee' + 'dle', 300); }, 200)",
+            "<p id=box>",
+        ),
         "/moves": page("setInterval(() => box.style.left = Date.now() + 'px', 20); write()", "<p id=box>"),
         "/idle": page("requestIdleCallback(() => requestAnimationFrame(() => write()), { timeout: 9000 })"),
         "/leaves": page("write('one moment'); setTimeout(() => location.href = '/arrival#part', 300)"),
@@ -123,6 +127,7 @@ def test_text_arrives_however_a_page_brings_it(site: Site, render: Render) -> No
         "chain": 1.2,
         "link": 0.5,
         "class": 0.5,
+        "fade": 0.7,
         "moves": 1.4,
         "shadow": 0.7,
         "worker": 1.1,

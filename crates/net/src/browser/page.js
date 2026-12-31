@@ -27,9 +27,9 @@
     lately = performance.now();
   };
   // A new attribute can show what was hidden. But animations set them all the time, so they count as one change after
-  // each piece of news and each first run of a timer.
+  // each piece of news and whenever the number of timers to wait for has changed.
   let restyled = false;
-  let countedAfter = 0;
+  let countedFor = "";
   const observer = new MutationObserver(note);
   function note(records) {
     if (records.some(record => record.type !== "attributes")) {
@@ -166,16 +166,17 @@
     }
     observed = true;
     note(observer.takeRecords());
-    if (restyled && countedAfter !== lately) {
-      changes++;
-      restyled = false;
-      countedAfter = lately;
-    }
     const now = performance.now();
     const waits = [...timers.values()]
       .filter(timer => timer.newsSeen !== news || (!good && timer.due < lately + 1000))
       .map(timer => Math.max(0, Math.ceil(timer.due - now)));
     if (silent.size) waits.push(100);
+    const situation = `${lately} ${waits.length}`;
+    if (restyled && countedFor !== situation) {
+      changes++;
+      restyled = false;
+      countedFor = situation;
+    }
     return { changes, waits };
   };
 
