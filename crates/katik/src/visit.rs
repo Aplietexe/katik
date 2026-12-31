@@ -354,14 +354,12 @@ fn github_text_url(url: &Url) -> Option<(Url, String)> {
     if url.host_str() != Some("github.com") {
         return None;
     }
-    let parts: Vec<&str> = url.path().split('/').skip(1).collect();
+    let parts: Vec<&str> = url.path().trim_end_matches('/').split('/').skip(1).collect();
     let [owner, repository, kind, name @ ..] = &parts[..] else { return None };
     let page = format!("https://github.com/{owner}/{repository}");
     let mut start = String::new();
     let address = match (*kind, name) {
-        ("blob", [_, path @ ..]) if path.iter().any(|part| !part.is_empty()) => {
-            format!("https://{GITHUB_FILES}/{owner}/{repository}/{}", name.join("/"))
-        }
+        ("blob", [_, _, ..]) => format!("https://{GITHUB_FILES}/{owner}/{repository}/{}", name.join("/")),
         ("commit" | "compare", [.., last]) if last.ends_with(".diff") || last.ends_with(".patch") => return None,
         ("commit", [commit]) | ("pull", [_, "commits", commit]) => {
             // For a merge GitHub sends the patches of other commits.
@@ -369,7 +367,7 @@ fn github_text_url(url: &Url) -> Option<(Url, String)> {
             format!("{page}/commit/{commit}.patch")
         }
         ("pull", [number, "files" | "changes"]) => format!("{page}/pull/{number}.diff"),
-        ("compare", range) => format!("{page}/compare/{}.diff", range.join("/")),
+        ("compare", [_, ..]) => format!("{page}/compare/{}.diff", name.join("/")),
         _ => return None,
     };
     Some((Url::parse(&address).ok()?, start))
@@ -401,7 +399,7 @@ mod tests {
                 "https://github.com/rust-lang/rust/pull/7/commits/9fc6b43#diff-1",
                 "https://github.com/rust-lang/rust/commit/9fc6b43.patch",
             ),
-            ("https://github.com/rust-lang/rust/pull/7/files", "https://github.com/rust-lang/rust/pull/7.diff"),
+            ("https://github.com/rust-lang/rust/pull/7/files/", "https://github.com/rust-lang/rust/pull/7.diff"),
             (
                 "https://github.com/rust-lang/rust/compare/1.95.0...fix/a-leak",
                 "https://github.com/rust-lang/rust/compare/1.95.0...fix/a-leak.diff",
@@ -414,6 +412,7 @@ mod tests {
             "https://github.com/rust-lang/rust/blob/master",
             "https://github.com/rust-lang/rust/blob/master/",
             "https://github.com/rust-lang/rust/commit/9fc6b43.diff",
+            "https://github.com/rust-lang/rust/compare",
             "https://github.com/rust-lang/rust/compare/1.95.0...1.96.0.patch",
             "https://github.com/rust-lang/rust/pull/7",
             "https://github.com/rust-lang/rust/tree/master/library",
