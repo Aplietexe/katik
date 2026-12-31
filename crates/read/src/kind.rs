@@ -213,6 +213,10 @@ pub fn identify(address: &Url, content_type: Option<&str>, body: &[u8]) -> Type 
 
 fn extension(address: &Url) -> String {
     let file = address.path().rsplit('/').next().unwrap_or_default();
+    // What sites write for language models is Markdown by convention.
+    if matches!(file, "llms.txt" | "llms-full.txt") {
+        return "md".to_owned();
+    }
     let extension = file.rsplit_once('.').map(|(_, extension)| extension).unwrap_or_default();
     let plausible = extension.len() <= 10 && extension.bytes().all(|b| b.is_ascii_alphanumeric());
     if plausible { extension.to_ascii_lowercase() } else { String::new() }
@@ -316,6 +320,7 @@ mod tests {
     fn text_keeps_its_lines_and_source_stays_source() {
         check("index.html", Some("text/plain"), b"<!doctype html><p>Hi", Kind::Text, "html");
         check("README.md", Some("application/octet-stream"), b"<p align=center>Hi</p>\n\n# A", Kind::Text, "md");
+        check("en/llms.txt", Some("text/plain"), b"# A", Kind::Text, "md");
         check("robots", Some("text/html"), b"User-agent: *\nDisallow: /\n", Kind::Text, "txt");
         check("a", Some("text/html"), b"<p>one\ntwo", Kind::Html, "html");
         check("log", Some("application/json"), b"{\"a\": 1}\n{\"a\": 2}\n", Kind::Json, "json");
