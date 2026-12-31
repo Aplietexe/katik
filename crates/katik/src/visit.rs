@@ -98,12 +98,15 @@ impl Visitor {
 
     async fn first_text(&self, texts: &[(Url, String)], until: Instant) -> Option<Attempt> {
         for (address, start) in texts {
-            let attempt = self.reach(address, until).await.ok()?;
-            let is_it = |arrived: &Arrived| {
-                let response = &arrived.document.response;
-                response.status == 200 && response.body.starts_with(start.as_bytes())
-            };
-            if matches!(attempt.finding, Finding::Readable { .. }) && attempt.arrived.as_ref().is_some_and(is_it) {
+            let mut attempt = self.reach(address, until).await.ok()?;
+            if matches!(attempt.finding, Finding::Readable { .. })
+                && let Some(Arrived { document, reading, .. }) = &mut attempt.arrived
+                && document.response.status == 200
+                && document.response.body.starts_with(start.as_bytes())
+            {
+                if address.host_str() == Some("github.com") && address.path().ends_with(".diff") {
+                    reading.notes.push(ONLY_THE_DIFF.into());
+                }
                 return Some(attempt);
             }
         }
@@ -352,6 +355,9 @@ pub fn timeout(stage: Stage, finding: &str) -> Failure {
         open_from: None,
     }
 }
+
+const ONLY_THE_DIFF: &str =
+    "This is only the diff. GitHub's API has the commit messages, as in api.github.com/repos/OWNER/REPO/commits/SHA.";
 
 /// Where GitHub has a file, a commit or a comparison as plain text, the best first, and how each has to start. Its pages
 /// show only part of a large diff.

@@ -301,13 +301,17 @@ def test_github_diff(web: Web, katik: Katik) -> None:
     patch = "From 1a2b3c4\nSubject: [PATCH] Drain the river\n\n-let flow = 1;\n+let flow = 0;"
     commit = "https://github.com/acme/river/commit/1a2b3c4"
     web[f"{commit}.patch"] = answer(patch, kind="text/plain; charset=utf-8")
-    assert katik.open(commit).text == patch
+    page = katik.open(commit)
+    assert page.text == patch
+    assert not page.notes
 
     merge = "https://github.com/acme/river/commit/5d6e7f8"
     diff = "diff --git a/river.py b/river.py\n-let flow = 1;\n+let flow = 0;"
     web[f"{merge}.patch"] = answer(patch, kind="text/plain; charset=utf-8")
     web[f"{merge}.diff"] = answer(diff, kind="text/plain; charset=utf-8")
-    assert katik.open(merge).text == diff
+    page = katik.open(merge)
+    assert page.text == diff
+    assert "commit messages" in "".join(page.notes)
 
     one_side = "https://github.com/acme/river/compare/main"
     web[f"{one_side}.diff"] = answer("", kind="text/plain")
