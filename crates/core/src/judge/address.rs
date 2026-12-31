@@ -156,14 +156,15 @@ pub(super) fn leads_elsewhere(requested: &Url, address: &Url, page: &Page) -> bo
 }
 
 /// The requested address with a made-up name in it, unless a front page was asked for, or the final address or the title
-/// still has the last part or a number of the requested one. It has no query, because `/?p=1936` finds the same item
-/// under any name.
+/// still has the name at the end of the requested one or a number of it. It has no query, because `/?p=1936` finds the
+/// same item under any name.
 pub(super) fn made_up_neighbor(requested: &Url, address: &Url, title: &str) -> Option<Url> {
     let there = Text::new([&decode(address.as_str()), title]);
     let parts = segments(requested);
-    let is_there = |part: &String| there.0.contains(&Text::new([part]).0);
+    let name = parts.last().and_then(|last| last.rsplitn(2, '.').last()).unwrap_or_default();
+    let has_its_name = there.0.contains(&Text::new([name]).0);
     let has_its_number = codes(&parts.join(" ")).any(|code| there.holds(&code));
-    if is_home(requested) || parts.last().is_some_and(is_there) || has_its_number {
+    if is_home(requested) || has_its_name || has_its_number {
         return None;
     }
     let path = requested.path().trim_end_matches('/');
