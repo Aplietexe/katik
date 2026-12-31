@@ -142,7 +142,7 @@ const FOR_READERS_WHO_PAY: [&str; 5] = [
     "is .. for|to .. subscribers|members only",
     "viewing a preview",
     "access to the full version|text|article",
-    "unlock a|the|this|all full|entire|whole|complete .. article|story|solution|document|report|review",
+    "unlock the|this|all full|entire|whole|complete article|story|solution|document|report",
 ];
 /// Every phrase above contains one of these. They spare long pages a comparison word by word.
 const HINTS: [&str; 5] = ["subscri", "members", "preview", "unlock", "access to the full"];
