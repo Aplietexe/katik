@@ -62,11 +62,19 @@ impl Page {
         self.unlinked_letters + self.letters_not_shown() < MAX_DOUBTFUL_LETTERS
     }
 
+    /// The letters outside links, buttons and headings.
+    fn body_letters(&self) -> usize {
+        self.unlinked_letters - self.heading_letters
+    }
+
+    /// Is there so little that some of it may be missing?
+    fn has_little(&self) -> bool {
+        self.body_letters() + self.letters_not_shown() < MIN_CONTENT_LETTERS && !self.lists_links() && self.frames == 0
+    }
+
     /// Is there so little that the rest must be missing?
     fn is_sparse(&self) -> bool {
-        let shown = self.unlinked_letters - self.heading_letters;
-        let is_short = shown + self.letters_not_shown() < MIN_CONTENT_LETTERS && !self.lists_links();
-        is_short && (shown < MIN_CAPTION_LETTERS || self.title.is_empty()) && self.frames == 0
+        self.has_little() && (self.body_letters() < MIN_CAPTION_LETTERS || self.title.is_empty())
     }
 
     /// Text that the page hides doesn't tell whether scripts bring more, as the comments of an issue on GitLab. Links
@@ -246,7 +254,7 @@ fn may_grow(page: &Page, arrival: &Arrival<'_>) -> bool {
         return true;
     }
     let is_for_scripts = || address::ignores_search(address, page) || address::lacks_place(address, page);
-    let is_thin = if is_first_look { is_for_scripts() } else { page.is_sparse() };
+    let is_thin = if is_first_look { is_for_scripts() } else { page.has_little() };
     (is_thin || address::lacks_results(address, page)) && !says_missing(page, arrival.requested)
 }
 

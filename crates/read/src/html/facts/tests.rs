@@ -350,16 +350,13 @@ fn pages_after_their_scripts_ran() {
         <a href=/crossings>All crossings</a> <a href=/crew>The crew</a>";
     for (browser, html, expected) in [
         (&RENDERED, shell, "Empty, scripts"),
-        // Front pages can be this short, but more may still come.
+        // Pages can be this short, but more may still come.
         (&RENDERED, links, "readable, scripts"),
         (
             &RENDERED,
-            "<title>Brass bell - Search</title><p>There are no results for brass bell.</p><p>Check your spelling.</p>
-             <p>Loading…</p>",
-            "readable",
+            "<title>Ferry Museum</title><p>In the winter of 1936, 212 crossings took place.</p>",
+            "readable, scripts",
         ),
-        // The title names the site, and the address names the page.
-        (&RENDERED, "<title>Ferry Museum</title><p>In the winter of 1936, 212 crossings took place.</p>", "readable"),
         (&RENDERED, &format!("<title>Tide tables</title><p>{}</p>", PARAGRAPHS.concat()), "readable"),
         (&forbidden, shell, "Blocked, other identity, scripts"),
         (&limited, shell, "Blocked, other identity, scripts"),

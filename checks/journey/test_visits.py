@@ -27,19 +27,20 @@ def kind(name: str) -> str:
 def test_a_page_that_needs_its_scripts(web: Web, katik: Katik) -> None:
     data, visits = Gate(), count(1)
     level = json.dumps({"text": "".join(f"<p>{p}</p>" for p in ("The gauge read 41 metres.", *PROSE))})
-    web["https://spa.example.org/"] = lambda _: answer(SHELL.replace("VISIT", f"visit-{next(visits)}"))
+    shell = SHELL.replace("></div>", ">Three gauges stand in the river, and volunteers read them.</div>")
+    web["https://spa.example.org/"] = lambda _: answer(shell.replace("VISIT", f"visit-{next(visits)}"))
     web["https://spa.example.org/app.js"] = answer(APP, kind=kind("text/javascript"))
     web["https://spa.example.org/api/level"] = answer(level, kind="application/json", before_status=data)
     call = katik.begin("web_open", sources=["https://spa.example.org/"])
     data.reached()
-    assert call.still_waits_after(3), "The program replied before the page had its data."
+    assert call.still_waits_after(4), "The program replied before the page had its data."
     data.release()
     page = call.entry()
     assert "The gauge read 41 metres." in page.text
     found = re.search(r"This is (visit-\d)\.", page.text)
     assert found
     raw = katik.open(page.reference, format="raw")
-    assert raw.text == SHELL.replace("VISIT", found[1]), "This isn't the document whose scripts ran."
+    assert raw.text == shell.replace("VISIT", found[1]), "This isn't the document whose scripts ran."
     assert "Scripts may have changed this page in the browser. auto shows the result." in raw.notes
 
 
