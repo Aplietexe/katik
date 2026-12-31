@@ -266,6 +266,9 @@ fn menus_go_to_the_end() {
     let menu = format!("<div>Menu<ul>{languages}</ul></div>");
     moves(&format!("{menu}{article}"), &format!("# Title\nText\n\n---\n\nMenu\n{list}"));
     moves(&format!("{menu}Text"), &format!("Menu\n{list}\nText"));
+    let boxes = menu.replace(">fr<", "><div>fr</div><");
+    let topics = "<nav><h1>Topics</h1></nav>";
+    moves(&format!("{topics}{boxes}{article}"), &format!("# Title\nText\n\n---\n\n# Topics\nMenu\n{list}"));
 }
 
 #[test]

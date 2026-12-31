@@ -5,8 +5,14 @@ const MIN_MENU_LINKS: usize = 10;
 
 pub fn find(outline: &Outline) -> Vec<usize> {
     let mut menus = Vec::new();
-    let is_main_heading =
-        |node: &usize| matches!(outline.nodes[*node].kind, Kind::Heading(1)) && outline.characters(*node) > 0;
+    let mut menu_end = 0;
+    let is_main_heading = |at: &usize| {
+        let node = &outline.nodes[*at];
+        if matches!(node.region, Some(Region::Navigation | Region::Dropdown)) {
+            menu_end = menu_end.max(node.subtree_end);
+        }
+        *at >= menu_end && matches!(node.kind, Kind::Heading(1)) && outline.characters(*at) > 0
+    };
     let main_headings: Vec<usize> = (0..outline.nodes.len()).filter(is_main_heading).collect();
     let holds_one = |node: usize| {
         let inside = node..outline.nodes[node].subtree_end;
@@ -61,7 +67,8 @@ fn is_menu(outline: &Outline, node: usize) -> bool {
     if !matches!(outline.nodes[node].kind, Kind::List | Kind::Block | Kind::Paragraph) {
         return false;
     }
-    let links: Vec<usize> = outline.outermost(node, |kind| matches!(kind, Kind::Link(_))).collect();
+    let links: Vec<usize> =
+        outline.outermost(node, |kind| matches!(kind, Kind::Link(_) | Kind::LinkedBlocks(_))).collect();
     let linked: usize = links.iter().map(|link| outline.characters(*link)).sum();
     links.len() >= MIN_MENU_LINKS && 5 * linked >= 4 * outline.characters(node)
 }
