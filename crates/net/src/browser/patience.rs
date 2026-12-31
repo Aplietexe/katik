@@ -84,8 +84,9 @@ impl Reading {
         if loading || working {
             let last = end.saturating_sub(LAST_READ_BEFORE_END);
             let due = if read < last { last.min(read + READ_AGAIN) } else { read + READ_AGAIN };
+            let suffices = good || !loading && now >= LAST_TIMER;
             return match self.is_unchanged(look) {
-                true if good && now - grown.max(self.data_at) >= STILL => Next::End,
+                true if suffices && now - grown.max(self.data_at) >= STILL => Next::End,
                 false if now >= due => Next::Read,
                 _ => Next::Wait(if loading { MOMENT } else { MOMENT / 4 }),
             };
@@ -155,7 +156,9 @@ mod tests {
 
     #[test]
     fn a_page_that_never_rests_ends_once_nothing_grows_or_arrives() {
-        for (last_data, expected) in [(0, 50), (90, 110)] {
+        for (loading, good, last_data, expected) in
+            [(true, true, 0, 50), (false, true, 90, 110), (false, false, 0, 120)]
+        {
             let mut reading = Reading::default();
             let mut ticks = 0;
             let end = (0..200).map(seconds).find(|now| {
@@ -166,8 +169,8 @@ mod tests {
                 let look = Look { changes: ticks, waits: vec![10] };
                 let length = 10_000 * now.as_secs().min(3) as usize + 5_000 + ticks as usize % 10;
                 for _ in 0..2 {
-                    match reading.next(&look, true, *now, seconds(200)) {
-                        Next::Read => reading.read(&look, length, length > 20_000, *now),
+                    match reading.next(&look, loading, *now, seconds(200)) {
+                        Next::Read => reading.read(&look, length, good && length > 20_000, *now),
                         next => return next == Next::End,
                     }
                 }
