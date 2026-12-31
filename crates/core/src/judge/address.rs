@@ -276,12 +276,13 @@ pub(super) fn ignores_title(requested: &Url, address: &Url, page: &Page) -> bool
 }
 
 /// The parts of a path in plain letters, such as "é" for "%C3%A9", without those that name nothing, such as `-`, or a
-/// last one such as `index.html`.
+/// last one such as `index.html`. MediaWiki's `/index.php?title=Lock_keeper` names a page as `/Lock_keeper` would.
 fn segments(url: &Url) -> Vec<String> {
     let mut parts: Vec<_> =
         url.path().split('/').map(decode).filter(|part| part.contains(char::is_alphanumeric)).collect();
     if parts.last().is_some_and(|last| matches!(last.split('.').next(), Some("index" | "default" | "home"))) {
         parts.pop();
+        parts.extend(url.query_pairs().find(|(name, _)| name == "title").map(|(_, title)| title.into_owned()));
     }
     parts
 }
