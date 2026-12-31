@@ -151,7 +151,7 @@ impl<'a> Reader<'a> {
             "textarea" => return self.say_separately(&node.text()),
             "input" => return self.input(node, element),
             "select" => return self.select(node, element),
-            "img" => return self.picture(node, element),
+            "img" => return self.picture(element),
             "iframe" | "frame" | "embed" | "object" | "video" | "audio" => return self.player(name, node, element),
             _ => {}
         }
@@ -375,13 +375,8 @@ impl<'a> Reader<'a> {
         self.open(Kind::Preformatted { language: language(node, element), text: text.to_owned(), links }, None);
     }
 
-    fn picture(&mut self, node: NodeRef<'_>, element: &Element) {
+    fn picture(&mut self, element: &Element) {
         let Some(alt) = attribute(element, "alt") else { return };
-        let is_formula = attribute(element, "class").is_some_and(|class| class.starts_with("mwe-math-fallback"));
-        if is_formula && node.prev_element_sibling().is_some() {
-            // Wikipedia has the same formula as MathML before it.
-            return;
-        }
         if !alt.contains(char::is_alphanumeric) {
             self.say(&alt);
             return;
@@ -503,9 +498,7 @@ fn hides(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
     }
     let Some(style) = element.attr("style") else { return false };
     let style: String = style.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
-    let hidden = style.contains("display:none") || style.contains("visibility:hidden");
-    // Wikipedia hides its formulas behind pictures of them.
-    hidden && !node.first_element_child().is_some_and(|child| child.has_name("math"))
+    style.contains("display:none") || style.contains("visibility:hidden")
 }
 
 /// Elsewhere what opens in `<details>` is an answer, a list of sources or another part of the text.
@@ -562,7 +555,7 @@ fn is_popup(element: &Element) -> bool {
         let mut words = names.split(|c: char| !c.is_alphabetic());
         words.any(|word| word.starts_with("cookie") || NAMES.contains(&word))
     });
-    role || named || element.attr("popover").is_some()
+    role || named
 }
 
 fn with_words_apart(names: &str) -> String {

@@ -233,7 +233,6 @@ fn menus_go_to_the_end() {
     moves("<nav><pre>a</pre></nav>Text", "```\na\n```\n\nText");
     let remark = "A remark that is long enough to be running text. ".repeat(3);
     moves(&format!("<aside>{remark}</aside>Text"), &format!("{remark}\n\nText").replace(" \n", "\n"));
-    moves("<nav>A</nav>", "A");
     let table = "<table><tr><td>a<td><nav><a href=/b>b</a></nav><tr><td>c<td>d</table>";
     moves(&format!("{table}{article}"), "| a | [b](https://example.org/b) |\n| c | d |\n\n# Title\nText");
     let languages: String = (0..10).map(|_| "<li><a href=/fr>fr</a>").collect();

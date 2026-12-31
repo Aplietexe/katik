@@ -14,7 +14,6 @@ pub fn find(outline: &Outline) -> Vec<usize> {
     };
     let content_start = main_headings.first().copied().unwrap_or_default();
     let (mut article_end, mut main_end, mut header_end) = (0, 0, 0);
-    let mut moved_characters = 0;
     let mut at = 0;
     while at < outline.nodes.len() {
         let node = &outline.nodes[at];
@@ -43,7 +42,6 @@ pub fn find(outline: &Outline) -> Vec<usize> {
             && !outline.has_table_or_code(at)
         {
             menus.push(at);
-            moved_characters += characters;
             at = node.subtree_end;
         } else if table::is_data(outline, at) {
             // It's written with everything in its cells.
@@ -51,10 +49,6 @@ pub fn find(outline: &Outline) -> Vec<usize> {
         } else {
             at += 1;
         }
-    }
-    let nothing_else_is_left = moved_characters == outline.characters(0);
-    if nothing_else_is_left {
-        menus.clear();
     }
     menus
 }

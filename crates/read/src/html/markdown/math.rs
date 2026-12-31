@@ -26,11 +26,8 @@ fn wiki_source(math: &Element) -> Option<String> {
 }
 
 pub fn in_dollars(tex: &str, display: bool) -> String {
-    let tex = tex.replace("%\n", "");
-    let tex = values::flat(&tex);
-    let inner = tex.strip_prefix("{\\displaystyle ").and_then(|tex| tex.strip_suffix('}')).unwrap_or(&tex);
     let sign = if display { "$$" } else { "$" };
-    format!("{sign}{}{sign}", inner.trim())
+    format!("{sign}{}{sign}", values::flat(tex))
 }
 
 pub fn parts<'a>(name: &str, node: NodeRef<'a>, steps: &mut Vec<Step<'a>>) {
