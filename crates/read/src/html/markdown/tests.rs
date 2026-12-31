@@ -59,6 +59,7 @@ fn emphasis_changes_no_text() {
     check("<b>a (</b><a href=/b><b>b</b></a>", "**a (**[**b**](https://example.org/b)");
     check("f(<em>a</em>, <em>*</em>, <em>**rest</em>, <code><b>**</b></code>)", "f(*a*, *\\**, *\\*\\*rest*, `**`)");
     check("snake_case 2*3*4 [x] <code>a`b</code> <code><b>c</b></code>", "snake_case 2*3*4 [x] ``a`b`` `c`");
+    check("<code>Type=</code><code>exec</code> <code>a<code>b</code> c</code>", "`Type=exec` `ab c`");
     check("<p># not a heading</p><p>#tag</p><p>```</p>", "\\# not a heading\n\n#tag\n\n\\```");
 }
 

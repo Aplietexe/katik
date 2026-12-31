@@ -26,6 +26,11 @@ struct ClosedMark {
     written: &'static str,
 }
 
+struct EndedCode {
+    range: Range<usize>,
+    text: String,
+}
+
 #[derive(Default)]
 struct Edge {
     left_element: bool,
@@ -56,6 +61,7 @@ pub struct Inline {
     repeated_marks: Vec<Mark>,
     code_depth: usize,
     code_start: Option<usize>,
+    ended_code: Option<EndedCode>,
     last_character: Option<char>,
     edge: Edge,
 }
@@ -176,10 +182,7 @@ impl Inline {
     fn word(&mut self, word: &str) {
         self.begin(word);
         if self.code_depth > 0 && self.code_start.is_none() {
-            if self.line.text.ends_with('`') {
-                self.line.text.push(' ');
-            }
-            self.code_start = Some(self.line.text.len());
+            self.start_code();
         }
         let in_mark = self.code_depth == 0 && self.open.iter().any(|open| matches!(open.wrap, Wrap::Mark { .. }));
         if in_mark {
@@ -191,6 +194,21 @@ impl Inline {
             self.line.characters_outside_links += word.chars().count();
         }
         self.last_character = word.chars().next_back();
+    }
+
+    /// Goes on with the code right before it, as in `<code>Type=</code><code>exec</code>`.
+    fn start_code(&mut self) {
+        let end = self.line.text.len();
+        if let Some(before) = self.ended_code.take().filter(|before| before.range.end == end) {
+            self.line.unbreakable.pop();
+            self.line.text.replace_range(before.range.clone(), &before.text);
+            self.code_start = Some(before.range.start);
+            return;
+        }
+        if self.line.text.ends_with('`') {
+            self.line.text.push(' ');
+        }
+        self.code_start = Some(self.line.text.len());
     }
 
     fn begin(&mut self, next: &str) {
@@ -250,6 +268,7 @@ impl Inline {
         if let Some(start) = self.code_start.take() {
             let text = self.line.text.split_off(start);
             self.push_unbreakable(&code(&text));
+            self.ended_code = Some(EndedCode { range: start..self.line.text.len(), text });
         }
     }
 
@@ -358,8 +377,10 @@ pub fn write_if_inline(line: &mut Inline, outline: &Outline, walk: &mut Walk<'_>
                 line.leave_separate();
             }
             Kind::Code => {
-                line.end_code();
                 line.code_depth -= 1;
+                if line.code_depth == 0 {
+                    line.end_code();
+                }
                 line.leave_separate();
             }
             _ => return false,
