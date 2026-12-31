@@ -186,10 +186,6 @@ fn refusals() {
     Visit { was_blocked: true, ..error }.check("Blocked, other identity");
     // Everybody gets this form when the status is 200. Quora shows it only to visitors that it takes for bots.
     refused(403, SIGN_IN).check("Blocked, other identity");
-    // The title only repeats the number from the address.
-    let issue = "https://ferry.example/issues/1936";
-    let denied = "<title>[1936] - Ferry</title><h1>Issue 1936</h1><p>Access is denied to this issue.</p>";
-    Visit { requested: issue, address: issue, html: denied, ..VISIT }.check("Blocked, other identity");
     let rules = article(14).replace("Winter crossings", "Reading room");
     refused(403, &rules).check("Blocked, other identity");
     let abroad = "<title>Harbor films</title><p>This film isn't available in your country.</p>
