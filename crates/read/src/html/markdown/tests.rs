@@ -259,6 +259,17 @@ fn hidden_articles_stay_and_hidden_controls_go() {
         &format!("# Title\n{article}"),
     );
     check("Sort<details-menu>By date</details-menu>", "Sort");
+    let menu = "<details><summary>Docs</summary><a href=/a>A</a></details>";
+    for outer in ["nav", "header"] {
+        check(&format!("<{outer}>{menu}</{outer}><p>Text"), "Text\n\n---\n\nDocs");
+    }
+    let text = "Docs\n[A](https://example.org/a)";
+    for html in [
+        format!("<main><header>{menu}</header></main>"),
+        format!("<nav>{}</nav>", menu.replace("<details", "<details open")),
+    ] {
+        check(&html, text);
+    }
     check(
         "<table><tr><td class=react-directory-row-name-cell-small-screen>a.rs<td>a.rs<td>1 May</table>",
         "| a.rs | 1 May |",

@@ -20,12 +20,13 @@ TAGS_ON_THEIR_OWN_LINE = set("br center details div h1 h2 h3 h4 h5 h6 li ol p pr
 # React replaces what follows such a template once the rest of the page has arrived.
 NEVER_OR_BRIEFLY_SHOWN = re.compile(r'(?is)<noscript\b.*?</noscript>|<template id="B:[^>]*></template>.*?<!--/\$-->')
 LINE_NUMBER_CLASS = re.compile(r"(?i)(?:^|[\s-])(?:ln|lnt|lines|line-?nos?|line-?numbers?)(?:\s|$)")
-# Some open when the mouse is over a name in a sample. The others are GitHub's closed menus, the names of its files once
+# Some open when the mouse is over a name in a sample. The others are closed menus, the names of GitHub's files once
 # more for small screens, and the file names that Google has in its samples.
 BESIDE_THE_TEXT = (
     "pre .twoslash-popover[aria-hidden=true], pre [class=twoslash-hover] > .twoslash-popup-container, "
     "pre .v-popper__popper--hidden, pre [data-component=Tooltip], .fragment .ttc, "
-    "details-menu, .react-directory-row-name-cell-small-screen, pre div.nocode"
+    "details-menu, nav details:not([open]) > :not(summary), header details:not([open]) > :not(summary), "
+    ".react-directory-row-name-cell-small-screen, pre div.nocode"
 )
 SHOWING_CLASSES = "block inline inline-block flex inline-flex grid table table-row table-cell contents".split()
 # In names such as "token-line" and "CodeLines".

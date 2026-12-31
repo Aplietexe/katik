@@ -498,7 +498,7 @@ fn hides(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
     let hidden = element.attr("hidden").is_some_and(|value| !value.eq_ignore_ascii_case("until-found"))
         || element.has_attr("inert");
     let by_class = element.class().is_some_and(|class| class_hides(&class));
-    if hidden || by_class || name == "dialog" && element.attr("open").is_none() {
+    if hidden || by_class || name == "dialog" && element.attr("open").is_none() || is_in_closed_menu(name, node) {
         return true;
     }
     let Some(style) = element.attr("style") else { return false };
@@ -506,6 +506,16 @@ fn hides(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
     let hidden = style.contains("display:none") || style.contains("visibility:hidden");
     // Wikipedia hides its formulas behind pictures of them.
     hidden && !node.first_element_child().is_some_and(|child| child.has_name("math"))
+}
+
+/// Elsewhere what opens in `<details>` is an answer, a list of sources or another part of the text.
+fn is_in_closed_menu(name: &str, node: NodeRef<'_>) -> bool {
+    let is_article = |outer: NodeRef<'_>| outer.has_name("main") || outer.has_name("article");
+    let holds_menus = |outer: NodeRef<'_>| {
+        outer.has_name("nav") || outer.has_name("header") && !outer.ancestors_it(None).any(is_article)
+    };
+    let is_closed = |parent: &NodeRef<'_>| parent.has_name("details") && !parent.has_attr("open");
+    name != "summary" && node.parent().filter(is_closed).is_some_and(|menu| menu.ancestors_it(None).any(holds_menus))
 }
 
 fn holds_mostly_text(node: NodeRef<'_>) -> bool {
