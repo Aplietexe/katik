@@ -57,34 +57,23 @@ def test_bodies_arrive_unpacked(site: Site, send: Send, who: str) -> None:
 
 @BOTH
 def test_a_cut_body_keeps_what_arrived(site: Site, send: Send, who: str) -> None:
-    def cut(length: Callable[[bytes], list[bytes]], body: bytes) -> Callable[[Exchange], None]:
+    def cut_after(*parts: bytes) -> Callable[[Exchange], None]:
         def answer(exchange: Exchange) -> None:
-            for part in length(body):
+            for part in parts:
                 exchange.send(part)
             exchange.socket.shutdown(socket.SHUT_RDWR)
 
         return answer
 
-    def counted(body: bytes) -> list[bytes]:
-        return [head(200, [("Content-Length", "99999")]), body]
-
-    def chunked(body: bytes) -> list[bytes]:
-        return [head(200, [("Transfer-Encoding", "chunked")]), f"{len(body):x}\r\n".encode() + body + b"\r\n"]
-
-    def packed_half(name: str, *, promised_whole: bool) -> Callable[[bytes], list[bytes]]:
-        def parts(body: bytes) -> list[bytes]:
-            data = PACKED[name](body)
-            half = data[: len(data) // 2]
-            length = str(len(data if promised_whole else half))
-            return [head(200, [("Content-Length", length), ("Content-Encoding", name)]), half]
-
-        return parts
-
-    site.answers["/cut/counted"] = cut(counted, BODY)
-    site.answers["/cut/chunked"] = cut(chunked, BODY)
-    for name in PACKED:
-        site.answers[f"/cut/{name}"] = cut(packed_half(name, promised_whole=True), HARD_TO_COMPRESS)
-        site.answers[f"/cut/quietly/{name}"] = cut(packed_half(name, promised_whole=False), HARD_TO_COMPRESS)
+    chunk = f"{len(BODY):x}\r\n".encode() + BODY + b"\r\n"
+    site.answers["/cut/counted"] = cut_after(head(200, [("Content-Length", "99999")]), BODY)
+    site.answers["/cut/chunked"] = cut_after(head(200, [("Transfer-Encoding", "chunked")]), chunk)
+    for name, pack in PACKED.items():
+        whole = pack(HARD_TO_COMPRESS)
+        half = whole[: len(whole) // 2]
+        for folder, promised in (("cut", whole), ("cut/quietly", half)):
+            headers = [("Content-Length", str(len(promised))), ("Content-Encoding", name)]
+            site.answers[f"/{folder}/{name}"] = cut_after(head(200, headers), half)
     two_parts = gzip.compress(BODY) + gzip.compress(HARD_TO_COMPRESS)[:1000]
     site.answers["/cut/second-part"] = Answer(two_parts, [("Content-Encoding", "gzip")])
     bases = ("http://site.example", "https://site.example:8443")

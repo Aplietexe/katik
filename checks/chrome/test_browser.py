@@ -174,7 +174,7 @@ def test_a_busy_page_ends_once_its_text_is_enough(site: Site, render: Render) ->
         "/stream": silent,
         "/leaves-slowly": page("write('one moment'); location.href = '/far'"),
         "/far": later(page("write()"), 4),
-        "/at-last": page("setTimeout(() => fetch('/nothing').then(() => write()), 1600)"),
+        "/at-last": page("setTimeout(() => fetch('/nothing').then(() => write()), 1500)"),
     }
     enough, never, left, late = render(
         {"url": "http://site.example/busy", "need": "needle"},
