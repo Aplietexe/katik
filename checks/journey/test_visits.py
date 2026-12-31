@@ -40,7 +40,7 @@ def test_a_page_that_needs_its_scripts(web: Web, katik: Katik) -> None:
     assert found
     raw = katik.open(page.reference, format="raw")
     assert raw.text == SHELL.replace("VISIT", found[1]), "This isn't the document whose scripts ran."
-    assert "Scripts changed this page after it loaded. auto shows the result." in raw.notes
+    assert "Scripts may have changed this page in the browser. auto shows the result." in raw.notes
 
 
 def test_a_page_whose_data_keeps_arriving(web: Web, katik: Katik) -> None:
@@ -125,7 +125,7 @@ def test_a_login_that_replaces_the_page(web: Web, katik: Katik, text: str) -> No
     assert page.saved.read_text() == sent
     raw = katik.open(page.reference, format="raw")
     assert raw.text == sent
-    assert raw.notes == ["Scripts changed this page after it loaded."]
+    assert raw.notes == ["Scripts may have changed this page in the browser."]
 
 
 PASS = "techaro.lol-anubis-auth"

@@ -194,7 +194,7 @@ impl View {
         }
         if original.ran_scripts {
             let result = if self.saved.failure.is_none() { " auto shows the result." } else { "" };
-            self.words.push(format!("Scripts changed this page after it loaded.{result}"));
+            self.words.push(format!("Scripts may have changed this page in the browser.{result}"));
         }
         let (file, content_type) = (original.file.clone(), original.content_type.clone());
         let text = move || {

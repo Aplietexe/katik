@@ -19,7 +19,7 @@ NOTES = (
     r"This isn't valid JSON, so here it is as sent\.",
     r"This file has no text to search\.",
     r"The download didn't finish, so the text stops there\.",
-    r"Scripts changed this page after it loaded\.(?: auto shows the result\.)?",
+    r"Scripts may have changed this page in the browser\.(?: auto shows the result\.)?",
     r"Only the part that arrived was searched\.",
     r"Only the free preview was searched\.",
     r"This PDF needs a password\.",
