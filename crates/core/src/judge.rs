@@ -73,11 +73,11 @@ impl Page {
         self.unlinked_letters + self.letters_not_shown() < MAX_DOUBTFUL_LETTERS
     }
 
-    /// Text that the page hides doesn't tell whether scripts bring more, as the comments of an issue on GitLab.
+    /// Text that the page hides doesn't tell whether scripts bring more, as the comments of an issue on GitLab. Links
+    /// alone can be a menu, as on RTINGS, whose reviews come with scripts.
     fn scripts_could_add(&self) -> bool {
-        self.can_still_change()
-            && !self.lists_links()
-            && self.unlinked_letters + self.article_data_letters < MAX_DOUBTFUL_LETTERS
+        let is_index = self.lists_links() && (self.heading_letters > 0 || self.unlinked_letters >= MIN_CONTENT_LETTERS);
+        self.can_still_change() && !is_index && self.unlinked_letters + self.article_data_letters < MAX_DOUBTFUL_LETTERS
     }
 }
 
