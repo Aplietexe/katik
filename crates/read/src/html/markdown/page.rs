@@ -225,9 +225,8 @@ impl Page {
     }
 
     fn put(&mut self, lines: impl IntoIterator<Item = impl AsRef<str>>, characters_outside_links: usize) {
-        let starts_item = self.contexts.iter().any(
-            |context| matches!(context, Context::Indent { unwritten_marker: Some(marker), .. } if !marker.is_empty()),
-        );
+        let starts_item =
+            self.contexts.iter().any(|context| matches!(context, Context::Indent { unwritten_marker: Some(_), .. }));
         let most_characters_outside_links = characters_outside_links.max(self.last_characters_outside_links);
         let needs_empty_line = match self.gap {
             Gap::NextLine => false,
