@@ -1,20 +1,14 @@
 //! The listing and the patterns are folded alike, and then compared byte by byte. Folding turns every run of blanks and
 //! line breaks into one space, and unifies case and the kinds of quotes and dashes.
 //!
-//! A pattern is plain text, while a listing can be Markdown. Then it's also folded without its Markdown. The address of a
-//! link moves behind the text, so that a phrase can span a link and the address can still be found. Marks such as `*` can
-//! be emphasis or a part of a name, which makes it two more ways to fold a listing. Both leave the code in it as written.
-//! Only if a pattern is nowhere do both sides lose all their marks.
+//! A pattern is plain text, while a listing can be Markdown. Then it's also folded as its reader sees it, without the
+//! marks of links, emphasis and quotes. The address of a link moves behind the text, so that a phrase can span a link and
+//! the address can still be found. Code stays as written. Only if a pattern is nowhere do both sides lose all their marks.
 
-use crate::{
-    listing::{Line, Listing},
-    rows::{Rows, row_bytes},
-};
+use crate::{listing::Listing, rows::Rows};
 use memchr::memmem::{self, Finder};
-use std::{
-    collections::{BTreeMap, HashSet},
-    sync::LazyLock,
-};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use std::{collections::BTreeMap, sync::LazyLock};
 
 /// The rows where a pattern matches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,16 +22,14 @@ pub struct Match {
 enum Way {
     #[default]
     AsWritten,
-    /// Without links, escapes, the `>` of quotes, the `<br>` in tables, and the backticks around code.
-    WithoutLinks,
-    /// Without emphasis.
-    WithoutEmphasis,
-    /// Without the same marks in code.
+    /// As a reader sees Markdown.
+    Read,
+    /// Without marks in code either.
     WithoutMarks,
 }
 
-/// Everything that folding can drop. A pattern without it is in the text without emphasis whenever it's in the others.
-const MARKDOWN: [char; 12] = ['\\', '[', ']', '(', ')', '!', '<', '>', '*', '_', '`', '~'];
+/// What reading can drop. A pattern without it is in the text as read whenever it's in the text as written.
+const MARKS: [char; 13] = ['\\', '[', ']', '(', ')', '!', '<', '>', '*', '_', '`', '~', '&'];
 
 #[derive(Debug)]
 pub struct Matches {
@@ -74,10 +66,10 @@ impl Matches {
         };
         let find = |pattern: &String| {
             let as_written = with_outer_blanks(pattern, &fold(pattern, Way::AsWritten));
-            let ways: &[Way] = match pattern.contains(MARKDOWN) {
+            let ways: &[Way] = match pattern.contains(MARKS) {
                 _ if !listing.is_markdown() => &[Way::AsWritten],
-                true => &[Way::AsWritten, Way::WithoutLinks, Way::WithoutEmphasis],
-                false => &[Way::WithoutEmphasis],
+                true => &[Way::AsWritten, Way::Read],
+                false => &[Way::Read],
             };
             let (way, matches) = most(&as_written, ways);
             if matches > 0 || !pattern.contains(char::is_alphanumeric) {
@@ -124,9 +116,7 @@ fn with_outer_blanks(pattern: &str, folded: &str) -> String {
 
 fn fold(text: &str, way: Way) -> String {
     let mut folder = Folder { way, ..Folder::default() };
-    for line in text.lines() {
-        folder.line(line, 1);
-    }
+    folder.document(text, 0);
     let folded = folder.finish().text_then_addresses;
     let mut text_then_addresses = folded.split(ADDRESS_SEPARATOR);
     text_then_addresses.find(|part| !part.is_empty()).unwrap_or_default().to_owned()
@@ -149,15 +139,11 @@ struct Place {
 
 impl Folded {
     fn listing(listing: &Listing, rows: &Rows, way: Way) -> Self {
-        let mut folder = Folder { way, ..Folder::default() };
+        let mut folder = Folder { way, row_starts: rows.starts(), ..Folder::default() };
         let blank_at_edges = ' ';
         folder.folded.text_then_addresses.push(blank_at_edges);
-        for number in 1..=listing.total() {
-            match listing.line(number) {
-                Some(Line::Site(line)) => folder.line(line, *rows.of_line(number).start()),
-                // No code goes on from one search result to the next.
-                Some(Line::Katik(_)) | None => folder.sample = None,
-            }
+        for (start, text) in listing.site_parts() {
+            folder.document(text, start);
         }
         folder.folded.text_then_addresses.push(blank_at_edges);
         folder.finish()
@@ -220,125 +206,107 @@ static SINGLE_CASELESS: LazyLock<Vec<Option<char>>> = LazyLock::new(|| {
     (0..u32::from(FIRST_UNSPACED)).map(|code| char::from_u32(code).and_then(single)).collect()
 });
 
+/// Whether it stands among the words of a block, and isn't a block itself.
+fn is_inline(event: &Event<'_>) -> bool {
+    use TagEnd::{Emphasis, Image, Link, Strikethrough, Strong};
+    let tag = match event {
+        Event::Start(tag) => tag.to_end(),
+        Event::End(tag) => *tag,
+        event => return *event != Event::Rule,
+    };
+    matches!(tag, Link | Image | Emphasis | Strong | Strikethrough)
+}
+
 #[derive(Default)]
 struct Folder<'a> {
     way: Way,
-    sample: Option<Sample<'a>>,
+    /// The first byte of each row of a listing. A pattern has no rows.
+    row_starts: &'a [usize],
+    row: usize,
     folded: Folded,
     blank_due: bool,
     last_is_unspaced: bool,
-    addresses: String,
-    address_origins: Vec<AddressOrigin>,
-}
-
-/// Lines of code between two fences.
-#[derive(Clone, Copy)]
-struct Sample<'a> {
-    fence: &'a str,
-    /// The number of quotes around it. Each puts a `>` before every line.
-    quotes: usize,
-}
-
-impl<'a> Sample<'a> {
-    fn starting(line: &'a str) -> Option<Self> {
-        let is_before_fence =
-            |c: char| matches!(c, ' ' | '\t' | '>' | '-' | '*' | '+' | '.' | ')') || c.is_ascii_digit();
-        let fence_and_language = line.trim_start_matches(is_before_fence);
-        let language = fence_and_language.trim_start_matches('`');
-        let before = &line[..line.len() - fence_and_language.len()];
-        let fence = &fence_and_language[..fence_and_language.len() - language.len()];
-        let is_fence = fence.len() >= 3 && !language.contains('`');
-        is_fence.then(|| Self { fence, quotes: before.matches('>').count() })
-    }
-
-    fn ends_at(&self, line: &str) -> bool {
-        let fence = line.trim_matches(['>', ' ', '\t']);
-        fence.starts_with(self.fence) && fence.trim_start_matches('`').is_empty()
-    }
-}
-
-struct AddressOrigin {
-    first_row: usize,
-    row_bytes: usize,
-    line_byte: usize,
+    /// With the byte where each starts.
+    addresses: Vec<(usize, &'a str)>,
 }
 
 impl<'a> Folder<'a> {
-    fn line(&mut self, line: &'a str, first_row: usize) {
-        let (way, mut at) = self.start(line);
-        let is_table = way != Way::AsWritten && line.trim_end().ends_with('|');
-        let link_openings = if way == Way::AsWritten { HashSet::new() } else { link_openings(line) };
-        let row_bytes = row_bytes(line);
-        let mut next_row_at = 0;
-        let mut backticks_after_code = 0..0;
-        while let Some(&byte) = line.as_bytes().get(at) {
-            if at >= next_row_at {
-                let rows_before = at / row_bytes;
-                self.go_on_in(first_row + rows_before);
-                next_row_at = (rows_before + 1).saturating_mul(row_bytes);
-            }
-            let next = line.as_bytes().get(at + 1).copied().unwrap_or(b' ');
-            let way = if at < backticks_after_code.start { Way::AsWritten } else { way };
-            let is_markdown = way != Way::AsWritten;
-            let drops_emphasis = way >= Way::WithoutEmphasis;
-            match byte {
-                _ if backticks_after_code.contains(&at) => at = backticks_after_code.end,
-                b'`' if is_markdown => {
-                    let (backticks, code) = code_span(&line[at..]);
-                    at += backticks;
-                    if let Some(length) = code.filter(|_| self.way != Way::WithoutMarks) {
-                        backticks_after_code = at + length..at + length + backticks;
-                    }
-                }
-                b'\\' if is_markdown && next.is_ascii_punctuation() || is_table && next == b'|' => {
-                    self.push(char::from(next), false);
-                    at += 2;
-                }
-                b'*' if drops_emphasis => at += 1,
-                b'_' if drops_emphasis && !self.is_in_a_name(&line[at + 1..]) => at += 1,
-                b'~' if drops_emphasis && next == b'~' => at += 2,
-                b'<' if is_markdown && is_table && line[at..].starts_with("<br>") => {
-                    self.blank_due = true;
-                    at += 4;
-                }
-                b'!' if is_markdown && link_openings.contains(&(at + 1)) => at += 1,
-                b'[' if is_markdown && link_openings.contains(&at) => at += 1,
-                b']' if is_markdown
-                    && next == b'('
-                    && let Some(length) = link_destination(&line[at + 2..]) =>
-                {
-                    at += 2;
-                    self.address_origins.push(AddressOrigin { first_row, row_bytes, line_byte: at });
-                    self.addresses.push_str(&line[at..at + length]);
-                    self.addresses.push('\n');
-                    at += length + 1;
-                }
-                _ => {
-                    let character = line[at..].chars().next().unwrap_or_default();
-                    self.character(character);
-                    at += character.len_utf8();
-                }
-            }
+    /// Folds a text that starts at this byte of the listing.
+    fn document(&mut self, text: &'a str, start: usize) {
+        if self.way == Way::AsWritten {
+            self.piece(text, start);
+        } else {
+            self.markdown(text, start);
         }
         self.blank_due = true;
     }
 
-    /// How to fold the line, and where its text starts. In a code sample only the marks of the quotes around it go.
-    fn start(&mut self, line: &'a str) -> (Way, usize) {
-        let is_first = self.folded.text_then_addresses.is_empty();
-        let (way, quotes) = match self.sample {
-            _ if self.way == Way::AsWritten => (Way::AsWritten, 0),
-            Some(sample) if !sample.ends_at(line) => (Way::AsWritten, sample.quotes),
-            sample => {
-                let can_start = sample.is_none() && self.way != Way::WithoutMarks;
-                self.sample = if can_start { Sample::starting(line) } else { None };
-                // A pattern can start with `>=`.
-                (self.way, if is_first { 0 } else { usize::MAX })
+    fn markdown(&mut self, text: &'a str, start: usize) {
+        let (mut done, mut follows_words, mut is_indented) = (0, false, false);
+        let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
+        for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+            let is_among_words = is_inline(&event);
+            // Between words there are only marks, such as the `[` of a link.
+            if done < range.start && !(follows_words && is_among_words) {
+                self.between_blocks(&text[done..range.start], start + done, done == 0);
             }
-        };
-        let marks = line.bytes().enumerate().take_while(|(_, byte)| matches!(byte, b'>' | b' '));
-        let last = marks.filter(|(_, byte)| *byte == b'>').take(quotes).last();
-        (way, last.map_or(0, |(at, _)| at + 1))
+            follows_words = is_among_words;
+            done = done.max(range.start);
+            let source = &text[done..range.end];
+            match event {
+                Event::Start(tag) => {
+                    is_indented = tag == Tag::CodeBlock(CodeBlockKind::Indented);
+                    continue;
+                }
+                _ if !is_among_words => continue,
+                // Such as `](https://example.org/)` or `][label]`.
+                Event::End(_) => {
+                    let address = source.get(2..source.len().saturating_sub(1));
+                    self.addresses.extend(address.map(|address| (start + done + 2, address)));
+                }
+                // Katik indents the text of nested items, without a list around them.
+                Event::Text(_) if is_indented => {
+                    let line = source.trim_start();
+                    self.markdown(line, start + range.end - line.len());
+                }
+                Event::Text(words) => self.piece(&words, start + done),
+                Event::Code(code) => {
+                    let backticks = source.len() - source.trim_start_matches('`').len();
+                    // In a table, `|` in code needs the backslash.
+                    self.piece(&code.replace("\\|", "|"), start + done + backticks);
+                }
+                Event::SoftBreak | Event::HardBreak => self.blank_due = true,
+                Event::InlineHtml(tag) if tag.starts_with("<br") => self.blank_due = true,
+                // A `<T>` can be part of a name.
+                Event::InlineHtml(tag) if !tag[1..].starts_with(char::is_uppercase) => {
+                    self.addresses.push((start + done, source));
+                }
+                _ => self.piece(source, start + done),
+            }
+            done = range.end;
+        }
+        self.between_blocks(&text[done..], start + done, done == 0);
+    }
+
+    /// These marks can matter, such as the number of an item. The `>` of quotes drop out, but a pattern can start with
+    /// `>=`. A backslash belongs to the character after it.
+    fn between_blocks(&mut self, marks: &str, mut start: usize, is_first: bool) {
+        for part in marks.trim_end_matches('\\').split(|c| c == '>' && !is_first) {
+            self.piece(part, start);
+            start += part.len() + 1;
+        }
+    }
+
+    fn piece(&mut self, text: &str, start: usize) {
+        for (offset, character) in text.char_indices() {
+            if self.row_starts.get(self.row).is_some_and(|next| *next <= start + offset) {
+                self.row += self.row_starts[self.row..].partition_point(|next| *next <= start + offset);
+                self.go_on_in(self.row);
+            }
+            if self.way != Way::WithoutMarks || !matches!(character, '*' | '_' | '`' | '\\') {
+                self.character(character);
+            }
+        }
     }
 
     fn go_on_in(&mut self, row: usize) {
@@ -348,14 +316,6 @@ impl<'a> Folder<'a> {
             Some(last) if last.folded_at == place.folded_at => last.row = row,
             _ => self.folded.places.push(place),
         }
-    }
-
-    /// Is the `_` before this rest of a line between letters? It's no mark there.
-    fn is_in_a_name(&self, rest: &str) -> bool {
-        let is_part = |c: char| c.is_alphanumeric() || c == '_';
-        !self.blank_due
-            && self.folded.text_then_addresses.ends_with(is_part)
-            && rest.trim_start_matches('_').starts_with(char::is_alphanumeric)
     }
 
     fn character(&mut self, character: char) {
@@ -385,68 +345,15 @@ impl<'a> Folder<'a> {
     }
 
     fn finish(mut self) -> Folded {
-        let (addresses, origins) = (std::mem::take(&mut self.addresses), std::mem::take(&mut self.address_origins));
-        for (address, AddressOrigin { first_row, row_bytes, line_byte }) in addresses.lines().zip(origins) {
+        self.row = 0;
+        for (start, address) in std::mem::take(&mut self.addresses) {
             self.folded.text_then_addresses.push(ADDRESS_SEPARATOR);
             self.blank_due = false;
             self.last_is_unspaced = true;
-            for (at, character) in address.char_indices() {
-                self.go_on_in(first_row + (line_byte + at) / row_bytes);
-                self.character(character);
-            }
+            self.piece(address, start);
         }
         self.folded
     }
-}
-
-/// The length of the backticks at the start of a text, and of the code between them and the next ones. A blank on both
-/// sides of the code belongs to the backticks, as in "`` `a` ``".
-fn code_span(text: &str) -> (usize, Option<usize>) {
-    let after = text.trim_start_matches('`');
-    let backticks = &text[..text.len() - after.len()];
-    let inside = after.split_once(backticks).map_or("", |(inside, _)| inside);
-    let code = inside.strip_prefix(' ').and_then(|inside| inside.strip_suffix(' ')).unwrap_or(inside);
-    // In "`this' or `that'" they're quotes.
-    let is_code = !code.is_empty() && code.trim() == code;
-    let blanks = if is_code { (inside.len() - code.len()) / 2 } else { 0 };
-    (backticks.len() + blanks, is_code.then_some(code.len()))
-}
-
-fn link_openings(line: &str) -> HashSet<usize> {
-    let (mut open, mut openings) = (Vec::new(), HashSet::new());
-    let mut bytes = line.bytes().enumerate();
-    while let Some((at, byte)) = bytes.next() {
-        match byte {
-            b'\\' => drop(bytes.next()),
-            b'[' => open.push(at),
-            b']' => {
-                let after = line[at + 1..].strip_prefix('(');
-                openings.extend(open.pop().filter(|_| after.and_then(link_destination).is_some()));
-            }
-            _ => {}
-        }
-    }
-    openings
-}
-
-/// The length of an address, perhaps with a title, up to the closing parenthesis.
-fn link_destination(text: &str) -> Option<usize> {
-    let bytes = text.as_bytes();
-    let starts_another_link = |at: usize| at > 0 && bytes[at - 1] == b']';
-    let (mut depth, mut is_title) = (0, false);
-    for (at, byte) in bytes.iter().enumerate() {
-        match byte {
-            b'(' if starts_another_link(at) => return None,
-            b'(' => depth += 1,
-            b')' if depth > 0 => depth -= 1,
-            b')' => return text[..at].contains([':', '/', '#', '.']).then_some(at),
-            // Only a title in quotes can follow the address.
-            b' ' if !is_title && !matches!(bytes.get(at + 1), Some(b'"' | b'\'')) => return None,
-            b' ' => is_title = true,
-            _ => {}
-        }
-    }
-    None
 }
 
 #[cfg(test)]
@@ -492,8 +399,22 @@ mod tests {
     }
 
     #[test]
+    fn phrases_run_through_every_kind_of_link() {
+        let readme = "Under the [MIT\nlicense](LICENSE-MIT), see [the *guide*][docs],\n\
+            > [docs], [news][] or <b>our Q&amp;A</b>[](#top).\n\n[docs]: guide.md\n[news]: /news";
+        for (pattern, expected) in [
+            ("under the mit license, see the guide, docs, news or our Q&A.", (1, 3)),
+            ("license-mit", (2, 2)),
+            ("#top", (3, 3)),
+            ("guide.md", (5, 5)),
+        ] {
+            assert_eq!(lines(readme, pattern), [expected], "{pattern}");
+        }
+    }
+
+    #[test]
     fn marks_count_if_the_text_has_them() {
-        let code = "def __init__(self): init()\nself.a[0](x) = a0\n**init** \\_\\_init\\_\\_";
+        let code = "`def __init__(self)`: init()\nself.a[0](x) = a0\n**init** \\_\\_init\\_\\_";
         assert_eq!(lines(code, "__init__"), [(1, 1), (3, 3)]);
         assert_eq!(lines(code, "init").len(), 4);
         assert_eq!(lines(code, "a[0](x)"), [(2, 2)]);
@@ -564,7 +485,7 @@ mod tests {
         for (pattern, expected) in [
             (">=3.9", (0, false)),
             (">=4", (1, false)),
-            ("NOCURL", (0, false)),
+            ("NOCURL", (1, true)),
             ("a0", (0, false)),
             ("[1]", (0, false)),
             ("the <br> element", (1, false)),
@@ -670,8 +591,8 @@ mod tests {
         fn every_match_is_counted_in_its_place(words in words(), start: prop::sample::Index, length in 1..4usize, other in words(), edges: [bool; 2]) {
             let start = start.index(words.len());
             let mut phrase: Vec<_> = words[start..].iter().take(length).zip(&other).map(|((word, ..), (choice, written, blank))| {
-                let ways: Vec<_> = WORDS[*word].1.iter().filter(|way| !way.contains(MARKDOWN)).collect();
-                (*word, *ways[(choice + written.len()) % ways.len()], if blank.contains(MARKDOWN) { " " } else { *blank })
+                let ways: Vec<_> = WORDS[*word].1.iter().filter(|way| !way.contains(MARKS)).collect();
+                (*word, *ways[(choice + written.len()) % ways.len()], if blank.contains(MARKS) { " " } else { *blank })
             }).collect();
             let edge = |at: usize| if edges[at] { " \n" } else { "" };
             let write = |words: &[(usize, &str, &str)]| -> String { words.iter().flat_map(|(_, w, b)| [*w, *b]).collect() };

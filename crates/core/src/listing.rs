@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 /// Text from a site or provider. Only `Reply` shows it, and it marks every line.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Remote(String);
@@ -92,14 +94,27 @@ impl Listing {
         self.line_starts.len()
     }
 
+    /// Where a line is in the text, without its end.
+    pub fn bytes_of(&self, line: usize) -> Option<Range<usize>> {
+        let start = *self.line_starts.get(line.checked_sub(1)?)?;
+        let end = self.line_starts.get(line).map_or(self.text.len(), |next| *next);
+        Some(start..end - 1)
+    }
+
     pub fn line(&self, number: usize) -> Option<Line<'_>> {
-        let start = *self.line_starts.get(number.checked_sub(1)?)?;
-        let end = self.line_starts.get(number).map_or(self.text.len(), |next| *next);
-        let line = self.text[start..end].trim_end_matches('\n');
+        let line = &self.text[self.bytes_of(number)?];
         Some(match self.katik_lines.binary_search(&number) {
             Ok(_) => Line::Katik(line),
             Err(_) => Line::Site(line),
         })
+    }
+
+    /// The text between Katik's lines, with the byte where each part of it starts.
+    pub fn site_parts(&self) -> impl Iterator<Item = (usize, &str)> {
+        let start_of = |line: usize| self.line_starts.get(line).copied().unwrap_or(self.text.len());
+        let starts = [0].into_iter().chain(self.katik_lines.iter().map(move |line| start_of(*line)));
+        let ends = self.katik_lines.iter().map(move |line| start_of(line - 1)).chain([self.text.len()]);
+        starts.zip(ends).map(|(start, end)| (start, &self.text[start..end]))
     }
 
     pub fn part_start(&self, part: usize) -> Option<usize> {
