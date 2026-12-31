@@ -253,6 +253,8 @@ fn hidden_articles_stay_and_hidden_controls_go() {
     for names in ["", "class='subscriber-only terrorism'"] {
         check(&format!("Now<div hidden {names}>{article}</div>"), &format!("Now\n\n{article}"));
     }
+    check(&format!("<p>Now <span hidden>{article}</span>"), &format!("Now {article}"));
+    check(&format!("<h2>Now <span hidden>{article}</span></h2>"), "## Now");
     check("Now<div style='display: none'>Copied!</div><div inert>Close</div>", "Now");
     check(
         &format!("<div hidden>{article}</div><h1>Title</h1><div hidden>{article}</div>"),

@@ -172,7 +172,8 @@ impl Outline {
                 Kind::Link(_) | Kind::LinkedBlocks(_) => link_end = link_end.max(node.subtree_end),
                 _ => {}
             }
-            if !node.kind.is_inline() {
+            // What is hidden counts by itself, even in the middle of a sentence.
+            if !node.kind.is_inline() || node.hidden {
                 blocks.push(at);
             }
         }
@@ -187,14 +188,17 @@ impl Outline {
         let mut at = 0;
         let is_title = |at: &usize| matches!(self.nodes[*at].kind, Kind::Heading(1)) && self.characters(*at) > 0;
         let title = (0..self.nodes.len()).find(is_title).unwrap_or(0);
+        let mut heading_end = 0;
         while at < self.nodes.len() {
             let node = &self.nodes[at];
-            if node.hidden
-                && (node.subtree_end <= title || self.running_characters(at) == 0 && !self.has_table_or_code(at))
-            {
+            let is_scrap = || self.running_characters(at) == 0 && !self.has_table_or_code(at);
+            if node.hidden && (node.subtree_end <= title || at < heading_end || is_scrap()) {
                 dropped[at..node.subtree_end].fill(1);
                 at = node.subtree_end;
             } else {
+                if matches!(node.kind, Kind::Heading(_)) {
+                    heading_end = node.subtree_end;
+                }
                 at += 1;
             }
         }
