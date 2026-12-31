@@ -154,6 +154,7 @@ impl<'a> Reader<'a> {
             "select" => return self.select(node, element),
             "img" => return self.picture(element),
             "iframe" | "frame" | "embed" | "object" | "video" | "audio" => return self.player(name, node, element),
+            "include-fragment" => self.files_of_release(element),
             _ => {}
         }
         let link = (treated_as == "a").then(|| attribute("href").map_or(Target::Unopenable, |href| self.target(&href)));
@@ -419,6 +420,15 @@ impl<'a> Reader<'a> {
             self.open_with(Kind::Block, Kind::FinishedMarkdown(inline::link(&title, &address)));
         } else if name == "object" {
             self.push_children(node);
+        }
+    }
+
+    /// A page of releases on GitHub has the first ten files of a release or none, and the address of the whole list.
+    fn files_of_release(&mut self, element: &Element) {
+        let address = attribute(element, "src").or_else(|| attribute(element, "data-deferred-src"));
+        let address = address.filter(|address| address.contains("/releases/expanded_assets/"));
+        if let Some(address) = address.and_then(|address| self.address(&address)) {
+            self.open_with(Kind::Block, Kind::FinishedMarkdown(inline::link(&address, &address)));
         }
     }
 

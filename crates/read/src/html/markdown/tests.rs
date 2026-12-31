@@ -108,6 +108,8 @@ fn links_are_complete() {
         "![A cat](https://example.org/dir/a.png)![dot]",
     );
     check("<iframe src=//v.example/1 title=Talk></iframe>", "[Talk](https://v.example/1)");
+    let files = "https://example.org/releases/expanded_assets/v1";
+    check(&format!("<include-fragment src={files}>Loading</include-fragment>"), &format!("<{files}>\nLoading"));
     check("<video><source src=/v.mp4></video>", "<https://example.org/v.mp4>");
 }
 
