@@ -85,25 +85,25 @@ impl Visitor {
     pub async fn visit(&self, copy: CopyId, url: &Url, until: Instant) -> Result<Arc<Saved>, Reply> {
         let exports = exports::exports(url);
         let attempt = match self.first_export(&exports, until).await {
-            Some(content) => content,
+            Some(content) => content?,
             None => {
                 let page = self.reach(url, until).await?;
                 // Short links lead to other ones, and one to a file on GitHub can look like one to a folder.
                 let others = exports::exports(&page.final_url);
                 let content = if others == exports { None } else { self.first_export(&others, until).await };
-                content.unwrap_or(page)
+                content.unwrap_or(Ok(page))?
             }
         };
         self.save(copy, attempt, until).await
     }
 
-    async fn first_export(&self, exports: &[Export], until: Instant) -> Option<Attempt> {
+    async fn first_export(&self, exports: &[Export], until: Instant) -> Option<Result<Attempt, Reply>> {
         for Export { address, start, note, page_helps } in exports {
-            let mut attempt = self.reach(address, until).await.ok()?;
-            let is_readable = matches!(attempt.finding, Finding::Readable { .. });
-            let content = attempt.arrived.as_mut().filter(|arrived| {
+            let mut attempt = self.reach(address, until).await;
+            let readable = attempt.as_mut().ok().filter(|it| matches!(it.finding, Finding::Readable { .. }));
+            let content = readable.and_then(|it| it.arrived.as_mut()).filter(|arrived| {
                 let response = &arrived.document.response;
-                is_readable && response.status == 200 && response.body.starts_with(start.as_bytes())
+                response.status == 200 && response.body.starts_with(start.as_bytes())
             });
             if let Some(Arrived { reading, .. }) = content {
                 reading.notes.extend(note.map(str::to_owned));
