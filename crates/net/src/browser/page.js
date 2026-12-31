@@ -180,26 +180,19 @@
     return { changes, waits };
   };
 
+  const shadow = host => host.shadowRoot || shadows.get(host);
+  const roots = root => [root, ...[...root.querySelectorAll("*")].map(shadow).filter(Boolean).flatMap(roots)];
   const inert = document.implementation.createHTMLDocument("");
   const escape = text => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const read = () => {
-    const shadow = host => host.shadowRoot || shadows.get(host);
     const writtenByHand = new Set();
     const mark = node => {
       for (; node && !writtenByHand.has(node); node = node.parentNode || node.host) writtenByHand.add(node);
     };
-    const search = root => {
-      for (const element of root.querySelectorAll("*")) {
-        if (element.localName === "noscript") mark(element);
-        const inside = shadow(element);
-        if (inside) {
-          mark(element);
-          for (const slot of inside.querySelectorAll("slot")) mark(slot);
-          search(inside);
-        }
-      }
-    };
-    search(document);
+    for (const root of roots(document)) {
+      if (root.host) mark(root.host);
+      root.querySelectorAll(root.host ? "noscript, slot" : "noscript").forEach(mark);
+    }
     const write = node => {
       if (node.nodeType === Node.TEXT_NODE) return escape(node.data);
       if (node.nodeType !== Node.ELEMENT_NODE) return "";
@@ -217,7 +210,19 @@
     const root = document.documentElement;
     return { html: root ? "<!DOCTYPE html>" + write(root) : "", address: location.href };
   };
-  Object.defineProperty(window, unguessableGlobal, { value: { look, read } });
+
+  // Where to press to accept what a page asks for before it shows anything, such as cookies or terms. A link with such a
+  // name can lead to the terms.
+  const accept = () => {
+    const kinds = "button, [role=button], input[type=button], input[type=submit]";
+    const names = /\b(accept|agree|allow|akzept|zustimm|akkoord|d.accord|accett|acept|aceit|akcept|souhlas)/i;
+    const buttons = roots(document).flatMap(root => [...root.querySelectorAll(kinds)]);
+    const button = buttons.find(({ value, textContent }) => names.test(value || textContent));
+    if (!button) return null;
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  };
+  Object.defineProperty(window, unguessableGlobal, { value: { look, read, accept } });
 
   const tell = (object, key, value) => {
     const { get, ...rest } = Object.getOwnPropertyDescriptor(object, key);

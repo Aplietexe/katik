@@ -12,7 +12,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{Stream, StreamExt, stream::FuturesUnordered};
 use katik_core::{
-    judge::{End, Refusal, Scripts},
+    judge::{End, Finding, Refusal, Scripts},
     route::Identity,
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     hash::{BuildHasher, Hasher, RandomState},
-    mem::take,
+    mem::{replace, take},
     ops::ControlFlow,
     pin::Pin,
     sync::{
@@ -42,7 +42,7 @@ pub struct Visit<'a, F> {
     pub who: Identity,
     pub cookies: &'a mut Cookies,
     pub until: Instant,
-    pub enough: F,
+    pub judge: F,
 }
 
 type Answer<'a> = Pin<Box<dyn Future<Output = (Paused, Url, Result<Response, NoResponse>)> + Send + 'a>>;
@@ -51,6 +51,7 @@ type Answer<'a> = Pin<Box<dyn Future<Output = (Paused, Url, Result<Response, NoR
 enum Question {
     Look,
     Read(Look),
+    Accept,
     Cookies,
 }
 
@@ -58,6 +59,12 @@ enum Question {
 struct Shown {
     html: String,
     address: Url,
+}
+
+#[derive(Deserialize)]
+struct Place {
+    x: f64,
+    y: f64,
 }
 
 struct Page<'a, F> {
@@ -69,6 +76,9 @@ struct Page<'a, F> {
     rendered: Rendered,
     arrived_at: Instant,
     reading: Reading,
+    is_readable: bool,
+    /// Did Katik already look for a button that accepts cookies or terms?
+    accepted: bool,
     answers: FuturesUnordered<Answer<'a>>,
     /// Has more of an answer arrived since the last look?
     data_goes_on: Arc<AtomicBool>,
@@ -81,7 +91,7 @@ struct Page<'a, F> {
     look_at: Option<Instant>,
 }
 
-pub async fn run<F: FnMut(&Rendered) -> bool>(
+pub async fn run<F: FnMut(&Rendered) -> Finding>(
     mut commands: Commands,
     mut said: impl Stream<Item = tungstenite::Result<Message>> + Unpin,
     document: Document,
@@ -107,6 +117,8 @@ pub async fn run<F: FnMut(&Rendered) -> bool>(
         rendered: Rendered { document, html: String::new(), scripts: Scripts::default(), is_late: false },
         arrived_at: now,
         reading: Reading::default(),
+        is_readable: false,
+        accepted: false,
         answers: FuturesUnordered::new(),
         data_goes_on: Arc::default(),
         leaving_by: None,
@@ -170,7 +182,7 @@ async fn open<F>(
     }
 }
 
-impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
+impl<'a, F: FnMut(&Rendered) -> Finding> Page<'a, F> {
     fn wants(&mut self, paused: Paused) {
         let mut starts_worker = || paused.frame_id != self.frame && self.workers.insert(paused.frame_id.clone());
         let purpose = match paused.resource {
@@ -265,6 +277,10 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
         self.asked = Some((self.commands.send("Runtime.evaluate", parameters), question));
     }
 
+    fn ask_for_cookies(&mut self) {
+        self.asked = Some((self.commands.send("Network.getAllCookies", json!({})), Question::Cookies));
+    }
+
     fn hears(&mut self, id: CommandId, value: Option<Value>) -> ControlFlow<()> {
         let Some((_, question)) = self.asked.take_if(|(asked, _)| *asked == id) else {
             return ControlFlow::Continue(());
@@ -277,10 +293,25 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
                 if shown.address.origin() == self.rendered.document.final_url.origin() {
                     self.rendered.document.final_url = shown.address;
                 }
-                let good = (self.visit.enough)(&self.rendered);
+                let finding = (self.visit.judge)(&self.rendered);
+                self.is_readable = matches!(finding, Finding::Readable { .. });
+                let good = !finding.can_scripts_help();
                 self.reading.read(&look, self.rendered.html.len(), good, self.arrived_at.elapsed());
                 look
             }),
+            Question::Accept => {
+                if let Some(Place { x, y }) = evaluated(value) {
+                    // Some pages ignore what a script presses.
+                    for event in ["mousePressed", "mouseReleased"] {
+                        let press = json!({ "type": event, "x": x, "y": y, "button": "left", "clickCount": 1 });
+                        self.commands.send("Input.dispatchMouseEvent", press);
+                    }
+                    self.look_at = Some(Instant::now());
+                } else {
+                    self.ask_for_cookies();
+                }
+                return ControlFlow::Continue(());
+            }
             Question::Cookies => {
                 if let Some(cookies) = value.and_then(|mut answer| Cookies::from_browser(answer["cookies"].take())) {
                     *self.visit.cookies = cookies;
@@ -300,9 +331,10 @@ impl<'a, F: FnMut(&Rendered) -> bool> Page<'a, F> {
         }
         match self.reading.next(&look, loading, now, self.visit.until - self.arrived_at) {
             Next::Read => self.evaluate("read()", Question::Read(look)),
-            Next::End => {
-                self.asked = Some((self.commands.send("Network.getAllCookies", json!({})), Question::Cookies));
+            Next::End if !self.is_readable && !replace(&mut self.accepted, true) => {
+                self.evaluate("accept()", Question::Accept);
             }
+            Next::End => self.ask_for_cookies(),
             Next::Wait(time) => self.look_at = Some(Instant::now() + time),
         }
         ControlFlow::Continue(())

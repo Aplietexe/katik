@@ -13,7 +13,10 @@ use crate::{
 };
 use channel::Commands;
 use futures_util::{SinkExt, StreamExt};
-use katik_core::{judge::Scripts, route::Identity};
+use katik_core::{
+    judge::{Finding, Scripts},
+    route::Identity,
+};
 use page::Visit;
 use serde_json::{Value, json};
 use std::{
@@ -44,7 +47,7 @@ pub struct Rendered {
     /// The page after its scripts ran, with the text of its shadow trees. Means nothing if `document` isn't HTML.
     pub html: String,
     pub scripts: Scripts,
-    /// Time ran out before `enough` accepted the page.
+    /// Time ran out while scripts could still bring more.
     pub is_late: bool,
 }
 
@@ -54,8 +57,9 @@ impl Browser {
         Self { program, directory, turns: Semaphore::new(PAGES_AT_ONCE), started: AtomicU64::new(0) }
     }
 
-    /// Runs the scripts of a document that `who` fetched. Ends once `enough` accepts the page, the page has nothing
-    /// left to do or time runs out. The cookies end up as the browser left them.
+    /// Runs the scripts of a document that `who` fetched. Ends once `judge` says that they can't bring more, the page has
+    /// nothing left to do or time runs out. If a page isn't readable by then and has a button that accepts cookies or
+    /// terms, it's pressed once. The cookies end up as the browser left them.
     pub async fn render(
         &self,
         http: &Http,
@@ -63,7 +67,7 @@ impl Browser {
         document: Document,
         cookies: &mut Cookies,
         until: Instant,
-        enough: impl FnMut(&Rendered) -> bool + Send,
+        judge: impl FnMut(&Rendered) -> Finding + Send,
     ) -> Result<Rendered, NoDocument> {
         let final_url = document.final_url.clone();
         let failed = |why| Err(NoDocument { final_url, why });
@@ -86,7 +90,7 @@ impl Browser {
             }
             None::<Infallible>
         };
-        let visit = Visit { http, who, cookies, until, enough };
+        let visit = Visit { http, who, cookies, until, judge };
         tokio::select! {
             rendered = page::run(Commands::new(queue), said, document, visit) => rendered,
             Some(never) = send => match never {},

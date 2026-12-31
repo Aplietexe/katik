@@ -143,6 +143,29 @@ def test_a_block_that_replaces_the_page(web: Web, katik: Katik) -> None:
     assert raw.notes == ["Scripts may have changed this page in the browser."]
 
 
+GATE = """const root = document.getElementById("app").attachShadow({ mode: "closed" });
+root.innerHTML = `<div role="dialog"><h1>Your privacy</h1><p>We and our partners store cookies on your device.</p>
+<button>Settings</button> <button>Accept all</button></div>`;
+root.querySelectorAll("button")[1].onclick = ({ isTrusted }) => {
+  if (isTrusted) location.replace("https://news.example.org/accept?to=/story");
+};"""
+
+
+def test_a_page_behind_a_question_about_cookies(web: Web, katik: Katik) -> None:
+    def story(request: Request) -> Answer:
+        if "consent=yes" in request.headers.get("cookie", ""):
+            return answer(article("Mill", "The mill opened in 1894."))
+        return redirect("https://consent.example.org/ask?back=https://news.example.org/story")
+
+    web["https://news.example.org/story"] = story
+    web["https://news.example.org/accept"] = redirect("/story", set_cookie="consent=yes")
+    web["https://consent.example.org/ask"] = answer(SHELL)
+    web["https://consent.example.org/app.js"] = answer(GATE, kind=kind("text/javascript"))
+    page = katik.open("https://news.example.org/story")
+    assert "The mill opened in 1894." in page.text
+    assert page.url == "https://news.example.org/story"
+
+
 PASS = "techaro.lol-anubis-auth"
 CHECK = """<!doctype html><html lang="en"><head><title>Making sure you're not a bot!</title>
 <meta name="robots" content="noindex,nofollow">

@@ -206,9 +206,9 @@ impl Visitor {
             }),
             Some(Arrived { document, .. }) => {
                 let look = |page: &Rendered| read(&page.document, Some(page));
-                let enough = |page: &Rendered| !look(page).0.can_scripts_help();
+                let judge = |page: &Rendered| look(page).0;
                 let (who, document) = (method.identity, document.clone());
-                self.browser.render(&self.http, who, document, cookies, until, enough).await.map(|page| {
+                self.browser.render(&self.http, who, document, cookies, until, judge).await.map(|page| {
                     // Since the last look, time may have run out, or the site may have refused the page its data.
                     let (finding, reading) = look(&page);
                     (finding, Arrived { document: page.document, reading, rendered: Some(page.html) })
