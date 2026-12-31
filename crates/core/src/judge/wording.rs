@@ -69,7 +69,10 @@ const NOTICES: [Wording; 7] = [
         reason: Reason::Empty,
         finding: "The page needs 3D graphics.",
         is_check: false,
-        phrases: &["cannot|cant|couldnt|enable|needs|not|requires|supports .. webgl|webgl2"],
+        phrases: &[
+            "cannot|cant|couldnt|doesnt|enable|needs|not|requires .. webgl|webgl2",
+            "browser that|which supports webgl|webgl2",
+        ],
     },
 ];
 

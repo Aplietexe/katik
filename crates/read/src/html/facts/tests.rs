@@ -256,13 +256,13 @@ fn pages_that_hold_nothing_yet() {
     Visit { browser: Some(&RENDERED), html: moved, ..VISIT }.check("Empty, scripts");
     check("", "Empty, other identity");
 
-    let game = "<title>Marrow Island</title><p>This game needs 3D graphics. Your browser couldn't start WebGL.</p>";
+    let game = "<title>Marrow Island</title><p>Your browser doesn't support WebGL, which draws this game.</p>";
     Visit { browser: Some(&RENDERED), html: game, ..VISIT }.check("Empty");
 }
 
 #[test]
 fn a_page_can_be_about_anything() {
-    let museum = "<title>Ferry Museum</title><h1>Welcome aboard</h1><p>The museum is open from Tuesday to Sunday.</p>";
+    let museum = "<title>Ferry Museum</title><h1>Welcome aboard</h1><p>Our map supports WebGL.</p>";
     let sale = "<title>ferry.example</title><p>The domain ferry.example is for sale. Buy this domain.</p>";
     for (address, html) in [(LOG, museum), (HOME, museum), (LOG, sale), (HOME, sale)] {
         Visit { address, html, ..VISIT }.check("readable");
