@@ -113,6 +113,7 @@ pub(super) const NOTICES: [Wording; 12] = [
             "domain .. expir*|sale|parked",
             "domain name is registered",
             "site|website|page .. under|en construction",
+            "please wait .. load*",
             "домена .. истек",
             "no forwarding set for",
         ],
