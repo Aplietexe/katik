@@ -273,12 +273,12 @@ fn menus_go_to_the_end() {
     let closed = "<ul class=dropdown-menu role=menu><li>Print</ul>";
     moves(&format!("{closed}Text"), "Text\n\n---\n- Print");
     moves(&format!("<p>{remark}</p>{closed}Text"), &format!("{remark}\n- Print\n\nText").replace(" \n", "\n"));
-    let menu = format!("<div>Menu<ul>{languages}</ul></div>");
-    moves(&format!("{menu}{article}"), &format!("# Title\nText\n\n---\n\nMenu\n{list}"));
-    moves(&format!("{menu}Text"), &format!("Menu\n{list}\nText"));
+    let menu = format!("<div>Language: en<ul>{languages}</ul></div>");
+    moves(&format!("{menu}{article}"), &format!("# Title\nText\n\n---\n\nLanguage: en\n{list}"));
+    moves(&format!("{menu}Text"), &format!("Language: en\n{list}\nText"));
     let boxes = menu.replace(">fr<", "><div>fr</div><");
     let topics = "<nav><h1>Topics</h1></nav>";
-    moves(&format!("{topics}{boxes}{article}"), &format!("# Title\nText\n\n---\n\n# Topics\nMenu\n{list}"));
+    moves(&format!("{topics}{boxes}{article}"), &format!("# Title\nText\n\n---\n\n# Topics\nLanguage: en\n{list}"));
 }
 
 #[test]

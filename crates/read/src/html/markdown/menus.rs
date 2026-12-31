@@ -2,6 +2,8 @@ use super::outline::{Kind, Outline, Region};
 use super::table;
 
 const MIN_MENU_LINKS: usize = 10;
+/// Django's documentation has `Language: en` and `Documentation version: 6.1` between its short links.
+const FEW_CHARACTERS: usize = 40;
 
 pub fn find(outline: &Outline) -> Vec<usize> {
     let mut menus = Vec::new();
@@ -71,5 +73,6 @@ fn is_menu(outline: &Outline, node: usize) -> bool {
         .outermost(node, |kind| matches!(kind, Kind::Link(_) | Kind::LinkedBlocks(_) | Kind::LinkedPicture(_)))
         .collect();
     let linked: usize = links.iter().map(|link| outline.characters(*link)).sum();
-    links.len() >= MIN_MENU_LINKS && 5 * linked >= 4 * outline.characters(node)
+    let between = outline.characters(node) - linked;
+    links.len() >= MIN_MENU_LINKS && (between <= FEW_CHARACTERS || 4 * between <= linked)
 }
