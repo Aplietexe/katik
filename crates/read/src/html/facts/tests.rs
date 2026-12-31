@@ -93,6 +93,12 @@ fn article(paragraphs: usize) -> String {
     format!("<title>Winter crossings, 1936</title><h1>Winter crossings</h1>{text}")
 }
 
+/// The whole article as sites give it to search engines.
+fn article_in_data() -> String {
+    let text = PARAGRAPHS.concat().repeat(2);
+    format!(r#"<script type="application/ld+json">{{"@type": "NewsArticle", "articleBody": "{text}"}}</script>"#)
+}
+
 /// How sites tell search engines that readers pay for an article, or for the part that a selector names.
 const PAID: &str =
     r#"<script type="application/ld+json">{"@type": "NewsArticle", "isAccessibleForFree": false}</script>"#;
@@ -409,6 +415,8 @@ fn a_short_page_gets_a_second_look_with_scripts() {
     }
     let short = format!("{}<script src=/main.js></script>", article(3));
     check(&short, "readable, scripts");
+    check(&format!("{short}<div hidden>{}</div>", article(8)), "readable, scripts");
+    check(&format!("{short}{}", article_in_data()), "readable");
     Visit { browser: Some(&RENDERED), html: &short, ..VISIT }.check("readable");
     Visit { status: 404, html: &short, ..VISIT }.check("readable");
     check(&format!("{}<script src=/main.js></script>", article(8)), "readable");
@@ -628,7 +636,7 @@ fn pages_that_only_look_like_failures() {
     );
     let dialog = "<div role=dialog><p>Before you continue, choose how we may use your data.</p></div>";
     let quote = "<script>const link = 'https://news.example/?__cf_chl_tk=qEqjAsdQ4wLl'</script>";
-    check(&format!("{dialog}<div aria-hidden=true>{}</div>{quote}", article(8)), "readable");
+    check(&format!("{dialog}<div aria-hidden=true>{}</div>{quote}", article(8)), "readable, scripts");
     let behind = "Eleven crossings in the winter of 1936, with their captains and the state of the ice.";
     for behind in [
         format!("<div aria-hidden=true><main>{behind}</main></div>"),
@@ -646,10 +654,7 @@ fn pages_that_only_look_like_failures() {
 #[test]
 fn articles_sent_in_full_behind_a_payment_notice() {
     let [preview, all] = [article(1), article(14)];
-    let data = format!(
-        r#"<script type="application/ld+json">{{"@type": "NewsArticle", "articleBody": "{}"}}</script>"#,
-        PARAGRAPHS.concat().repeat(2)
-    );
+    let data = article_in_data();
     for html in [
         format!("{PAID_WORDS}{all}"),
         format!("{PAID_WORDS}{preview}{OFFER}{all}"),

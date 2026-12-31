@@ -72,6 +72,13 @@ impl Page {
     fn is_doubtful(&self) -> bool {
         self.unlinked_letters + self.letters_not_shown() < MAX_DOUBTFUL_LETTERS
     }
+
+    /// Text that the page hides doesn't tell whether scripts bring more, as the comments of an issue on GitLab.
+    fn scripts_could_add(&self) -> bool {
+        self.can_still_change()
+            && !self.lists_links()
+            && self.unlinked_letters + self.article_data_letters < MAX_DOUBTFUL_LETTERS
+    }
 }
 
 /// A shorter line is a caption, a label or the entry of a menu.
@@ -214,11 +221,7 @@ pub fn judge(arrival: &Arrival<'_>) -> Finding {
             let is_missing = is_absent(arrival.status) || says_missing(page, arrival.requested);
             Finding::Readable {
                 paywall: is_sold(page),
-                scripts: arrival.browser.is_none()
-                    && page.can_still_change()
-                    && page.is_doubtful()
-                    && !page.lists_links()
-                    && !is_absent(arrival.status),
+                scripts: arrival.browser.is_none() && page.scripts_could_add() && !is_absent(arrival.status),
                 neighbor: address::made_up_neighbor(arrival.requested, arrival.address, &page.title)
                     .filter(|_| !is_missing),
             }
