@@ -284,7 +284,8 @@ fn is_bullet(text: &str) -> bool {
 }
 
 fn reads_as_heading_or_fence(line: &str) -> bool {
-    line.starts_with('#') && line.trim_start_matches('#').starts_with(' ') || line.starts_with("```")
+    let is_heading = line.starts_with('#') && line.trim_start_matches('#').starts_with(' ');
+    is_heading || line.starts_with("```") || line.starts_with("~~~")
 }
 
 fn short_row(outline: &Outline, row: usize) -> Option<String> {
