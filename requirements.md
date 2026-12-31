@@ -119,7 +119,7 @@ A refresh reports the new visit's result. It never extends the earlier copy's wi
 
 Pass exactly one of `patterns` and `question`. Both use the `auto` text and ignore line and page suffixes. If there's no searchable text, explain why.
 
-Katik matches `patterns` locally across the whole source, including all PDF pages or the full search with titles, URLs and omitted excerpts. Matching ignores case, line breaks, variations in quotes and dashes, and Markdown emphasis. A phrase can run through a link, as if its URL weren't there. Marks in the pattern itself count, such as the brackets in `a[0]`. If the pattern is nowhere in the source, say how often its words are there without the marks and show the first place. In source files every mark counts. Show matches in context and give the total for each pattern in each source, including zero.
+Katik matches `patterns` locally across the whole source, including all PDF pages or the full search with titles, URLs and omitted excerpts. Matching ignores case, line breaks, variations in quotes and dashes, and Markdown emphasis. A phrase can run through a link, as if its URL weren't there. Marks in the pattern itself count, such as the brackets in `a[0]`. If the pattern is nowhere in the source, say how often its words are there without the marks and show the first place. In source files and code every mark counts. Show matches in context and give the total for each pattern in each source, including zero.
 
 For `question`, send the question and source text to OpenAI. Quote the `auto` text at the valid line numbers the model selects. Report how many lines the model selected out of the source's total and which parts didn't fit in the model's input.
 

@@ -4,14 +4,17 @@
 //! A pattern is plain text, while a listing is Markdown unless it's a source file. So the listing is also folded without
 //! its Markdown. The address of a link moves behind the text then, so that a phrase can span a link and the address can
 //! still be found. Marks such as `*` can be emphasis or a part of a name, which makes it two more ways to fold a listing.
-//! A pattern loses its own marks only if it's in none of them.
+//! Both leave the code in it as written. Only if a pattern is in none of the three do both sides lose all their marks.
 
 use crate::{
     listing::{Line, Listing},
     rows::{Rows, row_bytes},
 };
 use memchr::memmem::{self, Finder};
-use std::{collections::HashSet, ops::RangeInclusive, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::LazyLock,
+};
 
 /// The rows where a pattern matches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,31 +24,31 @@ pub struct Match {
 }
 
 /// How much folding drops. Each way includes the ones before it.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Way {
     #[default]
     AsWritten,
-    /// Without links, escapes, backticks, the `>` of quotes, and the `<br>` in tables.
+    /// Without links, escapes, the `>` of quotes, the `<br>` in tables, and the backticks around code.
     WithoutLinks,
     /// Without emphasis.
+    WithoutEmphasis,
+    /// Without the same marks in code.
     WithoutMarks,
 }
 
-const WAYS: [Way; 3] = [Way::AsWritten, Way::WithoutLinks, Way::WithoutMarks];
-
-/// Everything that folding can drop. A pattern without it is in the last way whenever it's in another.
+/// Everything that folding can drop. A pattern without it is in the text without emphasis whenever it's in the others.
 const MARKDOWN: [char; 12] = ['\\', '[', ']', '(', ')', '!', '<', '>', '*', '_', '`', '~'];
 
 #[derive(Debug)]
 pub struct Matches {
-    /// The listing, folded in each of the `WAYS` that a pattern needs.
-    texts: [Option<Folded>; WAYS.len()],
+    /// The listing, folded in each way that a pattern needs.
+    texts: BTreeMap<Way, Folded>,
     patterns: Vec<Pattern>,
 }
 
 #[derive(Debug)]
 struct Pattern {
-    text: usize,
+    way: Way,
     folded: String,
     count: Count,
 }
@@ -61,25 +64,28 @@ pub struct Count {
 impl Matches {
     pub fn new(listing: &Listing, patterns: &[String]) -> Self {
         let rows = Rows::new(listing);
-        let last = if listing.is_code() { 0 } else { WAYS.len() - 1 };
-        let mut texts: [Option<Folded>; WAYS.len()] = Default::default();
-        let mut most = |folded: &str, ways: RangeInclusive<usize>| {
-            let counted = ways.map(|way| {
-                let text = texts[way].get_or_insert_with(|| Folded::listing(listing, &rows, WAYS[way]));
-                (way, text.count(folded))
+        let mut texts = BTreeMap::new();
+        let mut most = |folded: &str, ways: &[Way]| {
+            let counted = ways.iter().map(|way| {
+                let text = texts.entry(*way).or_insert_with(|| Folded::listing(listing, &rows, *way));
+                (*way, text.count(folded))
             });
             counted.max_by_key(|(_, matches)| *matches).unwrap_or_default()
         };
         let find = |pattern: &String| {
-            let as_written = fold_pattern(pattern, Way::AsWritten);
-            let first = if pattern.contains(MARKDOWN) { 0 } else { last };
-            let (text, matches) = most(&as_written, first..=last);
-            if matches > 0 || first == last || !pattern.contains(char::is_alphanumeric) {
-                return Pattern { text, folded: as_written, count: Count { matches, without_marks: false } };
+            let as_written = with_outer_blanks(pattern, &fold(pattern, Way::AsWritten));
+            let ways: &[Way] = match pattern.contains(MARKDOWN) {
+                _ if listing.is_code() => &[Way::AsWritten],
+                true => &[Way::AsWritten, Way::WithoutLinks, Way::WithoutEmphasis],
+                false => &[Way::WithoutEmphasis],
+            };
+            let (way, matches) = most(&as_written, ways);
+            if matches > 0 || ways.len() == 1 || !pattern.contains(char::is_alphanumeric) {
+                return Pattern { way, folded: as_written, count: Count { matches, without_marks: false } };
             }
-            let folded = fold_pattern(pattern, Way::WithoutMarks);
-            let (text, matches) = most(&folded, last..=last);
-            Pattern { text, folded, count: Count { matches, without_marks: matches > 0 } }
+            let folded = with_outer_blanks(pattern, &essence(pattern));
+            let (way, matches) = most(&folded, &[Way::WithoutMarks]);
+            Pattern { way, folded, count: Count { matches, without_marks: matches > 0 } }
         };
         let patterns = patterns.iter().map(find).collect();
         Self { texts, patterns }
@@ -92,8 +98,8 @@ impl Matches {
     /// The matches of each pattern in order. Those in addresses of links come last. For words without their marks, one
     /// is enough. Half the sentences of a page can hold the "or" of `__or__`.
     pub fn by_pattern(&self) -> Vec<impl Iterator<Item = Match> + Clone> {
-        let patterns = self.patterns.iter().map(|Pattern { text, folded, count }| {
-            let matches = self.texts[*text].as_ref().map(|text| text.matches(folded));
+        let patterns = self.patterns.iter().map(|Pattern { way, folded, count }| {
+            let matches = self.texts.get(way).map(|text| text.matches(folded));
             matches.into_iter().flatten().take(if count.without_marks { 1 } else { count.matches })
         });
         patterns.collect()
@@ -105,15 +111,15 @@ pub fn essence(text: &str) -> String {
     fold(text, Way::WithoutMarks)
 }
 
-fn fold_pattern(text: &str, way: Way) -> String {
-    let folded = fold(text, way);
+/// A folded pattern with the blanks around it that count.
+fn with_outer_blanks(pattern: &str, folded: &str) -> String {
     let blank_that_counts = |outside: Option<char>, inside: Option<char>| {
         let ends_a_word = outside.is_some_and(char::is_whitespace) && inside.is_some_and(|c| !is_unspaced(c));
         if ends_a_word { " " } else { "" }
     };
-    let before = blank_that_counts(text.chars().next(), folded.chars().next());
-    let after = blank_that_counts(text.chars().next_back(), folded.chars().next_back());
-    [before, &folded, after].concat()
+    let before = blank_that_counts(pattern.chars().next(), folded.chars().next());
+    let after = blank_that_counts(pattern.chars().next_back(), folded.chars().next_back());
+    [before, folded, after].concat()
 }
 
 fn fold(text: &str, way: Way) -> String {
@@ -147,8 +153,10 @@ impl Folded {
         let blank_at_edges = ' ';
         folder.folded.text_then_addresses.push(blank_at_edges);
         for number in 1..=listing.total() {
-            if let Some(Line::Site(line)) = listing.line(number) {
-                folder.line(line, *rows.of_line(number).start());
+            match listing.line(number) {
+                Some(Line::Site(line)) => folder.line(line, *rows.of_line(number).start()),
+                // No code goes on from one search result to the next.
+                Some(Line::Katik(_)) | None => folder.sample = None,
             }
         }
         folder.folded.text_then_addresses.push(blank_at_edges);
@@ -213,13 +221,35 @@ static SINGLE_CASELESS: LazyLock<Vec<Option<char>>> = LazyLock::new(|| {
 });
 
 #[derive(Default)]
-struct Folder {
+struct Folder<'a> {
     way: Way,
+    sample: Option<Sample<'a>>,
     folded: Folded,
     blank_due: bool,
     last_is_unspaced: bool,
     addresses: String,
     address_origins: Vec<AddressOrigin>,
+}
+
+/// Lines of code between two fences.
+#[derive(Clone, Copy)]
+struct Sample<'a> {
+    fence: &'a str,
+    /// The number of quotes around it. Each puts a `>` before every line.
+    quotes: usize,
+}
+
+impl<'a> Sample<'a> {
+    fn starting(line: &'a str) -> Option<Self> {
+        let is_before_fence =
+            |c: char| matches!(c, ' ' | '\t' | '>' | '-' | '*' | '+' | '.' | ')') || c.is_ascii_digit();
+        let fence_and_language = line.trim_start_matches(is_before_fence);
+        let language = fence_and_language.trim_start_matches('`');
+        let before = &line[..line.len() - fence_and_language.len()];
+        let fence = &fence_and_language[..fence_and_language.len() - language.len()];
+        let is_fence = fence.len() >= 3 && !language.contains('`');
+        is_fence.then(|| Self { fence, quotes: before.matches('>').count() })
+    }
 }
 
 struct AddressOrigin {
@@ -228,17 +258,14 @@ struct AddressOrigin {
     line_byte: usize,
 }
 
-impl Folder {
-    fn line(&mut self, line: &str, first_row: usize) {
-        let is_markdown = self.way != Way::AsWritten;
-        // A pattern can start with `>=`.
-        let is_start = self.folded.text_then_addresses.is_empty();
-        let text = if is_markdown && !is_start { line.trim_start_matches(['>', ' ']) } else { line };
-        let is_table = line.trim_end().ends_with('|');
-        let mut at = line.len() - text.len();
+impl<'a> Folder<'a> {
+    fn line(&mut self, line: &'a str, first_row: usize) {
+        let (way, mut at) = self.start(line);
+        let is_table = way != Way::AsWritten && line.trim_end().ends_with('|');
+        let link_openings = if way == Way::AsWritten { HashSet::new() } else { link_openings(line) };
         let row_bytes = row_bytes(line);
         let mut next_row_at = 0;
-        let link_openings = if is_markdown { link_openings(line) } else { HashSet::new() };
+        let mut backticks_after_code = 0..0;
         while let Some(&byte) = line.as_bytes().get(at) {
             if at >= next_row_at {
                 let rows_before = at / row_bytes;
@@ -246,18 +273,31 @@ impl Folder {
                 next_row_at = (rows_before + 1).saturating_mul(row_bytes);
             }
             let next = line.as_bytes().get(at + 1).copied().unwrap_or(b' ');
+            let way = if at < backticks_after_code.start { Way::AsWritten } else { way };
+            let is_markdown = way != Way::AsWritten;
+            let drops_emphasis = way >= Way::WithoutEmphasis;
             match byte {
-                b'\\' if is_markdown && next.is_ascii_punctuation() => {
+                b'`' if backticks_after_code.contains(&at) => at = backticks_after_code.end,
+                b'`' if is_markdown => {
+                    let (backticks, code) = code_span(&line[at..]);
+                    at += backticks;
+                    if let Some(length) = code.filter(|_| self.way != Way::WithoutMarks) {
+                        backticks_after_code = at + length..at + length + backticks;
+                    }
+                }
+                b'\\' if is_markdown && next.is_ascii_punctuation() || is_table && next == b'|' => {
                     self.push(char::from(next), false);
                     at += 2;
                 }
-                b'~' if self.way == Way::WithoutMarks && next == b'~' => at += 2,
+                b'*' if drops_emphasis => at += 1,
+                b'_' if drops_emphasis && !self.is_in_a_name(&line[at + 1..]) => at += 1,
+                b'~' if drops_emphasis && next == b'~' => at += 2,
                 b'<' if is_markdown && is_table && line[at..].starts_with("<br>") => {
                     self.blank_due = true;
                     at += 4;
                 }
-                b'!' if link_openings.contains(&(at + 1)) => at += 1,
-                b'[' if link_openings.contains(&at) => at += 1,
+                b'!' if is_markdown && link_openings.contains(&(at + 1)) => at += 1,
+                b'[' if is_markdown && link_openings.contains(&at) => at += 1,
                 b']' if is_markdown
                     && next == b'('
                     && let Some(length) = link_destination(&line[at + 2..]) =>
@@ -268,18 +308,32 @@ impl Folder {
                     self.addresses.push('\n');
                     at += length + 1;
                 }
-                _ if byte.is_ascii() => {
-                    self.ascii(byte, &line[at + 1..]);
-                    at += 1;
-                }
                 _ => {
                     let character = line[at..].chars().next().unwrap_or_default();
-                    self.character(character, "");
-                    at += character.len_utf8().max(1);
+                    self.character(character);
+                    at += character.len_utf8();
                 }
             }
         }
         self.blank_due = true;
+    }
+
+    /// How to fold the line, and where its text starts. In a code sample only the marks of the quotes around it go.
+    fn start(&mut self, line: &'a str) -> (Way, usize) {
+        let is_first = self.folded.text_then_addresses.is_empty();
+        let (way, quotes) = match self.sample {
+            _ if self.way == Way::AsWritten => (Way::AsWritten, 0),
+            Some(Sample { fence, quotes }) if line.trim_matches(['>', ' ']) != fence => (Way::AsWritten, quotes),
+            sample => {
+                let can_start = sample.is_none() && self.way != Way::WithoutMarks;
+                self.sample = if can_start { Sample::starting(line) } else { None };
+                // A pattern can start with `>=`.
+                (self.way, if is_first { 0 } else { usize::MAX })
+            }
+        };
+        let marks = line.bytes().enumerate().take_while(|(_, byte)| matches!(byte, b'>' | b' '));
+        let last = marks.filter(|(_, byte)| *byte == b'>').take(quotes).last();
+        (way, last.map_or(0, |(at, _)| at + 1))
     }
 
     fn go_on_in(&mut self, row: usize) {
@@ -291,16 +345,6 @@ impl Folder {
         }
     }
 
-    fn ascii(&mut self, byte: u8, rest: &str) {
-        match byte {
-            b'`' if self.way != Way::AsWritten => {}
-            b'*' if self.way == Way::WithoutMarks => {}
-            b'_' if self.way == Way::WithoutMarks && !self.is_in_a_name(rest) => {}
-            _ if byte.is_ascii_whitespace() => self.blank_due = true,
-            _ => self.push(char::from(byte.to_ascii_lowercase()), false),
-        }
-    }
-
     /// Is the `_` before this rest of a line between letters? It's no mark there.
     fn is_in_a_name(&self, rest: &str) -> bool {
         let is_part = |c: char| c.is_alphanumeric() || c == '_';
@@ -309,14 +353,14 @@ impl Folder {
             && rest.trim_start_matches('_').starts_with(char::is_alphanumeric)
     }
 
-    fn character(&mut self, character: char, rest: &str) {
+    fn character(&mut self, character: char) {
         match character {
-            '\0'..='\x7f' => character.encode_utf8(&mut [0]).bytes().for_each(|byte| self.ascii(byte, rest)),
+            _ if character.is_whitespace() => self.blank_due = true,
+            '\0'..='\x7f' => self.push(character.to_ascii_lowercase(), false),
             '\u{2018}'..='\u{201b}' | '\u{2032}' | '\u{b4}' | '\u{2039}' | '\u{203a}' => self.push('\'', false),
             '\u{201c}'..='\u{201f}' | '\u{2033}' | '\u{ab}' | '\u{bb}' => self.push('"', false),
             '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{fe58}' | '\u{fe63}' | '\u{ff0d}' => self.push('-', false),
             _ if is_invisible(character) => {}
-            _ if character.is_whitespace() => self.blank_due = true,
             _ if is_unspaced(character) => self.push(character, true),
             _ => match SINGLE_CASELESS.get(u32::from(character) as usize) {
                 Some(Some(caseless)) => self.push(*caseless, false),
@@ -343,11 +387,20 @@ impl Folder {
             self.last_is_unspaced = true;
             for (at, character) in address.char_indices() {
                 self.go_on_in(first_row + (line_byte + at) / row_bytes);
-                self.character(character, &address[at + character.len_utf8()..]);
+                self.character(character);
             }
         }
         self.folded
     }
+}
+
+/// The number of backticks at the start of a text, and the length of the code between them and the next ones.
+fn code_span(text: &str) -> (usize, Option<usize>) {
+    let after = text.trim_start_matches('`');
+    let backticks = &text[..text.len() - after.len()];
+    let code = after.split_once(backticks).map(|(code, _)| code);
+    // In "`this' or `that'" they're quotes.
+    (backticks.len(), code.filter(|code| code.trim() == *code).map(str::len))
 }
 
 fn link_openings(line: &str) -> HashSet<usize> {
@@ -405,7 +458,7 @@ mod tests {
         let page = "# The **R**iver\n\
             See the [river survey](https://example.org/Survey_(2026) \"Title\") for\n\
             > details. It\u{2019}s 10\u{2013}12\u{a0}km,\n\
-            > up to `1\\_000` m\\*. Caf\u{e9} STRASSE \u{130}stanbul.\n\
+            > up to `1_000` m\\*. Caf\u{e9} STRASSE \u{130}stanbul.\n\
             **\u{6c34}**\u{4f4d}\u{306f}\n\u{9ad8}\u{3044} example.org/survey";
         for (pattern, expected) in [
             ("the river see the", (1, 2)),
@@ -464,6 +517,27 @@ mod tests {
         assert_eq!(lines(parser, "\\"), [(2, 2), (2, 2)]);
         assert_eq!(lines(parser, "\\."), []);
         assert_eq!(lines(parser, "set\\[a\\]\\.b"), [(3, 3)], "escapes that only a regular expression needs");
+    }
+
+    #[test]
+    fn every_mark_in_code_counts() {
+        let page = "**x2** and `x**2`, `f_ x` or `a|b`\n| `a\\|c` | ``a`d`` |\n- > ```python\n  > [x**2 for x in y]\n\
+                    \u{20} > >>> (x*2)[0](a.b)\n  > ```\n**x2**, `quotes' and *old* `ones'";
+        for (pattern, expected) in [
+            ("x2", vec![(1, 1), (7, 7)]),
+            ("**x2**", vec![(1, 1), (7, 7)]),
+            ("x**2", vec![(1, 1), (4, 4)]),
+            ("f x", vec![]),
+            ("a|b", vec![(1, 1)]),
+            ("a|c | a`d", vec![(2, 2)]),
+            ("for x in y] >>> (x*2)[0](a.b)", vec![(4, 5)]),
+            ("x*2 [0]", vec![]),
+            ("quotes' and old `ones'", vec![(7, 7)]),
+        ] {
+            assert_eq!(lines(page, pattern), expected, "{pattern}");
+        }
+        let near = Matches::new(&Listing::site(&Remote::new(page)), &["[x*2 for".into()]);
+        assert_eq!(near.counts().next(), Some(Count { matches: 1, without_marks: true }));
     }
 
     #[test]

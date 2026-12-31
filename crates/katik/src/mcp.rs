@@ -289,7 +289,7 @@ fn tools() -> Vec<Tool> {
              Example: {\"sources\": [\"p4-k7qm\"], \"patterns\": [\"rate limit\", \"retry-after\"]}",
             json!({
                 "sources": sources("One to four URLs or references. URLs are opened as needed. The whole source is searched."),
-                "patterns": strings(Some(MAX_PATTERNS), "One to eight plain texts. Case, line breaks, kinds of quotes and dashes, and Markdown emphasis don't matter. In source files every mark counts."),
+                "patterns": strings(Some(MAX_PATTERNS), "One to eight plain texts. Case, line breaks, kinds of quotes and dashes, and Markdown emphasis don't matter. In source files and code every mark counts."),
                 "question": {"type": "string", "description": "A question in plain language. A model picks the lines that answer it."},
             }),
             "sources",
