@@ -189,6 +189,6 @@ First, help callers reach more sources sooner, accounting for time spent on fail
 
 ## Out of scope
 
-Katik doesn't log in, solve CAPTCHAs, operate a page for the caller or take website screenshots. It doesn't offer country or language selection, specialized searches such as news or image search, site-specific scrapers or generated summaries. It rejects URLs with a user name or password, PDFs that need a password and downloads over 256 MiB. It doesn't read what a page loads into frames or over WebSockets, notebooks older than format 4, or PNG, GIF and WebP images that arrive incomplete.
+Katik doesn't log in, solve CAPTCHAs, operate a page for the caller or take website screenshots. It doesn't offer country or language selection, specialized searches such as news or image search, site-specific scrapers or generated summaries. It rejects URLs with a user name or password, PDFs that need a password and downloads over 256 MiB. It doesn't read what a page loads into frames or over WebSockets, files that a repository on GitHub keeps in Git LFS, notebooks older than format 4, or PNG, GIF and WebP images that arrive incomplete.
 
 Callers can use the saved files for tasks such as regular expressions, table calculations and archive extraction.
