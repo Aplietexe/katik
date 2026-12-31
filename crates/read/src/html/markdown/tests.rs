@@ -103,29 +103,40 @@ fn links_are_complete() {
     check("<video><source src=/v.mp4></video>", "<https://example.org/v.mp4>");
 }
 
+const TWO_COLUMNS: &str = "| | |\n| --- | --- |";
+
 #[test]
 fn tables_keep_every_value_in_its_column() {
     check(
         "<table><tr><th rowspan=2>City<th colspan=2>People<tr><th>2010<th>2020<tr><td>Rome<td>2.6<td>2.8</table>",
         "| City | People | People |\n| --- | --- | --- |\n| City | 2010 | 2020 |\n| Rome | 2.6 | 2.8 |",
     );
-    check("<table><tr><td>a|b<td><td>c<tr><td>d<td>e<td></table>", "| a\\|b | | c |\n| d | e | |");
+    check(
+        "<table><tr><td>a|b<td><td>c<tr><td>d<td>e<td></table>",
+        "| | | |\n| --- | --- | --- |\n| a\\|b | | c |\n| d | e | |",
+    );
     let tick = |label: &str| format!("<span class=material-icons{label}>check</span>");
     check(
         &format!("<table><tr><td>a<td>{}<tr><td>b<td>{}</table>", tick(" role=img aria-label=Yes"), tick("")),
-        "| a | Yes |\n| b | |",
+        &format!("{TWO_COLUMNS}\n| a | Yes |\n| b | |"),
     );
-    check("<table><tr><td>a<td><p>b<p>c<ul><li>d</ul></table>", "| a | b<br>c<br>d |");
-    check("<table><tr><td>a<td><table><tr><td>b<td>c<tr><td>d<td>e</table></table>", "a\n\n| b | c |\n| d | e |");
+    check("<table><tr><td>a<td><p>b<p>c<ul><li>d</ul></table>", &format!("{TWO_COLUMNS}\n| a | b<br>c<br>d |"));
+    check(
+        "<table><tr><td>a<td><table><tr><td>b<td>c<tr><td>d<td>e</table></table>",
+        &format!("a\n\n{TWO_COLUMNS}\n| b | c |\n| d | e |"),
+    );
     check(
         "<table><tbody><tr><td rowspan=0>a<td>b<tr><td>c<tbody><tr><td>d<td>e</table>",
-        "| a | b |\n| a | c |\n| d | e |",
+        &format!("{TWO_COLUMNS}\n| a | b |\n| a | c |\n| d | e |"),
     );
     check(
         "<table><tr><td colspan=2>Bridges<br>and|or fords<tr><td>a<td>b</tr><caption>In metres</caption></table>",
-        "In metres\nBridges and|or fords\n| a | b |",
+        &format!("In metres\nBridges and|or fords\n{TWO_COLUMNS}\n| a | b |"),
     );
-    check("<table><tr><td>a<td>b<tr><td colspan=9999999999999>c<td>d</table>", "| a | b |\n| c | c | d |");
+    check(
+        "<table><tr><td>a<td>b<tr><td colspan=9999999999999>c<td>d</table>",
+        "| | | |\n| --- | --- | --- |\n| a | b | |\n| c | c | d |",
+    );
     let article = "A long column of text. ".repeat(100);
     check(
         &format!(
@@ -237,7 +248,8 @@ fn menus_go_to_the_end() {
     let remark = "A remark that is long enough to be running text. ".repeat(3);
     moves(&format!("<aside>{remark}</aside>Text"), &format!("{remark}\n\nText").replace(" \n", "\n"));
     let table = "<table><tr><td>a<td><nav><a href=/b>b</a></nav><tr><td>c<td>d</table>";
-    moves(&format!("{table}{article}"), "| a | [b](https://example.org/b) |\n| c | d |\n\n# Title\nText");
+    let cells = "| a | [b](https://example.org/b) |\n| c | d |";
+    moves(&format!("{table}{article}"), &format!("{TWO_COLUMNS}\n{cells}\n\n# Title\nText"));
     let languages: String = (0..10).map(|_| "<li><a href=/fr>fr</a>").collect();
     let list = "- [fr](https://example.org/fr)\n".repeat(10);
     moves(
@@ -281,7 +293,7 @@ fn hidden_articles_stay_and_hidden_controls_go() {
     }
     check(
         "<table><tr><td class=react-directory-row-name-cell-small-screen>a.rs<td>a.rs<td>1 May</table>",
-        "| a.rs | 1 May |",
+        &format!("{TWO_COLUMNS}\n| a.rs | 1 May |"),
     );
     check(&format!("Now<div hidden class=cookies>{article}</div><dialog>{article}<input></dialog>"), "Now");
     check(&format!("Now<dialog>{article}</dialog>"), &format!("Now\n\n{article}"));

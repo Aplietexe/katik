@@ -91,8 +91,7 @@ pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
     for (row, slots) in rows.iter().zip(&grid) {
         let slot = |x: &usize| slots.get(*x).copied().flatten();
         let text = |x: &usize| slot(x).map_or("", |cell| cells[cell].1.as_str());
-        let columns_in_row = &columns_with_text[..columns_with_text.partition_point(|x| *x < slots.len())];
-        if columns_in_row.iter().all(|x| text(x).is_empty()) {
+        if columns_with_text.iter().all(|x| text(x).is_empty()) {
             continue;
         }
         let across_the_table = columns_with_text
@@ -105,15 +104,21 @@ pub fn lines(outline: &Outline, table: usize) -> Vec<String> {
             continue;
         }
         let mut line = String::from("|");
-        for x in columns_in_row {
+        for x in &columns_with_text {
             let text = text(x);
             line.extend([if text.is_empty() { "" } else { " " }, text, " |"]);
         }
-        lines.push(line);
-        if !started && (row.header || row.cells.iter().all(|cell| cell.header)) {
-            lines.push(format!("|{}", " --- |".repeat(columns_with_text.len())));
+        if !started {
+            started = true;
+            let separator = format!("|{}", " --- |".repeat(columns_with_text.len()));
+            if row.header || row.cells.iter().all(|cell| cell.header) {
+                lines.extend([line, separator]);
+                continue;
+            }
+            // Without a heading row, Markdown takes the lines for a paragraph.
+            lines.extend([format!("|{}", " |".repeat(columns_with_text.len())), separator]);
         }
-        started = true;
+        lines.push(line);
     }
     lines
 }
