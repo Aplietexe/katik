@@ -101,14 +101,15 @@ impl Inline {
     }
 
     fn script(&mut self, text: &str, raised: bool) {
-        let text = flat(text);
-        if text.is_empty() {
+        let word = flat(text);
+        if word.is_empty() {
             return;
         }
         let before = if self.space_due { None } else { self.last_character };
-        let written = script(before, &text, raised);
+        let written = script(before, &word, raised);
         self.last_character = None;
         self.word(&written);
+        self.space_due = text.ends_with(char::is_whitespace);
     }
 
     fn enter_separate(&mut self) {
