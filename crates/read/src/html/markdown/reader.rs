@@ -1,5 +1,6 @@
 use super::outline::{Kind, Mark, Node, Outline, Region};
 use super::{inline, math, values};
+use crate::html::class_hides;
 use dom_query::{Element, NodeData, NodeRef};
 use html5ever::tendril::StrTendril;
 use katik_core::args::names_page;
@@ -494,8 +495,10 @@ fn hides(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
     if matches!(name, "html" | "body") || element.attr("role").is_some_and(|role| &*role == "tabpanel") {
         return false;
     }
-    let hidden = element.attr("hidden").is_some_and(|value| !value.eq_ignore_ascii_case("until-found"));
-    if hidden || name == "dialog" && element.attr("open").is_none() {
+    let hidden = element.attr("hidden").is_some_and(|value| !value.eq_ignore_ascii_case("until-found"))
+        || element.has_attr("inert");
+    let by_class = element.class().is_some_and(|class| class_hides(&class));
+    if hidden || by_class || name == "dialog" && element.attr("open").is_none() {
         return true;
     }
     let Some(style) = element.attr("style") else { return false };

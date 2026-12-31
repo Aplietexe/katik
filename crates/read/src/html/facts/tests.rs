@@ -400,6 +400,9 @@ fn searches_that_only_scripts_can_run() {
 fn a_short_page_gets_a_second_look_with_scripts() {
     let poem = "<title>The harbor</title><p>The harbor froze, and the bell rang for no one.</p><script></script>";
     check(poem, "readable, scripts");
+    for hidden in ["<p class=gl-hidden>", "<p inert>"] {
+        check(&poem.replace("<p>", hidden), "Empty Page, scripts");
+    }
     let short = format!("{}<script src=/main.js></script>", article(3));
     check(&short, "readable, scripts");
     Visit { browser: Some(&RENDERED), html: &short, ..VISIT }.check("readable");

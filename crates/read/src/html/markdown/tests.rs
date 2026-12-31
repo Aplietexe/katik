@@ -260,6 +260,35 @@ fn hidden_articles_stay_and_hidden_controls_go() {
 }
 
 #[test]
+fn classes_can_hide_an_element_on_a_wide_screen() {
+    for class in [
+        "hidden",
+        "d-none",
+        "tw-hidden",
+        "hidden flex",
+        "block lg:hidden",
+        "d-block d-md-none",
+        "hidden print:block group-hover:flex",
+        "d-none md:d-block",
+    ] {
+        check(&format!("Now<div class='{class}'>then</div>"), "Now");
+    }
+    for class in [
+        "none",
+        "hidden md:block",
+        "d-none d-lg-inline-block",
+        "gl-hidden md:gl-flex",
+        "hidden tablet:flex",
+        "hidden min-[900px]:grid",
+        "max-md:hidden",
+        "md:d-none",
+        "d-print-none",
+    ] {
+        check(&format!("Now<div class='{class}'>then</div>"), "Now\nthen");
+    }
+}
+
+#[test]
 fn answers_stay_and_menus_go_while_closed() {
     check(
         "<button aria-controls=a>Dogs?</button><div id=a hidden>Yes, on a <a href=#>lead</a>.</div>",

@@ -20,11 +20,14 @@ TAGS_ON_THEIR_OWN_LINE = set("br center details div h1 h2 h3 h4 h5 h6 li ol p pr
 # React replaces what follows such a template once the rest of the page has arrived.
 NEVER_OR_BRIEFLY_SHOWN = re.compile(r'(?is)<noscript\b.*?</noscript>|<template id="B:[^>]*></template>.*?<!--/\$-->')
 LINE_NUMBER_CLASS = re.compile(r"(?i)(?:^|[\s-])(?:ln|lnt|lines|line-?nos?|line-?numbers?)(?:\s|$)")
-# They open when the mouse is over a name in a sample.
-EXPLAINED_NAMES = (
+# Some open when the mouse is over a name in a sample. The others are GitHub's closed menus, the names of its files once
+# more for small screens, and the file names that Google has in its samples.
+BESIDE_THE_TEXT = (
     "pre .twoslash-popover[aria-hidden=true], pre [class=twoslash-hover] > .twoslash-popup-container, "
-    "pre .v-popper__popper--hidden, .fragment .ttc"
+    "pre .v-popper__popper--hidden, .fragment .ttc, "
+    "details-menu, .react-directory-row-name-cell-small-screen, pre div.nocode"
 )
+SHOWING_CLASSES = "block inline inline-block flex inline-flex grid table table-row table-cell contents".split()
 # In names such as "token-line" and "CodeLines".
 LINE_CLASS = re.compile(r"\s*\S*(?:(?<![a-zA-Z])l|L)ine")
 MAY_SPLIT_HERE = "\0"
@@ -57,8 +60,8 @@ def compare(source: str, markdown: str) -> Comparison:
     body = LexborHTMLParser(NEVER_OR_BRIEFLY_SHOWN.sub(" ", source)).body
     if body is None:
         return Comparison(0, 0, [])
-    for popup in body.css(EXPLAINED_NAMES):
-        popup.decompose()
+    for part in body.css(BESIDE_THE_TEXT):
+        part.decompose()
     made = _words(_plain(markdown))
     known = set(made)
     page: list[str] = []
@@ -117,7 +120,21 @@ def _hidden(node: LexborNode) -> bool:
     # Laravel has its samples twice in a row, once for each theme.
     if "data-theme" in attributes and node.prev and node.prev.text() == node.text():
         return True
-    return closed or "hidden" in attributes or "display:none" in style or "visibility:hidden" in style
+    by_attribute = "hidden" in attributes or "inert" in attributes
+    return closed or by_attribute or "display:none" in style or "visibility:hidden" in style or _hidden_by_class(node)
+
+
+def _hidden_by_class(node: LexborNode) -> bool:
+    """On a wide screen, as by `hidden`, `d-none` and `md:hidden`, but not by `hidden md:block`."""
+    classes = set(re.sub(r"\b(?:tw|gl)-", "", node.attributes.get("class") or "").split())
+    hidden = False
+    for width in ["", "sm", "md", "lg", "xl"]:
+        tailwind, bootstrap = (f"{width}:", f"d-{width}-") if width else ("", "d-")
+        if classes & {f"{tailwind}hidden", f"{bootstrap}none"}:
+            hidden = True
+        elif classes & {start + display for start in (tailwind, bootstrap) for display in SHOWING_CLASSES}:
+            hidden = False
+    return hidden
 
 
 def _is_line_number(node: LexborNode) -> bool:
@@ -209,7 +226,7 @@ type Places = Counter[tuple[str, str, str]]
 def _tables_with_moved_values(body: LexborNode, markdown: str) -> Iterator[str]:
     made = [(rows, set(chain(*rows))) for rows in _pipe_tables(markdown)]
     for table in body.css("table"):
-        if table.css("table table, script, style, pre, select, [hidden], [style*=display]"):
+        if table.css("table table, script, style, pre, select, [style*=display]") or any(map(_hidden, table.css("*"))):
             continue
         rows = _grid(table)
         values = {value for row in rows for value in row if value}

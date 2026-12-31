@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::Html;
+use super::{Html, class_hides};
 use dom_query::{Element, NodeData, NodeRef};
 use katik_core::judge::{MIN_PARAGRAPH_LETTERS, Page, letters};
 use serde_json::Value;
@@ -222,12 +222,13 @@ impl<'a> Reader<'a> {
             "body" | "html" => Place::Main,
             // Before what is hidden, because a closed dialog is no part of the article.
             _ if role.contains("dialog") || asks_for_consent(node, id) => Place::Aside,
-            // An open dialog hides the page behind it from screen readers only.
+            // An open dialog hides the page behind it this way too, but only from screen readers and the keyboard.
             _ if attribute("hidden").is_some()
-                || is("aria-hidden", "true")
+                || (is("aria-hidden", "true") || attribute("inert").is_some())
                     && name != "main"
                     && !node.descendants_it().any(|inside| inside.has_name("main"))
-                || attribute("style").is_some_and(hides) =>
+                || attribute("style").is_some_and(hides)
+                || attribute("class").is_some_and(class_hides) =>
             {
                 Place::Hidden
             }
