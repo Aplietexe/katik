@@ -312,10 +312,12 @@ def test_github_diff(web: Web, katik: Katik) -> None:
     assert page.text == diff
     assert "commit messages" in "".join(page.notes)
 
-    one_side = "https://github.com/acme/river/compare/main"
-    web[f"{one_side}.diff"] = answer("", kind="text/plain")
-    web[one_side] = answer(article("Comparing changes", "Choose two branches to see what changed."))
-    assert "Choose two branches to see what changed." in katik.open(one_side).text
+    issue, no_diff = "https://github.com/acme/river/issues/7", "https://github.com/acme/river/pull/7"
+    web[issue] = answer(article("The gate is stuck", "It hasn't moved since June."))
+    web[f"{no_diff}.diff"] = web[f"{no_diff}/files"] = redirect(issue)
+    page = katik.open(f"{no_diff}/files")
+    assert "It hasn't moved since June." in page.text
+    assert not page.notes
 
 
 def test_google_documents(web: Web, katik: Katik) -> None:

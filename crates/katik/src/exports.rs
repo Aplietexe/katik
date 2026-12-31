@@ -43,7 +43,7 @@ pub fn exports(url: &Url) -> Vec<Export> {
 fn on_github(parts: &[&str]) -> Vec<Found> {
     let [owner, repository, kind, name @ ..] = parts else { return vec![] };
     let page = format!("https://github.com/{owner}/{repository}");
-    let diff = |name: String| (format!("{page}/{name}.diff"), String::new(), Some(ONLY_THE_DIFF));
+    let diff = |name: String| (format!("{page}/{name}.diff"), "diff ".to_owned(), Some(ONLY_THE_DIFF));
     match (*kind, name) {
         ("blob", [_, _, ..]) => {
             vec![(format!("https://{GITHUB_FILES}/{owner}/{repository}/{}", name.join("/")), String::new(), None)]
