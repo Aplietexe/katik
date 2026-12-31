@@ -23,7 +23,6 @@ pub struct Page {
     pub code: String,
     /// Those of `text` outside links and buttons, and those of the article as the site gives it to search engines.
     pub letters: usize,
-    pub links: usize,
     /// How many scripts and refreshes could change the page.
     pub scripts: usize,
 }
@@ -58,6 +57,8 @@ pub struct Judgment {
 
 /// With less text, the rest of a page may come with its scripts.
 const LITTLE: usize = 1000;
+/// With more text than this, a page whose scripts have run isn't worth waiting for until it stops loading.
+const HARDLY_ANY: usize = 200;
 /// A page that only turns a visitor away has less text than this.
 const MAX_NOTICE_LETTERS: usize = 700;
 
@@ -139,12 +140,19 @@ pub fn judge(arrival: &Arrival<'_>) -> Judgment {
         || address::is_login_for_suspects(address, requested)
         || page.letters < LITTLE && arrival.scripts.is_some_and(|scripts| scripts.refused);
 
-    // Errors are short by nature.
-    let has_little = page.letters < if status < 400 { LITTLE } else { 1 };
+    let has_little = page.letters
+        < match arrival.scripts {
+            // Errors are short by nature.
+            _ if status >= 400 => 1,
+            None => LITTLE,
+            Some(_) => HARDLY_ANY,
+        };
+    // Vercel's check never lets the browser through either.
+    let needs_a_person = holds(&NEED_A_PERSON) || arrival.headers.get("x-vercel-mitigated").is_some();
     // Scripts may have removed their own elements.
     let can_change = page.scripts > 0 || arrival.scripts.is_some();
     let needs_scripts = can_change
-        && if is_block { is_check && !holds(&NEED_A_PERSON) } else { has_little || accept_button(address).is_some() };
+        && if is_block { is_check && !needs_a_person } else { has_little || accept_button(address).is_some() };
     Judgment { is_block, needs_scripts }
 }
 

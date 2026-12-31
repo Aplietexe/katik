@@ -71,7 +71,7 @@ def test_a_page_whose_data_keeps_arriving(web: Web, katik: Katik) -> None:
 
 def test_a_page_that_listens_to_events(web: Web, katik: Katik) -> None:
     events = [Gate() for _ in range(6)]
-    text = "".join(f"<p>{p}</p>" for p in ("The gauge read 41 metres.", *PROSE * 4))
+    text = "".join(f"<p>{p}</p>" for p in ("The gauge read 41 metres.", *PROSE))
     web["https://spa.example.org/"] = answer(SHELL)
     script = f'document.getElementById("app").innerHTML = {json.dumps(text)}; new EventSource("/events");'
     web["https://spa.example.org/app.js"] = answer(script, kind=kind("text/javascript"))

@@ -156,7 +156,6 @@ impl Reader {
 
         let page = &mut self.page;
         match name {
-            "a" => page.links += usize::from(attribute("href").is_some() && context.place == Place::Main),
             "form" => add(&mut page.code, attribute("action").unwrap_or_default()),
             "iframe" => add(&mut page.code, attribute("src").unwrap_or_default()),
             "script" => {

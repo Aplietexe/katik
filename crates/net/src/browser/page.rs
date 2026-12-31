@@ -294,12 +294,12 @@ impl<'a, F: FnMut(&Document, &Rendered) -> bool> Page<'a, F> {
                 look
             }),
             Question::Button => {
-                // The site ignores what a script presses.
-                for (event, at) in
-                    evaluated::<Middle>(value).iter().flat_map(|at| [("mousePressed", at), ("mouseReleased", at)])
-                {
-                    let press = json!({ "type": event, "x": at.x, "y": at.y, "button": "left", "clickCount": 1 });
-                    self.commands.send("Input.dispatchMouseEvent", press);
+                if let Some(Middle { x, y }) = evaluated(value) {
+                    // The site ignores what a script presses.
+                    for event in ["mousePressed", "mouseReleased"] {
+                        let press = json!({ "type": event, "x": x, "y": y, "button": "left", "clickCount": 1 });
+                        self.commands.send("Input.dispatchMouseEvent", press);
+                    }
                 }
                 self.look_at = Some(Instant::now());
                 return ControlFlow::Continue(());
