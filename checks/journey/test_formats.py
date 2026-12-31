@@ -328,8 +328,9 @@ def test_google_documents(web: Web, katik: Katik) -> None:
             "drive.google.com/file/d/4gH",
         )
     )
+    editor = "https://docs.google.com/static/editor.js"
     for page in (f"{plan}/edit", f"{private}/edit", f"{sheets}/edit", f"{drive}/view"):
-        web[page] = answer(article("Google Docs", "File Edit View Insert Format Tools Extensions Help"))
+        web[page] = answer(f'<title>Google Docs</title><p>File Edit View</p><script src="{editor}"></script>')
     detour = "https://www.google.com/url?q=https://river.example.org/gates?v%3D2&amp;sa=D&amp;source=editors"
     web[f"{plan}/mobilebasic"] = answer(article("Flood plan", f'It follows <a href="{detour}">the manual</a>.'))
     assert "It follows [the manual](https://river.example.org/gates?v=2)." in katik.open(f"{plan}/edit?tab=t.0").text
@@ -356,6 +357,7 @@ def test_google_documents(web: Web, katik: Katik) -> None:
     assert failure
     assert failure["reason"] == "login"
     assert not web.seen(f"{private}/edit"), "This page never has the text."
+    assert not web.seen(editor), "It takes long to load."
 
 
 def test_paging_to_the_end(web: Web, katik: Katik) -> None:

@@ -136,6 +136,10 @@ impl Visitor {
         let reported = loop {
             let cookies = cookies.entry(method.identity).or_default();
             let attempt = self.attempt(method, requested, &tried, cookies, until).await?;
+            // Google's editors take long to load, and the caller gets nothing of them.
+            if exports::exports(&attempt.final_url).iter().any(|export| !export.page_helps) {
+                return Ok(attempt);
+            }
             if method == USUAL && reason(&attempt.finding) == Some(Reason::Check) {
                 let mut check_cookies_by_host = lock(&self.check_cookies_by_host);
                 for url in [requested, &attempt.final_url] {
