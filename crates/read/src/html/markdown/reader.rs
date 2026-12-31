@@ -629,7 +629,7 @@ fn without_google(url: Url) -> Url {
 }
 
 fn link_safe(url: &Url) -> String {
-    let text = url.as_str().replace(' ', "%20").replace('<', "%3C").replace('>', "%3E");
+    let text = url.as_str().replace(' ', "%20").replace('<', "%3C").replace('>', "%3E").replace('|', "%7C");
     if inline::is_balanced(&text, '(', ')') { text } else { text.replace('(', "%28").replace(')', "%29") }
 }
 

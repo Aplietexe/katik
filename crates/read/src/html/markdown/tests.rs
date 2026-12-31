@@ -115,6 +115,10 @@ fn tables_keep_every_value_in_its_column() {
         "<table><tr><td>a|b<td><td>c<tr><td>d<td>e<td></table>",
         "| | | |\n| --- | --- | --- |\n| a\\|b | | c |\n| d | e | |",
     );
+    check(
+        "<table><tr><td>a<td><a href='/x?a|b'>c</a></table>",
+        &format!("{TWO_COLUMNS}\n| a | [c](https://example.org/x?a%7Cb) |"),
+    );
     let tick = |label: &str| format!("<span class=material-icons{label}>check</span>");
     check(
         &format!("<table><tr><td>a<td>{}<tr><td>b<td>{}</table>", tick(" role=img aria-label=Yes"), tick("")),
