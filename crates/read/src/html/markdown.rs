@@ -109,10 +109,10 @@ fn shows_most_of(page: &Outline, article: &Outline) -> bool {
     let (page, article) = (letters(page), letters(article).chars().collect::<Vec<_>>());
     let shows = |part: &[char]| page.contains(&part.iter().collect::<String>());
     let samples = article.chunks((article.len() / SAMPLES).max(LENGTH)).map(|part| &part[..part.len().min(LENGTH)]);
-    let (shown, hidden): (Vec<_>, Vec<_>) = samples.partition(|sample| shows(sample));
+    let most = samples.len().div_ceil(2);
     // A preview can be most of an article. A last link or reference can look different on the page.
     let mut ending = article[article.len().saturating_sub(120)..].chunks(40);
-    shown.len() >= hidden.len() && ending.any(shows)
+    samples.filter(|sample| shows(sample)).count() >= most && ending.any(shows)
 }
 
 /// The addresses in an issue's Markdown don't show on its page.
