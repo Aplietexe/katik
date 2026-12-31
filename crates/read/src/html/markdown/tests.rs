@@ -229,6 +229,8 @@ fn menus_go_to_the_end() {
     moves("<p>Text<aside>Note</aside><p>More<footer>By Ada</footer>", "Text\n\nNote\n\nMore\n\nBy Ada");
     moves(&format!("<article><header>By Ada</header>{article}</article>"), "By Ada\n\n# Title\nText");
     moves("<article>Text<footer>By Ada</footer></article>", "Text\n\nBy Ada");
+    let slide = "<div role=group><h1>1 of 2</h1><section>Rivers</section><aside>Speak slowly</aside></div>";
+    moves(&format!("{slide}<h1>2 of 2</h1>"), "# 1 of 2\nRivers\n\nSpeak slowly\n\n# 2 of 2");
     moves(&format!("<header>{article}</header>Rest"), "# Title\nText\n\nRest");
     moves("<nav><pre>a</pre></nav>Text", "```\na\n```\n\nText");
     moves("<nav>A</nav>", "A");

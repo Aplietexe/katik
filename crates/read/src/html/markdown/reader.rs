@@ -580,7 +580,8 @@ fn treatment<'n>(name: &'n str, element: &Element, node: NodeRef<'_>) -> (&'n st
         ("contentinfo", _) | ("", "footer") => Some(Region::Footer),
         ("complementary", _) | ("", "aside") => Some(Region::Aside),
         ("main", _) | ("", "main") => Some(Region::Main),
-        ("article", _) | ("", "article") => Some(Region::Article),
+        // Google's slides are such groups, each with its notes in an `<aside>`.
+        ("article" | "group", _) | ("", "article") => Some(Region::Article),
         _ => None,
     };
     // Lobsters calls each comment a heading.
