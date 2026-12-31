@@ -11,11 +11,13 @@ For failures and edge cases, use the first step that fits. Before adding code or
 1. Check whether an assumption excludes the case. If appropriate, [propose a change](assumptions.md#adding-or-changing-assumptions).
 2. Remove or simplify code so the problem can't arise.
 3. Fix the general rule where it's defined.
-4. If no simpler rule covers an observed case, add a narrow exception and name the site or pattern it covers.
+4. If an observed case breaks a requirement and no simpler rule covers it, add a narrow exception and name the site or pattern it covers.
 
-When Katik mishandles a real page, add it to the private collection of saved pages or list of sites so the existing checks cover it without a one-off test.
+No rule about how pages are built holds on every site. If the requirements hold, a page that comes out badly isn't a defect. Add or change a rule only if that clearly helps pages on many different sites and the gain is worth the code it adds. Handle a single site by name only if people often open it, the gain is large and someone has tried it by hand. In doubt, choose the simpler code.
 
-In the area you're changing, remove code, tests, limits and compatibility layers that serve neither a requirement nor a [performance goal](requirements.md#reach-and-performance). This includes anything that handles only excluded cases. Drop a redundant check when the others independently cover everything it verifies.
+When Katik misses a block or takes an ordinary page for one, add the page to the [known mistakes](#block-detection). If only a live visit shows the problem, add the address to the list for `./check reach`. Neither needs a one-off test or a fix.
+
+In the area you're changing, remove code, tests, limits and compatibility layers that serve neither a requirement nor an [optimization direction](requirements.md#optimization-directions). This includes anything that handles only excluded cases. Drop a redundant check when the others independently cover everything it verifies.
 
 ## Code and simplicity
 
@@ -23,9 +25,9 @@ In the area you're changing, remove code, tests, limits and compatibility layers
 - Keep each invariant in one place. Separate decisions from I/O and clocks so tests can control the order and timing of events.
 - Parse external input into typed values on arrival. Use a single formatter to mark remote text as it leaves Katik.
 - Confine networking and unsafe code to the network layer. That keeps calls to the HTTP client's C API together for review.
-- Handle unexpected errors at the top level so the caller gets a `katik` error and the session can continue.
+- Handle unexpected errors at the top level so the caller gets an error and the session can continue.
 - Split files along domain or I/O boundaries. Line count alone doesn't justify a split.
-- Only a requirement or an external constraint such as an API limit justifies a cutoff that stops valid work.
+- Only a requirement, an optimization direction or an external constraint such as an API limit justifies a cutoff that stops valid work.
 - Fix compiler, Clippy, Ruff and `ty` errors. Don't hide them with inline ignores or unchecked casts.
 - Don't add or keep scripts to enforce these rules. They'd add more tooling to maintain.
 
@@ -39,9 +41,11 @@ Run Linux builds, lint and the checks below on Heaven with `hvn`. Follow the glo
 |---|---|---|
 | `./check` | While editing | Lint, types and program logic on controlled inputs |
 | `./check journey` | Before merging | Installed program over MCP against controlled sites and providers on Linux |
-| `./check pages` | After changes to detection or extraction, and before release | Offline replay of saved public pages |
+| `./check blocks` | After changes to block detection, and before release | Which saved public pages Katik takes for [blocks](#block-detection), offline |
 | `./check chrome` | After browser or HTTP client changes, and before release | What a site sees compared with real Chrome |
 | `./check reach` | After changes affecting which pages open, and before release | Live visits through the owner's connection, under the [rules for sweeps](#when-to-ask-the-owner) |
+
+Checks judge the current build by itself. None of them compares it with an older one.
 
 Give each worker a fork of the stopped Medium sandbox `katik-linux` and reuse it across edits. Workers check the paths they change. One agent runs the slow suites on the combined changes.
 
@@ -58,23 +62,21 @@ scp -F ~/.config/heaven/ssh/config "$built/ubuntu-22.04/release/katik" "$built/i
 
 Run one sweep at a time because the owner's computers share a connection.
 
+### Block detection
+
+Catching blocks is an [optimization direction](requirements.md#optimization-directions), so Katik doesn't have to get every page right. `./check blocks` compares its decision on each saved page with a label that says whether the page is a block. The collection has two groups.
+
+- **Working pages** are those that Katik gets right. The check fails if one of them comes out wrong, so that regressions show.
+- **Known mistakes** are those that Katik gets wrong, each with a note on what happens. The check lists them but never fails because of them, and they don't hold up a merge or a release.
+
+When a known mistake comes out right, move it to the working pages. If a change clearly helps many sites but breaks a few working pages, move those to the known mistakes and say so in the PR.
+
 ### Release platforms
 
 Try the installed tools in all four clients on the owner's computers. Measure latency there, and check native DNS and IPv6 too.
 
 - Check Ubuntu 22.04 separately because builds from newer systems can fail to start there. Confirm that Windows can launch Katik in WSL and read the files it saves.
 - On Linux and native macOS, verify that neither HTTP nor the browser can reach private destinations, including through redirects and requests a page starts. Confirm that the same listener records a known connection before trusting an empty log.
-
-### Release sample
-
-The release check looks for false successes, where Katik calls a page readable but a person would get something else in a fresh Chrome. Since pages on one site often share a layout, reserve whole sites for release and leave them out of tuning and routine runs.
-
-1. Check that the saved pages are complete, then run `./check pages FOLDER` on the folder with the reserved sites.
-2. Draw 300 pages at random from those Katik called readable. If 1% were false successes, the chance of missing them all would be under 5%.
-3. Mix in failed visits. Give an independent reader the addresses and captured pages without Katik's decisions. Ask which pages are what a person would get in Chrome, and which show a block or didn't load.
-4. Score the original 300 without replacing any. Check that callers can read the page's content in Katik's output, including any continuation. Inspect the shortest replies separately to catch empty shells the sample might miss.
-
-One false success fails the check. Otherwise, if any sampled page is too incomplete to judge, the result is inconclusive. After a fix, draw again from fresh sites and report the original and new samples separately.
 
 ## Reviews and shipping
 

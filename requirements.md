@@ -1,14 +1,14 @@
 # Requirements
 
-Katik gives Codex, Claude Code, Antigravity and OpenCode three local MCP tools to search the public web, open sources and find passages. These requirements apply under the [operating assumptions](assumptions.md).
+Katik gives Codex, Claude Code, Antigravity and OpenCode three local MCP tools to search the public web, open sources and find passages. These requirements apply under the [operating assumptions](assumptions.md). Katik must do everything up to the [optimization directions](#optimization-directions), which list what it should do as well as it can.
 
 ## Reading a source
 
-Call a page readable if it's what people get in a fresh Chrome at that address. Sign-in forms, paywalls and the site's own errors count if everyone meets them. Report a [failed visit](#failed-visits) when a person somewhere could open the page and Katik can't, as with a bot check, a country block or a sign-in that only suspected bots see. When in doubt, report the failure so the caller won't cite a notice as the source. Let callers judge whether it's the page they wanted.
+Return what the site sends for an address, including sign-in forms, questions about cookies, paywalls, error pages and pages with little text. Give callers the source's own words and a way to read the whole response.
 
-Give callers the source's words and a way to read anything omitted for space. Preserve the meaning of numbers, dates, tables, code and links. Include text that opens within the page, such as the answer under a question, but leave out closed menus, forms and notices. If the transfer stops partway through the content, return what arrived as a partial result.
+If a transfer stops partway or time runs out, return what arrived as a partial result. If nothing arrived, return an error for that source that says what happened.
 
-A site's own "not found" page is a readable answer about that address. Return it with its HTTP `status`. If a paywall covers an article the site sent in full, return the article. When the site marks a page as paid, say that some of it may be missing.
+If Katik takes a response for a [block](#optimization-directions), try [another way](#visits). If it takes every response for a block, return one of them and mark it as `Blocked`. From here to the optimization directions, a block is a response that Katik takes for one.
 
 ## Interface
 
@@ -37,7 +37,7 @@ Filters apply to every query, and an empty list filters nothing. A `site:` restr
 
 Send each valid query to OpenAI and Brave in parallel. Report provider failures and return the available results without retries or substitutions. Open a hit only when asked.
 
-Each query that finds something gets a ranked list with its own reference and a count of hits shown out of the total. List each page once with its title, date and distinct excerpts quoted from the providers. Addresses lead to the same page if they differ only in the scheme, `www.`, `.html`, `index.html`, a final slash, a place on the page such as `#usage`, or tracking parameters. Mark approximate or missing dates. When filtering by age, put undated hits last.
+Each query that finds something gets a ranked list with its own reference and a count of hits shown out of the total. List each URL once with its title, date and distinct excerpts quoted from the providers. Mark approximate or missing dates. When filtering by age, put undated hits last.
 
 ### References
 
@@ -52,20 +52,20 @@ Pass a reference to `web_open` or `web_find` in the same session. Results, lines
 | `p4-k7qm:L211` | That copy starting at line 211 |
 | `p6-k7qm:p12` | PDF text starting at page 12, or an image of that page |
 
-Each saved response gets its own reference, even if the visit failed or the transfer stopped early. The reference opens that version offline, even after a refresh. Report an error for a missing copy or a reference from another session.
+Each saved response gets its own reference, even if it's a block or the transfer stopped early. The reference opens that version offline, even after a refresh. Report an error for a missing copy or a reference from another session.
 
 ### `web_open`
 
 | Input | Meaning |
 |---|---|
-| `sources` | One to four public HTTP(S) URLs or references. |
+| `sources` | One to four public HTTP(S) URLs or references. URLs with a user name or password are invalid. |
 | `max_lines` | Optional positive integer, default 200. The same limit applies to each source. |
 | `format` | `auto` (default), `raw` or `image`. Saved searches support only `auto`. `image` renders a PDF page (default page 1) and shows a picture as `auto` does. |
 | `refresh` | Optional boolean, default `false`. Use `true` only with URLs and search hits to fetch a fresh copy. |
 
-Save the original download and return its reference, plus the title and final URL when available. If a source doesn't support the requested format, return a format error for that source.
+Save the original download and return its reference, plus the title and final URL when available. Return an error for a source that doesn't support the requested format, a PDF that needs a password or a download over 256 MiB.
 
-For text, give the line range, total and next location in the chosen format. Line numbers can differ from those in the file on disk. If a line won't fit, show its start and say how much is missing.
+For text, give the line range, total and next location in the chosen format. If a line won't fit, show its start and say how much is missing.
 
 ```text
 p4-k7qm
@@ -77,13 +77,13 @@ Saved /tmp/katik-1000/3f9c/p4.md
 2|The upstream station opened in March.
 ```
 
-For a partial result, put `Incomplete` on its own line before the reference and omit the [failure fields](#failed-visits).
+Before the reference, put `Incomplete` on its own line for a partial result and `Blocked` if every attempt ended in a block. Give the HTTP status if it isn't 200.
 
 #### Formats and files
 
 | Source | Result with `auto` |
 |---|---|
-| HTML | Markdown with full link URLs and the main content first. Links within the page keep only their text. Leave out links that add nothing, such as one to a larger version of a picture. Say if Katik moves menus to the end. Keep the original order if rearranging the page would lose text or its context. |
+| HTML | Markdown. Links have their full URL, but ones that only change the part after the `#` may keep just their text. Say if Katik moves menus to the end. |
 | JSON | The same data, indented. A file on GitHub that has several lines stays as it is. |
 | Text, code, Markdown, CSV, XML, YAML | The original text. |
 | PDF | Text by page. Suggest `image` for pages with little or no text. |
@@ -91,27 +91,25 @@ For a partial result, put `Incomplete` on its own line before the reference and 
 | Jupyter notebook | Cells without outputs. Point to `raw` for the outputs. |
 | Office files, archives, audio, video and other unsupported formats | File type, size and saved path. |
 
-For a public GitHub file link, open the raw file at the requested line, such as `#L120`. For a link to a commit, a comparison or a pull request's changed files, open GitHub's plain diff, because the page shows only part of a large one. Say where to find the messages that a diff leaves out. If GitHub doesn't have the plain text, try the original URL.
+For a public GitHub file link, open the raw file at the requested line, such as `#L120`. For a link to a commit, a comparison or a pull request's changed files, open GitHub's plain diff. If GitHub doesn't have the plain text, try the original URL.
 
-For a link to a Google document, open the content that Google exports, because the page itself holds only the toolbar. That's the text of a document, of its linked tab or of slides, the linked sheet as CSV and the file behind a link to Google Drive. If a sheet's owner doesn't allow downloads, open Google's table of it. Say where to find the pictures of slides and the other tabs and sheets.
-
-With `raw`, show the final document as the server sent it, without rewriting links. Flag any truncation or later changes by scripts. Since line numbers depend on the format, tell callers to keep `raw` when continuing. For binary files, return just the file details.
+With `raw`, show the final document as the server sent it, without rewriting links. Flag any truncation or later changes by scripts. Tell callers to keep `raw` when continuing, because line numbers depend on the format. For binary files, return just the file details.
 
 `Saved` points to the Markdown when `auto` converts HTML or to the rendered page when `image` renders a PDF. Otherwise give the path to the saved search or original download and explain any conversion or rendering failure.
 
 #### Reopening a source
 
-Reuse a complete response, including one from a failed visit, for 15 minutes after its last open by URL. Failures for `cut`, `timeout` and `katik` don't count as complete, since another visit may succeed. On reuse, say when Katik fetched the copy and how to refresh it. Opening the copy by reference doesn't depend on that window or extend it.
+Reuse a copy for 15 minutes after its last open by URL, even if it's a block, unless it's incomplete. On reuse, say when Katik fetched the copy and how to refresh it. Opening the copy by reference doesn't depend on that window or extend it.
 
-URLs that differ only after the `#` get separate copies, because a page's scripts can read that part. Links to several lines of a file on GitHub share one.
+URLs that differ only after the `#` get separate copies. Links to several lines of a file on GitHub share one.
 
 A refresh reports the new visit's result. It never extends the earlier copy's window.
 
 | Refresh result | Copy to reuse on later opens by URL |
 |---|---|
-| Readable | Use the new copy. |
-| Failed visit with a complete response | Keep an unexpired readable copy if available. Otherwise use the new response. |
-| Partial result or no complete response | Keep the previous copy if it hasn't expired. |
+| Complete | Use the new copy. |
+| Blocked | Keep an unexpired copy that isn't blocked if available. Otherwise use the new one. |
+| Incomplete, or nothing arrived | Keep the previous copy if it hasn't expired. |
 
 ### `web_find`
 
@@ -121,70 +119,67 @@ A refresh reports the new visit's result. It never extends the earlier copy's wi
 | `patterns` | One to eight nonempty plain text strings. |
 | `question` | A nonempty question in plain language. |
 
-Pass exactly one of `patterns` and `question`. Both use the `auto` text and ignore line and page suffixes. If there's no searchable text, explain why.
+Pass exactly one of `patterns` and `question`. Both use the `auto` text and ignore line and page suffixes. If there's no searchable text, say so.
 
-Katik matches `patterns` locally across the whole source, including all PDF pages or the full search with titles, URLs and omitted excerpts. Matching ignores case, line breaks, variations in quotes and dashes, and Markdown emphasis. A phrase can run through a link, as if its URL weren't there. Marks in the pattern itself count, such as the brackets in `a[0]`. In code and in files that aren't Markdown, so does every mark in the source. If the pattern is nowhere, say how often it's there without any marks and show the first place. Show matches in context and give the total for each pattern in each source, including zero.
+Katik matches `patterns` locally across the whole source, including all PDF pages or the full search with titles, URLs and omitted excerpts. Matching ignores case, line breaks, variations in quotes and dashes, and Markdown emphasis. A phrase can run through a link, as if its URL weren't there. Marks in the pattern itself count, such as the brackets in `a[0]`. In what the `auto` text marks as code and in files that aren't Markdown, so does every mark in the source. Show matches in context and give the total for each pattern in each source, including zero.
 
 For `question`, send the question and source text to OpenAI. Quote the `auto` text at the valid line numbers the model selects. Report how many lines the model selected out of the source's total and which parts didn't fit in the model's input.
 
-If the model selects nothing, say so without claiming the answer is absent. Report an OpenAI failure separately from the visit result.
+If the model selects nothing, say so without claiming the answer is absent. Report an OpenAI failure separately from any problem with the source.
 
-Give each passage a location for `web_open` and say when some passages didn't fit. Even on a miss or model error, include any available reference and `Saved` path. Warn callers when only an `Incomplete` download was available to search or when the site marks the page as paid.
-
-### Failed visits
-
-Report the `reason` and `evidence`, including the stage of the visit that revealed the problem. By default, `web_open` shows the explanation.
-
-Callers can inspect the original response with `raw`. If a browser visit failed after rendering, Katik also gives the path to the rendered HTML it judged.
-
-| `reason` | Meaning |
-|---|---|
-| `blocked` | The site turned Katik away with a bot check, a refusal, a limit on requests, a country block or a sign-in that only suspected bots see. |
-| `cut` | The site accepted the connection but closed it before any requested content arrived. |
-| `timeout` | Time ran out before any requested content arrived. |
-| `empty` | The requested content didn't appear and no more specific reason fits. |
-| `unreachable` | Katik couldn't connect to the site. |
-| `katik` | Katik itself failed. Explain what went wrong. |
-
-Report `tier` (1 for HTTP, 2 for a browser), HTTP `status`, `final_url` and `retry_after` when available. Identify a known check provider in `by`.
+Give each passage a location for `web_open` and say when some passages didn't fit. Even on a miss or model error, include any available reference and `Saved` path. Say if the source is `Incomplete` or `Blocked`.
 
 ## Visits
 
-Fetch independent sources in parallel while limiting simultaneous visits to each host. If a site rejects one HTTP identity, try another. Some sites accept Katik under its own name after refusing a request it made as Chrome. Use a browser when the page needs JavaScript or sends visitors on to another address, when scripts could add to a page with little text, or when a check can clear automatically.
+Fetch independent sources in parallel while limiting simultaneous visits to each host.
 
-Try each identity at most once per tier. Stop when the content arrives or there's strong evidence that further attempts won't help.
+| Tier | How it visits |
+|---|---|
+| 1 | A plain HTTP request, as Chrome or under Katik's own name |
+| 2 | A browser that runs the page's scripts |
 
-If a page shows nothing until visitors accept cookies or terms, accept them.
+Start with tier 1. If the response is a block or nothing arrives, try the other identity. Try each identity at most once per tier. In the browser, run the page's scripts once and return what's there.
 
-Remember what worked for a URL or host so later visits from this computer can skip failed attempts. If that choice fails, try the remaining options and update the preference on success.
+Accept cookies or terms only on sites that Katik lists by name.
+
+Remember what worked for a URL or host and start later visits from this computer with it. If that choice is blocked or brings nothing, try the remaining options and update the preference on success.
 
 ### Concurrent calls and deadlines
 
 Each call has one deadline that includes waiting and delivery. By then, return what's ready and identify unfinished items.
 
-Calls in the same session share a download when they need the same copy. On cancellation, stop work that nobody else needs. A late result can't replace a newer readable copy or answer a call that didn't request it.
+Calls in the same session share a download when they need the same copy. On cancellation, stop work that nobody else needs. A late result can't replace a newer copy that isn't blocked or answer a call that didn't request it.
 
 ## Safety and privacy
 
-- Connect only to public destinations. Block access to this computer and its local network, including through redirects and requests a page starts. If this prevents opening the requested page, return a safety error for that input. Explain which destination Katik blocked and omit the [failure fields](#failed-visits).
-- Leave personal profiles and logins alone. Cookies last one visit, except those a site sets while Katik passes its check, since nothing tells which of them the check needs. Reuse those only on the same host until the session ends.
+- Connect only to public destinations. Block access to this computer and its local network, including through redirects and requests a page starts. If this prevents opening the requested page, return a safety error that names the destination.
+- Leave personal profiles and logins alone. Cookies last one visit, except those a site sets while Katik passes a check that it recognized. Reuse those only on the same host until the session ends.
 - Send each key only to its provider and keep credentials out of replies. Katik sends fetched text to an external model only for a `web_find` question.
 - Keep files private to the owner. When a session holds more than 256 MiB after saving a copy, remove the least recently used ones that no call is showing, together with their references. Delete session files on exit and clean up abandoned sessions on the next start.
 - Keep credentials, URLs, page text and searches out of logs. Remember what worked without keeping a browsing history.
 
-### Investigating possible mistakes
+## Optimization directions
 
-For `blocked`, Katik may keep the URL only in these two cases, locally and for up to 30 days.
+These directions are ordered so earlier ones take priority when two conflict. Unlike the requirements above, they aren't pass-or-fail rules. Use them to weigh implementation trade-offs and proposals to change requirements or assumptions.
 
-- The caller inspects a blocked page with `raw`. Katik may have missed the requested content.
-- The browser reveals a block that Katik mistook for a page needing JavaScript. Recognizing the block earlier could save a browser visit.
-
-## Reach and performance
-
-First, help callers reach more sources sooner, accounting for time spent on failures and extra attempts. Then reduce tokens and calls per correct answer, followed by memory and processor use while several agents work.
+1. Maximize the pages whose content callers get.
+   - Catch the blocks that visits often meet, without taking ordinary pages for blocks. A site blocks Katik if it denies access to content that someone somewhere would get by typing the same address into a fresh Chrome. It can do that with a bot check, a refusal, a limit on requests, a country block or a sign-in that only suspected bots see. A login or payment that the site asks of everyone isn't a block.
+   - Use the browser when a page arrives with little text or a check may clear by itself.
+2. Maximize how much of each page reaches the caller with its meaning intact, including numbers, dates, tables, code, links and an article that the site sent in full behind a paywall. In doubt, keep the text and its original order.
+3. Minimize the time callers wait, including attempts that bring nothing and the wait for a page's scripts.
+4. Minimize tokens and calls per correct answer, for example by putting the main content before menus.
+5. Minimize memory and processor use while several agents work.
 
 ## Out of scope
 
-Katik doesn't log in, solve CAPTCHAs or take website screenshots. It doesn't operate a page for the caller beyond accepting cookies and terms. It recognizes a refusal with status 200 only if it's in English or comes from a check it knows. It doesn't offer country or language selection, specialized searches such as news or image search, site-specific scrapers or generated summaries. It rejects URLs with a user name or password, PDFs that need a password and downloads over 256 MiB. It doesn't read what a page loads into frames or over WebSockets, files that a repository on GitHub keeps in Git LFS, notebooks older than format 4, or PNG, GIF and WebP images that arrive incomplete.
+We don't write code or tests for anything listed here.
 
-Callers can use the saved files for tasks such as regular expressions, table calculations and archive extraction.
+- Judging whether a page is the one the caller wanted.
+- Explaining why a site blocked a visit or why a page has little text.
+- A third tier that looks less like automation, until the owner asks for it.
+- Logging in, solving CAPTCHAs, accepting cookies or terms on sites that Katik doesn't list, or operating a page in any other way.
+- Special support for Google documents and Google Drive, which a separate tool covers.
+- Site-specific scrapers, generated summaries and website screenshots.
+- Choosing a country or language, and specialized searches such as news or image search.
+- Reading style sheets, what a page loads into frames or over WebSockets, files that a repository on GitHub keeps in Git LFS, notebooks older than format 4, and PNG, GIF and WebP images that arrive incomplete.
+- Regular expressions, table calculations and archive extraction, which callers can do with the saved files.
