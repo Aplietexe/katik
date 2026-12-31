@@ -55,7 +55,7 @@ impl Html {
             let article = if is_html { article } else { article.replace('<', "&lt;").replace('\n', "<p>") };
             let article = Self::parse(&article);
             let article = reader::read(article.document.root(), address, base);
-            if !shows_end_of(&article, &outline) {
+            if !shows_most_of(&outline, &article) {
                 page.add(&article, 0..article.nodes.len(), &[]);
             }
         }
@@ -69,11 +69,16 @@ impl Html {
     }
 }
 
-/// A preview can be most of an article, so only the end tells. A last link or reference can look different on the page.
-fn shows_end_of(article: &Outline, page: &Outline) -> bool {
+fn shows_most_of(page: &Outline, article: &Outline) -> bool {
+    const SAMPLES: usize = 20;
+    const LENGTH: usize = 12;
     let (page, article) = (letters(page), letters(article).chars().collect::<Vec<_>>());
-    let mut end = article[article.len().saturating_sub(120)..].chunks(40);
-    end.any(|part| page.contains(&part.iter().collect::<String>()))
+    let shows = |part: &[char]| page.contains(&part.iter().collect::<String>());
+    let samples = article.chunks((article.len() / SAMPLES).max(LENGTH)).map(|part| &part[..part.len().min(LENGTH)]);
+    let most = samples.len().div_ceil(2);
+    // A preview can be most of an article. A last link or reference can look different on the page.
+    let mut ending = article[article.len().saturating_sub(120)..].chunks(40);
+    samples.filter(|sample| shows(sample)).count() >= most && ending.any(shows)
 }
 
 /// The addresses in an issue's Markdown don't show on its page.
