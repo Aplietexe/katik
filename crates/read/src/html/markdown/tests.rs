@@ -189,6 +189,7 @@ fn code_keeps_its_lines() {
         "<code>a<br>  b</code>",
         "<pre><code><button>a</button>\n  b</code><button>Copy</button></pre>",
         "<pre>a\n<span hidden>Copy</span>  b</pre>",
+        "<pre>a\n  b<div class='link nocode'>c.js</div></pre>",
         "<pre><i class=line-number>1</i>a\n<i class='x lineno'> 2</i>  b</pre>",
         "<pre><a id=1>1</a>a\n<a id=L2>2</a>  b</pre>",
         "<pre class=codeblock-lines>1\n2</pre><pre>a\n  b</pre>",

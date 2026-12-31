@@ -659,6 +659,8 @@ fn is_beside_code(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
         "script" | "style" | "template" | "noscript" | "svg" => true,
         // Supabase has names in its samples as buttons. Those for copying stand outside the code.
         "button" => !node.ancestors_it(None).any(|outer| outer.has_name("code")),
+        // Google's documentation has the name of a file in its samples.
+        "div" if node.has_class("nocode") => true,
         // Laravel has each sample once per color theme.
         "code" if element.has_attr("data-theme") => {
             node.prev_element_sibling().is_some_and(|before| before.text() == node.text())
