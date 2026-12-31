@@ -82,27 +82,32 @@ impl Visitor {
     }
 
     pub async fn visit(&self, copy: CopyId, url: &Url, until: Instant) -> Result<Arc<Saved>, Reply> {
-        let attempt = match self.github_text(url, until).await {
-            Some(file) => file,
+        let texts = github_texts(url);
+        let attempt = match self.first_text(&texts, until).await {
+            Some(text) => text,
             None => {
                 let page = self.reach(url, until).await?;
                 // A link to a file can look like one to a folder until GitHub redirects it.
-                let file = if page.final_url == *url { None } else { self.github_text(&page.final_url, until).await };
-                file.unwrap_or(page)
+                let others = github_texts(&page.final_url);
+                let text = if others == texts { None } else { self.first_text(&others, until).await };
+                text.unwrap_or(page)
             }
         };
         self.save(copy, attempt, until).await
     }
 
-    async fn github_text(&self, url: &Url, until: Instant) -> Option<Attempt> {
-        let (address, start) = github_text_url(url)?;
-        let attempt = self.reach(&address, until).await.ok()?;
-        let is_it = |arrived: &Arrived| {
-            let response = &arrived.document.response;
-            response.status == 200 && response.body.starts_with(start.as_bytes())
-        };
-        let has_text = matches!(attempt.finding, Finding::Readable { .. });
-        (has_text && attempt.arrived.as_ref().is_some_and(is_it)).then_some(attempt)
+    async fn first_text(&self, texts: &[(Url, String)], until: Instant) -> Option<Attempt> {
+        for (address, start) in texts {
+            let attempt = self.reach(address, until).await.ok()?;
+            let is_it = |arrived: &Arrived| {
+                let response = &arrived.document.response;
+                response.status == 200 && response.body.starts_with(start.as_bytes())
+            };
+            if matches!(attempt.finding, Finding::Readable { .. }) && attempt.arrived.as_ref().is_some_and(is_it) {
+                return Some(attempt);
+            }
+        }
+        None
     }
 
     async fn reach(&self, requested: &Url, until: Instant) -> Result<Attempt, Reply> {
@@ -348,29 +353,29 @@ pub fn timeout(stage: Stage, finding: &str) -> Failure {
     }
 }
 
-/// Where GitHub has a file, a commit or a comparison as plain text, and how that text has to start. The pages leave the
-/// signs of a diff to their styles.
-fn github_text_url(url: &Url) -> Option<(Url, String)> {
+/// Where GitHub has a file, a commit or a comparison as plain text, the best first, and how each has to start. Its pages
+/// show only part of a large diff.
+fn github_texts(url: &Url) -> Vec<(Url, String)> {
     if url.host_str() != Some("github.com") {
-        return None;
+        return Vec::new();
     }
     let parts: Vec<&str> = url.path().trim_end_matches('/').split('/').skip(1).collect();
-    let [owner, repository, kind, name @ ..] = &parts[..] else { return None };
+    let [owner, repository, kind, name @ ..] = &parts[..] else { return Vec::new() };
     let page = format!("https://github.com/{owner}/{repository}");
-    let mut start = String::new();
-    let address = match (*kind, name) {
-        ("blob", [_, _, ..]) => format!("https://{GITHUB_FILES}/{owner}/{repository}/{}", name.join("/")),
-        ("commit" | "compare", [.., last]) if last.ends_with(".diff") || last.ends_with(".patch") => return None,
-        ("commit", [commit]) | ("pull", [_, "commits", commit]) => {
-            // For a merge GitHub sends the patches of other commits.
-            start = format!("From {commit}");
-            format!("{page}/commit/{commit}.patch")
-        }
-        ("pull", [number, "files" | "changes"]) => format!("{page}/pull/{number}.diff"),
-        ("compare", [_, ..]) => format!("{page}/compare/{}.diff", name.join("/")),
-        _ => return None,
+    let any = |address: String| (address, String::new());
+    let texts = match (*kind, name) {
+        ("blob", [_, _, ..]) => vec![any(format!("https://{GITHUB_FILES}/{owner}/{repository}/{}", name.join("/")))],
+        ("commit" | "compare", [.., last]) if last.ends_with(".diff") || last.ends_with(".patch") => vec![],
+        // The patch has the message too, but for a merge GitHub sends the patches of other commits.
+        ("commit", [commit]) | ("pull", [_, "commits", commit]) => vec![
+            (format!("{page}/commit/{commit}.patch"), format!("From {commit}")),
+            any(format!("{page}/commit/{commit}.diff")),
+        ],
+        ("pull", [number, "files" | "changes"]) => vec![any(format!("{page}/pull/{number}.diff"))],
+        ("compare", [_, ..]) => vec![any(format!("{page}/compare/{}.diff", name.join("/")))],
+        _ => vec![],
     };
-    Some((Url::parse(&address).ok()?, start))
+    texts.into_iter().filter_map(|(address, start)| Some((Url::parse(&address).ok()?, start))).collect()
 }
 
 pub fn github_line(url: &Url, saved: &Saved) -> Option<NonZeroUsize> {
@@ -385,40 +390,33 @@ mod tests {
 
     #[test]
     fn github_links_name_plain_texts() {
-        let text = |url| Some(String::from(github_text_url(&Url::parse(url).expect("a URL"))?.0));
+        let texts = |url: &str| {
+            let texts = github_texts(&Url::parse(url).expect("a URL")).into_iter();
+            texts.map(|(address, _)| address.into()).collect::<Vec<String>>().join(" ")
+        };
+        let github = "https://github.com/rust-lang/rust";
+        let commit = format!("{github}/commit/9fc6b43");
+        let both = format!("{commit}.patch {commit}.diff");
         for (page, expected) in [
             (
-                "https://github.com/rust-lang/rust/blob/master/library/std/src/lib.rs?plain=1#L120-L130",
+                "/blob/master/library/std/src/lib.rs?plain=1#L120-L130",
                 "https://raw.githubusercontent.com/rust-lang/rust/master/library/std/src/lib.rs",
             ),
-            (
-                "https://github.com/rust-lang/rust/commit/9fc6b43",
-                "https://github.com/rust-lang/rust/commit/9fc6b43.patch",
-            ),
-            (
-                "https://github.com/rust-lang/rust/pull/7/commits/9fc6b43#diff-1",
-                "https://github.com/rust-lang/rust/commit/9fc6b43.patch",
-            ),
-            ("https://github.com/rust-lang/rust/pull/7/files/", "https://github.com/rust-lang/rust/pull/7.diff"),
-            (
-                "https://github.com/rust-lang/rust/compare/1.95.0...fix/a-leak",
-                "https://github.com/rust-lang/rust/compare/1.95.0...fix/a-leak.diff",
-            ),
+            ("/commit/9fc6b43", &both),
+            ("/pull/7/commits/9fc6b43#diff-1", &both),
+            ("/pull/7/files/", &format!("{github}/pull/7.diff")),
+            ("/compare/1.95.0...fix/a-leak", &format!("{github}/compare/1.95.0...fix/a-leak.diff")),
+            ("", ""),
+            ("/blob/master", ""),
+            ("/blob/master/", ""),
+            ("/commit/9fc6b43.diff", ""),
+            ("/compare", ""),
+            ("/compare/1.95.0...1.96.0.patch", ""),
+            ("/pull/7", ""),
+            ("/tree/master/library", ""),
         ] {
-            assert_eq!(text(page).as_deref(), Some(expected));
+            assert_eq!(texts(&format!("{github}{page}")), expected, "{page}");
         }
-        for other in [
-            "https://github.com/rust-lang/rust",
-            "https://github.com/rust-lang/rust/blob/master",
-            "https://github.com/rust-lang/rust/blob/master/",
-            "https://github.com/rust-lang/rust/commit/9fc6b43.diff",
-            "https://github.com/rust-lang/rust/compare",
-            "https://github.com/rust-lang/rust/compare/1.95.0...1.96.0.patch",
-            "https://github.com/rust-lang/rust/pull/7",
-            "https://github.com/rust-lang/rust/tree/master/library",
-            "https://example.org/rust-lang/rust/blob/master/x.rs",
-        ] {
-            assert_eq!(text(other), None, "{other}");
-        }
+        assert_eq!(texts("https://example.org/rust-lang/rust/blob/master/x.rs"), "");
     }
 }

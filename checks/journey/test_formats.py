@@ -304,9 +304,10 @@ def test_github_diff(web: Web, katik: Katik) -> None:
     assert katik.open(commit).text == patch
 
     merge = "https://github.com/acme/river/commit/5d6e7f8"
+    diff = "diff --git a/river.py b/river.py\n-let flow = 1;\n+let flow = 0;"
     web[f"{merge}.patch"] = answer(patch, kind="text/plain; charset=utf-8")
-    web[merge] = answer(article("Merge the drained river", "It brings in one commit."))
-    assert "It brings in one commit." in katik.open(merge).text
+    web[f"{merge}.diff"] = answer(diff, kind="text/plain; charset=utf-8")
+    assert katik.open(merge).text == diff
 
     one_side = "https://github.com/acme/river/compare/main"
     web[f"{one_side}.diff"] = answer("", kind="text/plain")
