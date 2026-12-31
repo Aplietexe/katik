@@ -461,6 +461,8 @@ fn is_left_out(name: &str, element: &Element, node: NodeRef<'_>) -> bool {
         // GitHub has its closed menus there, and the name of each file in a folder once more for small screens.
         "details-menu" => true,
         "td" => class == "react-directory-row-name-cell-small-screen",
+        // In Rust's documentation this button runs the sample before it, and its address holds the sample once more.
+        "a" => class == "test-arrow",
         "script" => !element.attr("type").is_some_and(|kind| kind.starts_with("math/tex")),
         "img" => is_before_tex(node) || node.parent().is_some_and(is_before_tex),
         "span" | "div" | "i" => {
