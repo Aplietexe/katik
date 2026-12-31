@@ -138,7 +138,7 @@ fn tables_keep_every_value_in_its_column() {
 fn small_signs_keep_their_meaning() {
     check("10<sup>6</sup> x<sup>n+1</sup> H<sub>2</sub>O V<sub>max</sub>", "10⁶ x^(n+1) H₂O V_max");
     check("the 5<sup>th</sup> end<sup>[2]</sup>", "the 5th end[2]");
-    check("2<sup>n</sup> 90<sup>o</sup>F 1<sup>er</sup>", "2^n 90^oF 1er");
+    check("2<sup><i>n</i></sup> 90<sup>o</sup>F 1<sup>er</sup>", "2^n 90^oF 1er");
     check("<time datetime=2024-05-01>3 days ago</time>", "3 days ago (2024-05-01)");
     check("<time datetime=2024-05-01>1 May 2024</time>", "1 May 2024");
     check(

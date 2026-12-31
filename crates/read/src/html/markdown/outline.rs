@@ -145,7 +145,7 @@ impl Outline {
         for node in &self.nodes[node + 1..self.nodes[node].subtree_end] {
             match &node.kind {
                 Kind::Text(text) => plain.push_str(text),
-                Kind::Separate => {}
+                Kind::Separate | Kind::Mark(_) | Kind::Code => {}
                 _ => return None,
             }
         }
