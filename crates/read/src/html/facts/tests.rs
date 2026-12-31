@@ -664,7 +664,7 @@ fn articles_sent_in_full_behind_a_payment_notice() {
         format!("{preview}{OFFER}<div style='display: none'>{all}</div>"),
         format!("{preview}{OFFER}{}", article(70)),
     ] {
-        check(&html, "readable, paywall");
+        check(&format!("{html}<script src=/paywall.js></script>"), "readable, paywall");
     }
 }
 

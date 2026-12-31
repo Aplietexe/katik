@@ -219,9 +219,11 @@ pub fn judge(arrival: &Arrival<'_>) -> Finding {
         (Some(found), _) => fail(found, arrival),
         (None, Body::Html(page)) => {
             let is_missing = is_absent(arrival.status) || says_missing(page, arrival.requested);
+            let paywall = is_sold(page);
+            let is_final = arrival.browser.is_some() || is_absent(arrival.status) || paywall;
             Finding::Readable {
-                paywall: is_sold(page),
-                scripts: arrival.browser.is_none() && page.scripts_could_add() && !is_absent(arrival.status),
+                paywall,
+                scripts: page.scripts_could_add() && !is_final,
                 neighbor: address::made_up_neighbor(arrival.requested, arrival.address, &page.title)
                     .filter(|_| !is_missing),
             }
