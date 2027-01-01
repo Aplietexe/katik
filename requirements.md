@@ -166,7 +166,7 @@ These directions are ordered so earlier ones take priority when two conflict. Un
    - Catch the blocks that visits often meet, without taking ordinary pages for blocks. A site blocks Katik if it denies access to content that someone somewhere would get by typing the same address into a fresh Chrome. It can do that with a bot check, a refusal, a limit on requests, a country block or a sign-in that only suspected bots see. A login or payment that the site asks of everyone isn't a block.
    - Use the browser when a page arrives with little text or a check may clear by itself.
 2. Maximize how much of each page reaches the caller with its meaning intact, including numbers, dates, tables, code, links and an article that the site sent in full behind a paywall. In doubt, keep the text and its original order.
-3. Minimize the time callers wait, including attempts that bring nothing and the wait for a page's scripts.
+3. Minimize the time callers wait, including attempts that bring nothing and the wait for a page's scripts. Stop waiting once a page has gone quiet, even though a few sites, such as JetBrains, show their text later.
 4. Minimize tokens and calls per correct answer, for example by putting the main content before menus.
 5. Minimize memory and processor use while several agents work.
 
