@@ -1,6 +1,6 @@
 //! Opens pages in the browser, for checks that watch what a site sees and what a caller gets.
 
-use katik_core::route::Identity;
+use katik_core::{judge::Judgment, route::Identity};
 use katik_net::{
     browser::Browser,
     cookies::Cookies,
@@ -46,7 +46,8 @@ async fn run(http: &Http, browser: &Browser, url: &Url, order: &Value) -> Result
     let (document, page) = browser
         .render(http, who, document, &mut cookies, until, |_, page| {
             reads.push(fetched.elapsed().as_millis());
-            order["need"].as_str().is_some_and(|need| page.html.contains(need))
+            let is_found = order["need"].as_str().is_some_and(|need| page.html.contains(need));
+            Judgment { is_block: false, needs_scripts: !is_found }
         })
         .await?;
     let response = document.response;
