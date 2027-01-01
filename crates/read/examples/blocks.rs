@@ -77,9 +77,7 @@ fn main() -> io::Result<ExitCode> {
     };
     thread::scope(|scope| {
         let threads = thread::available_parallelism().map_or(1, usize::from);
-        // Pages nest deeply.
-        let start = |_| thread::Builder::new().stack_size(64 << 20).spawn_scoped(scope, work);
-        let threads: Vec<_> = (0..threads).map(start).collect::<io::Result<_>>()?;
+        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
         threads.into_iter().try_for_each(|thread| thread.join().map_err(|_| io::Error::other("a thread failed"))?)
     })?;
     let judged = judged.into_inner().unwrap_or_default();

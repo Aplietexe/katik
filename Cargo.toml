@@ -13,7 +13,7 @@ katik-net = { path = "crates/net" }
 katik-read = { path = "crates/read" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 url = "2.5"
 proptest = "1.12"
 tempfile = "3"
