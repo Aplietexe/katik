@@ -117,7 +117,7 @@ impl Visitor {
         let arrived = attempts.swap_remove(best).map_err(|missing| explain(&missing))?;
         let is_partial = route::is_partial(&tried[best]);
         if best > 0 && !arrived.judged.is_block && !is_partial {
-            if tried[0].1.is_none_or(|first| first.is_block) {
+            if tried[..best].iter().any(|(_, judged)| judged.is_none_or(|judged| judged.is_block)) {
                 self.notes.learn(requested, method);
             }
             let passed_a_check = tried.iter().any(|attempt| attempt.0 == USUAL && is_block(attempt));
