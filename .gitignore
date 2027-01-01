@@ -1,9 +1,12 @@
 .env
 .env.*
-!.env.example
 
 target/
 __pycache__/
 .venv/
 .pytest_cache/
 .ruff_cache/
+
+/.audit/
+/.t3/
+proptest-regressions/

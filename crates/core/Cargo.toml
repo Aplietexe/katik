@@ -1,0 +1,21 @@
+[package]
+name = "katik-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+jiff = { version = "1.1", default-features = false, features = ["std"] }
+memchr = "2.8"
+percent-encoding = "2.3"
+pulldown-cmark = { version = "0.13", default-features = false }
+url.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

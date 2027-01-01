@@ -1,0 +1,29 @@
+[package]
+name = "katik"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+katik-core.workspace = true
+katik-net.workspace = true
+katik-read.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+url.workspace = true
+rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-io"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+htmlize = { version = "1.1", default-features = false, features = ["unescape"] }
+jiff = { version = "1.1", default-features = false, features = ["std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+base64 = "0.23"
+sha2 = "0.11"
+tempfile.workspace = true
+rustix = { version = "1", features = ["process"] }
+
+[dev-dependencies]
+proptest.workspace = true

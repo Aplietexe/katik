@@ -1,0 +1,49 @@
+#!/bin/sh
+# ./check           lint, types and program logic
+# ./check journey   the installed program over MCP against controlled sites and providers
+# ./check blocks    which saved public pages Katik takes for blocks
+# ./check chrome    what a site sees compared with real Chrome
+# ./check reach     live visits
+set -eu
+cd "$(dirname "$0")"
+python() { uv run --quiet --project checks "$@"; }
+inside() { python pytest -p no:cacheprovider --tx "8*popen//python=$PWD/checks/inside" "$@"; }
+install() {
+    # After an edit, this takes seconds where a full optimization takes half a minute.
+    CARGO_PROFILE_RELEASE_INCREMENTAL=true cargo build --quiet --release
+    export KATIK_VERSIONS="$PWD/target/installed/versions"
+    mkdir -p "$KATIK_VERSIONS/0.1.0"
+    cp target/release/katik "$KATIK_VERSIONS/0.1.0/"
+    cp -u "$(command -v lightpanda)" "$KATIK_VERSIONS/0.1.0/"
+}
+case "${1-}" in
+"")
+    cargo fmt --check
+    (python ruff format --quiet --check checks && python ruff check --quiet checks && python ty check --quiet checks) &
+    cargo clippy --quiet --workspace --all-targets -- -D warnings
+    cargo test --quiet --workspace --no-fail-fast
+    wait $!
+    ;;
+journey)
+    install
+    shift
+    inside --dist worksteal checks/journey "$@"
+    ;;
+blocks)
+    cargo run --quiet --release --package katik-read --example blocks -- "${2-/work/katik-checks}"
+    ;;
+chrome)
+    cargo build --quiet --package katik-net --example send --example render
+    shift
+    inside --dist loadgroup checks/chrome "$@"
+    ;;
+reach)
+    # Runs on the owner's computers, which don't build the program for this.
+    shift
+    python python checks/reach.py "$@"
+    ;;
+*)
+    sed -n 's/^# //p' "$0" >&2
+    exit 2
+    ;;
+esac

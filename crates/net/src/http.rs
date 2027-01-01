@@ -1,0 +1,198 @@
+mod body;
+pub(crate) mod chrome;
+mod curl;
+pub(crate) mod katik;
+mod names;
+
+use crate::policy::is_public;
+use katik_core::{judge::Headers, listing::Remote, route::Identity};
+use names::Names;
+use percent_encoding::{AsciiSet, percent_encode};
+use reqwest::Method;
+use rustls::{RootCertStore, pki_types::CertificateDer};
+use std::{
+    net::IpAddr,
+    sync::{Arc, atomic::AtomicBool},
+};
+use tokio::time::{Instant, timeout_at};
+use url::{Host, Url};
+
+pub(crate) const MAX_BODY: usize = 256 << 20;
+
+#[derive(Debug)]
+pub struct Http {
+    names: Arc<Names>,
+    chrome: chrome::Chrome,
+    katik: katik::Katik,
+}
+
+#[derive(Clone, Debug)]
+pub struct Request {
+    pub method: Method,
+    pub url: Url,
+    pub purpose: Purpose,
+    /// The page that makes the request. None for an address that the caller asked for.
+    pub page: Option<Url>,
+    /// Sent along with the identity's own headers, or in place of them if the name is the same.
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    /// Becomes true whenever the response goes on arriving after its first part.
+    pub goes_on: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    Document,
+    Redirected,
+    Script,
+    WorkerScript,
+    Data,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Response {
+    pub status: u16,
+    pub headers: Headers,
+    /// Decompressed. The headers no longer give the compression and the length on the wire.
+    pub body: Vec<u8>,
+    /// False if the site closed the connection early or time ran out.
+    pub is_whole: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoResponse {
+    /// Nothing arrived this time. The text says why and contains no remote text.
+    Nothing(String),
+    /// The destination isn't public. Holds the host and address that Katik refused.
+    Private(Remote),
+    TooLong,
+}
+
+impl NoResponse {
+    fn late() -> Self {
+        Self::Nothing("Time ran out before the site answered.".into())
+    }
+
+    fn unconnected() -> Self {
+        Self::Nothing("The site didn't accept a connection.".into())
+    }
+
+    fn closed() -> Self {
+        Self::Nothing("The site closed the connection without an answer.".into())
+    }
+
+    fn bad_certificate() -> Self {
+        Self::Nothing("The site's certificate isn't valid, so Katik ended the connection.".into())
+    }
+}
+
+impl Response {
+    pub(crate) fn redirect(&self) -> Option<&str> {
+        self.headers.get("location").filter(|_| matches!(self.status, 301..=303 | 307 | 308))
+    }
+}
+
+impl Http {
+    pub fn new() -> Result<Self, String> {
+        let names = Arc::<Names>::default();
+        let authorities = authorities();
+        if authorities.is_empty() {
+            return Err("Katik found no certificate authorities. On Linux, install the package ca-certificates.".into());
+        }
+        Ok(Self {
+            chrome: chrome::Chrome::new(&authorities)?,
+            katik: katik::Katik::new(names.clone(), &authorities)?,
+            names,
+        })
+    }
+
+    /// Sends one request and doesn't follow a redirect. At `until`, returns what arrived. Dropping the future stops the
+    /// transfer.
+    pub async fn send(&self, who: Identity, request: Request, until: Instant) -> Result<Response, NoResponse> {
+        let addresses = timeout_at(until, self.addresses(&request.url)).await.map_err(|_| NoResponse::late())??;
+        let response = match who {
+            Identity::Chrome => self.chrome.send(&request, &addresses, until).await?,
+            Identity::Katik => self.katik.send(request, until).await?,
+        };
+        body::decompress(response)
+    }
+
+    /// The public addresses of the host. Each client checks again when it connects, because a name can change its
+    /// addresses in the meantime.
+    async fn addresses(&self, url: &Url) -> Result<Vec<IpAddr>, NoResponse> {
+        let addresses = match url.host() {
+            Some(Host::Domain(name)) => self.names.addresses(name).await,
+            Some(Host::Ipv4(address)) => vec![address.into()],
+            Some(Host::Ipv6(address)) => vec![address.into()],
+            None => Vec::new(),
+        };
+        let (public, private): (Vec<_>, Vec<_>) = addresses.into_iter().partition(|address| is_public(*address));
+        if !public.is_empty() {
+            return Ok(public);
+        }
+        let Some(address) = private.first().map(IpAddr::to_string) else {
+            let why = "The name of the site couldn't be looked up. Check its spelling and this computer's connection.";
+            return Err(NoResponse::Nothing(why.into()));
+        };
+        let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']);
+        Err(NoResponse::Private(Remote::new(&if host == address { address } else { format!("{host} ({address})") })))
+    }
+}
+
+/// The certificate authorities that this computer trusts. Both clients check a site against this list themselves,
+/// because the verifiers of some systems fetch more certificates from addresses that the site chooses.
+fn authorities() -> Vec<CertificateDer<'static>> {
+    let mut found = rustls_native_certs::load_native_certs().certs;
+    // One that can't be read would make the clients refuse the whole list.
+    found.retain(|authority| RootCertStore::empty().add(authority.clone()).is_ok());
+    found
+}
+
+fn is_open_ended(headers: &Headers) -> bool {
+    headers.get("content-length").is_none() && headers.get("transfer-encoding").is_none()
+}
+
+fn header(name: &[u8], value: &[u8]) -> (String, String) {
+    let name = String::from_utf8_lossy(name).to_ascii_lowercase();
+    let value = if name == "location" {
+        // Addresses should be ASCII. Like Chrome, keep other bytes in the only form that's sure to reach the site
+        // unchanged.
+        percent_encode(value, &AsciiSet::EMPTY).to_string()
+    } else {
+        String::from_utf8_lossy(value).into_owned()
+    };
+    (name, value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        net::{TcpListener, TcpStream},
+        time::Duration,
+    };
+
+    #[tokio::test]
+    async fn each_client_refuses_to_connect_to_this_computer() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let here = listener.local_addr().unwrap();
+        let http = Http::new().unwrap();
+        let until = Instant::now() + Duration::from_secs(1);
+        let request = Request {
+            method: Method::GET,
+            url: Url::parse(&format!("http://localhost:{}/", here.port())).unwrap(),
+            purpose: Purpose::Document,
+            page: None,
+            headers: Vec::new(),
+            body: Vec::new(),
+            goes_on: Arc::default(),
+        };
+        let chrome = http.chrome.send(&request, &[here.ip()], until).await;
+        assert!(matches!(chrome, Err(NoResponse::Nothing(_))), "{chrome:?}");
+        let katik = http.katik.send(request, until).await;
+        assert!(matches!(katik, Err(NoResponse::Nothing(_))), "{katik:?}");
+        let visitor = TcpStream::connect(here).unwrap();
+        let (_, first) = listener.accept().unwrap();
+        assert_eq!(first, visitor.local_addr().unwrap(), "a client connected");
+    }
+}

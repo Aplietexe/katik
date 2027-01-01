@@ -1,0 +1,44 @@
+[package]
+name = "katik-net"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The only crate that may use unsafe code, for the C API of curl. Otherwise these are the workspace's lints.
+[lints.rust]
+unused_must_use = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+dbg_macro = "deny"
+print_stdout = "deny"
+undocumented_unsafe_blocks = "deny"
+
+[lib]
+doctest = false
+
+[dependencies]
+katik-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+url = { workspace = true, features = ["serde"] }
+base64 = "0.23"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+if-addrs = "0.16"
+jiff = { version = "1.1", default-features = false, features = ["std"] }
+percent-encoding = "2.3"
+psl = "2"
+socket2 = "0.6"
+reqwest = { version = "0.13.5", default-features = false, features = ["http2", "rustls", "json", "gzip"] }
+rustls = { version = "0.23", default-features = false }
+rustls-native-certs = "0.8"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
+[build-dependencies]
+sha2 = "0.11"
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
