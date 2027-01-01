@@ -133,6 +133,10 @@ impl Listing {
         starts.zip(ends).map(|(start, end)| (start, &self.text[start..end]))
     }
 
+    pub fn is_blank(&self) -> bool {
+        self.site_parts().all(|(_, text)| text.trim().is_empty())
+    }
+
     pub fn part_start(&self, part: usize) -> Option<usize> {
         self.part_starts.get(part.checked_sub(1)?).copied()
     }

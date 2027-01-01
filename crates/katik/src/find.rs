@@ -40,6 +40,9 @@ enum Found {
 }
 
 async fn look(saved: Arc<Saved>, what: &What, providers: &Providers, until: Instant) -> Option<Found> {
+    if saved.text.as_ref().is_ok_and(Listing::is_blank) {
+        return None;
+    }
     let question = match what {
         What::Patterns(patterns) => {
             let patterns = patterns.clone();
@@ -83,9 +86,6 @@ impl View {
         }
         self.saved.locate(&mut reply, &self.saved.auto_file);
         let (Ok(text), Some(found)) = (&self.saved.text, &self.found) else { return reply };
-        if text.total() == 0 {
-            return reply;
-        }
         let left = |reply: &Reply| room.saturating_sub(reply.len() + SHOWING_LINE_BYTES);
         let passages = match found {
             Found::Matches { counts, candidates } => {
@@ -110,7 +110,7 @@ impl View {
     fn warning(&self) -> Option<&str> {
         match &self.saved.text {
             Err(problem) => Some(problem),
-            Ok(text) if text.total() == 0 => Some("There is no text."),
+            Ok(text) if text.is_blank() => Some("There is no text."),
             Ok(_) => None,
         }
     }
@@ -232,7 +232,7 @@ mod tests {
         };
         let text = |text: &str| Ok(Listing::site(&Remote::new(text)));
         assert_eq!(told(Err("This is a map.".into()), None), "This is a map.");
-        assert_eq!(told(text(""), answer(Ok(vec![]), vec![])), "There is no text.");
+        assert_eq!(told(text(" \n"), None), "There is no text.");
         assert_eq!(
             told(text("a\nb\nc\nd\ne"), answer(Ok(vec![1..=1, 4..=4]), vec![2..=3, 5..=5])),
             "The model selected 2 of 5 lines.\n\

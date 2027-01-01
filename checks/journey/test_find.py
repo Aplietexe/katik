@@ -1,7 +1,7 @@
 import json
 
 from providers import Hit, Providers
-from samples import PROSE, article, red_left_blue_right, survey_pdf
+from samples import PROSE, article, red_left_blue_right, scanned_pdf, survey_pdf
 
 from client import Katik
 from web import CUT, Web, answer
@@ -115,6 +115,14 @@ def test_a_question(web: Web, providers: Providers, katik: Katik) -> None:
     assert failed.reference == page.reference
     assert failed.saved
     assert len(providers.questions) == 3, "A failed question isn't sent again."
+
+
+def test_a_question_about_a_scan(web: Web, providers: Providers, katik: Katik) -> None:
+    web["https://files.example.org/scan.pdf"] = answer(scanned_pdf(), kind="application/pdf")
+    scan = katik.ask("https://files.example.org/scan.pdf", "When must the valve stay closed?")
+    assert "There is no text." in scan.notes
+    assert f"{scan.reference}:p1 with format image" in " ".join(scan.notes)
+    assert not providers.questions
 
 
 def test_a_source_too_long_for_the_model(web: Web, providers: Providers, katik: Katik) -> None:
