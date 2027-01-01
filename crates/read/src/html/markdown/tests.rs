@@ -81,7 +81,7 @@ fn links_are_complete() {
     );
     check("One<a href=/a.pdf><img src=b.png></a>two", "One [](https://example.org/a.pdf) two");
     check("<a href=/a><i></i></a> <a href=/a>Guide</a> <a href=/a><i></i></a>", "[Guide](https://example.org/a)");
-    check("<a href=/a.PNG><img src=b.png></a><a href=/File:a.svg><img src=a.png></a><a href=/><svg></svg></a>", "");
+    check("<base href=/docs/><a href=#x>x</a> <a href='/dir/page?q=1#y'>y</a>", "[x](https://example.org/docs/#x) y");
     check(
         "<img src=a.png alt='A cat'><img src=b.png><img src=data:x alt=dot>",
         "![A cat](https://example.org/dir/a.png)![dot]",

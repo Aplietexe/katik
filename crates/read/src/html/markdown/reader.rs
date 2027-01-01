@@ -278,7 +278,7 @@ impl<'a> Reader<'a> {
         } else if shows_nothing {
             match (&close.fallback_text, &close.link) {
                 (Some(fallback_text), None | Some(Target::Page(_))) => self.replace_content(close, fallback_text),
-                (_, Some(Target::Page(address))) if close.holds_picture && self.leads_on(address) => {
+                (_, Some(Target::Page(address))) if close.holds_picture => {
                     self.nodes.truncate(close.content_start);
                     let node = &mut self.nodes[close.content_start - 1];
                     node.kind = Kind::LinkedPicture(address.clone());
@@ -289,14 +289,6 @@ impl<'a> Reader<'a> {
         } else {
             self.add_exact_value(close, &text);
         }
-    }
-
-    /// Many pictures lead only to a larger one, and logos to the front page.
-    fn leads_on(&self, address: &str) -> bool {
-        let Ok(url) = Url::parse(address) else { return false };
-        let is_picture = url.path().ends_with(".svg") || image::ImageFormat::from_path(url.path()).is_ok();
-        let is_front_page = url.path() == "/" && url.host() == self.address.host();
-        !is_picture && !is_front_page
     }
 
     fn remove_element(&mut self, close: &Close) {
@@ -342,11 +334,7 @@ impl<'a> Reader<'a> {
     }
 
     fn target(&self, href: &str) -> Target {
-        let href = href.trim();
-        if href.strip_prefix('#').is_some_and(|fragment| !names_page(fragment)) {
-            return Target::SamePage;
-        }
-        let Ok(url) = self.base.join(href) else { return Target::Unopenable };
+        let Ok(url) = self.base.join(href.trim()) else { return Target::Unopenable };
         if matches!(url.scheme(), "javascript" | "vbscript" | "data" | "blob" | "about") {
             return Target::Unopenable;
         }
