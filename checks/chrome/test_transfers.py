@@ -12,7 +12,7 @@ from queue import Queue
 
 import brotli
 import pytest
-from server import OTHER, SECURE, SECURE_HTTP1, Answer, Connection, Exchange, Site, head
+from server import OTHER, PLAIN, SECURE, SECURE_HTTP1, Answer, Connection, Exchange, Site, head
 
 from conftest import Send
 
@@ -90,20 +90,22 @@ def test_a_cut_body_keeps_what_arrived(site: Site, send: Send, who: str) -> None
 
 
 @BOTH
-def test_a_kept_connection_can_end_as_a_request_leaves(site: Site, send: Send, who: str) -> None:
-    def answer(exchange: Exchange) -> None:
-        if len(exchange.connection.requests) > 1:
-            exchange.socket.shutdown(socket.SHUT_RDWR)
-        else:
+def test_a_connection_can_end_as_a_request_leaves(site: Site, send: Send, who: str) -> None:
+    ended: list[int] = []
+
+    def end_the_first(exchange: Exchange) -> None:
+        if exchange.connection.port in ended:
             exchange.reply(BODY)
+        else:
+            ended.append(exchange.connection.port)
+            exchange.socket.shutdown(socket.SHUT_RDWR)
 
     first, second = (f"/{who}/{name}" for name in ("first", "second"))
-    site.answers |= {first: answer, second: answer}
+    site.answers |= {first: redirect(second), second: end_the_first}
     for base in ("http://site.example", "https://site.example:8443"):
-        for result in send({"who": who, "url": base + first}, {"who": who, "url": base + second, "after": 300}):
-            assert result["start"] == TEXT, result["address"]
-    paths = [[request.path for request in connection.requests] for connection in site.connections]
-    assert [served for served in paths if second in served] == [[first, second], [second]] * 2
+        [result] = send({"who": who, "url": base + first, "follow": True})
+        assert result["start"] == TEXT, base
+    assert ended == [PLAIN, SECURE_HTTP1]
 
 
 @BOTH
