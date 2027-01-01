@@ -28,7 +28,7 @@ pub enum Next {
 
 /// What Katik has read of one document. All times count from its arrival.
 #[derive(Debug, Default)]
-pub struct Reading {
+pub struct Progress {
     last: Option<Read>,
     /// When more of an answer last arrived.
     data_at: Duration,
@@ -54,7 +54,7 @@ impl Growth {
     }
 }
 
-impl Reading {
+impl Progress {
     pub fn read(&mut self, look: &Look, length: usize, has_enough: bool, now: Duration) {
         let last_growth =
             self.last.as_ref().map(|last| last.growth).filter(|growth| growth.is_within_a_percent_of(length));
@@ -118,21 +118,21 @@ mod tests {
             ),
         ) {
             let end = seconds(200);
-            let (mut reading, mut changes, mut now) = (Reading::default(), 0, Duration::ZERO);
+            let (mut progress, mut changes, mut now) = (Progress::default(), 0, Duration::ZERO);
             for (changed, waits, loading, has_enough, later) in steps {
                 changes += changed;
                 now += seconds(later);
                 let look = Look { changes, waits };
-                match reading.next(&look, loading, now, end) {
+                match progress.next(&look, loading, now, end) {
                     Next::Read => {
-                        prop_assert!(!reading.is_unchanged(&look), "read twice for nothing");
-                        reading.read(&look, 1000, has_enough, now);
+                        prop_assert!(!progress.is_unchanged(&look), "read twice for nothing");
+                        progress.read(&look, 1000, has_enough, now);
                     }
                     Next::End => {
                         let comes = |wait: &u64| now + Duration::from_millis(*wait) < PATIENCE;
                         let pending = loading && now < PATIENCE || look.waits.iter().any(comes);
-                        prop_assert!(reading.is_unchanged(&look), "ended on something else than what was read");
-                        prop_assert!(reading.has_enough() || !pending, "gave up while something could still come");
+                        prop_assert!(progress.is_unchanged(&look), "ended on something else than what was read");
+                        prop_assert!(progress.has_enough() || !pending, "gave up while something could still come");
                     }
                     Next::Wait(time) => {
                         prop_assert!(time >= MOMENT / 4);
@@ -145,12 +145,12 @@ mod tests {
 
     #[test]
     fn a_busy_page_is_read_every_second_and_shortly_before_time_runs_out() {
-        let mut reading = Reading::default();
+        let mut progress = Progress::default();
         let reads = (0..34).filter(|tick| {
             let look = Look { changes: *tick, waits: vec![] };
-            let next = reading.next(&look, true, seconds(*tick), seconds(34));
+            let next = progress.next(&look, true, seconds(*tick), seconds(34));
             if next == Next::Read {
-                reading.read(&look, 1000, false, seconds(*tick));
+                progress.read(&look, 1000, false, seconds(*tick));
             }
             next == Next::Read
         });
@@ -162,18 +162,18 @@ mod tests {
         for (loading, has_enough, last_data, expected) in
             [(true, true, 0, 50), (false, true, 90, 110), (true, false, 0, 120), (false, false, 0, 120)]
         {
-            let mut reading = Reading::default();
+            let mut progress = Progress::default();
             let mut ticks = 0;
             let end = (0..200).map(seconds).find(|now| {
                 ticks += 1;
                 if *now <= seconds(last_data) {
-                    reading.receives(*now);
+                    progress.receives(*now);
                 }
                 let look = Look { changes: ticks, waits: vec![10] };
                 let length = 10_000 * now.as_secs().min(3) as usize + 5_000 + ticks as usize % 10;
                 for _ in 0..2 {
-                    match reading.next(&look, loading, *now, seconds(200)) {
-                        Next::Read => reading.read(&look, length, has_enough && length > 20_000, *now),
+                    match progress.next(&look, loading, *now, seconds(200)) {
+                        Next::Read => progress.read(&look, length, has_enough && length > 20_000, *now),
                         next => return next == Next::End,
                     }
                 }

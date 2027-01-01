@@ -2,7 +2,7 @@ use super::{
     NOT_READY, Rendered,
     channel::{CommandId, Commands, Paused, Resource, Said, parse},
     navigator_properties,
-    patience::{Look, MOMENT, Next, Reading},
+    patience::{Look, MOMENT, Next, Progress},
 };
 use crate::{
     cookies::{Cookies, same_site},
@@ -77,7 +77,7 @@ struct Page<'a, F> {
     document: Document,
     rendered: Rendered,
     arrived_at: Instant,
-    reading: Reading,
+    progress: Progress,
     accepted: bool,
     answers: FuturesUnordered<Answer<'a>>,
     /// Has more of an answer arrived since the last look?
@@ -117,7 +117,7 @@ pub async fn run<F: FnMut(&Document, &Rendered) -> bool>(
         document,
         rendered: Rendered::default(),
         arrived_at: now,
-        reading: Reading::default(),
+        progress: Progress::default(),
         accepted: false,
         answers: FuturesUnordered::new(),
         data_goes_on: Arc::default(),
@@ -143,7 +143,7 @@ pub async fn run<F: FnMut(&Document, &Rendered) -> bool>(
             Some((paused, address, response)) = page.answers.next() => page.answers(&paused, address, response)?,
             () = sleep_until(look_at.unwrap_or(until)), if look_at.is_some() => page.look(),
             () = sleep_until(until) => {
-                if !page.reading.is_empty() {
+                if !page.progress.is_empty() {
                     return Ok((page.document, Rendered { is_late: true, ..page.rendered }));
                 }
                 let why = NoResponse::Nothing("Time ran out while the browser ran the page's scripts.".into());
@@ -259,7 +259,7 @@ impl<'a, F: FnMut(&Document, &Rendered) -> bool> Page<'a, F> {
         self.document = document;
         self.rendered = Rendered::default();
         self.arrived_at = Instant::now();
-        self.reading = Reading::default();
+        self.progress = Progress::default();
         self.answers.clear();
         self.data_goes_on = Arc::default();
         self.leaving_by = None;
@@ -268,7 +268,7 @@ impl<'a, F: FnMut(&Document, &Rendered) -> bool> Page<'a, F> {
 
     fn look(&mut self) {
         self.look_at = None;
-        self.evaluate(&format!("look({}, {})", self.answered, self.reading.has_enough()), Question::Look);
+        self.evaluate(&format!("look({}, {})", self.answered, self.progress.has_enough()), Question::Look);
     }
 
     fn evaluate(&mut self, call: &str, question: Question) {
@@ -290,7 +290,7 @@ impl<'a, F: FnMut(&Document, &Rendered) -> bool> Page<'a, F> {
                     self.document.final_url = shown.address;
                 }
                 let has_enough = (self.visit.has_enough)(&self.document, &self.rendered);
-                self.reading.read(&look, self.rendered.html.len(), has_enough, self.arrived_at.elapsed());
+                self.progress.read(&look, self.rendered.html.len(), has_enough, self.arrived_at.elapsed());
                 look
             }),
             Question::Button => {
@@ -319,9 +319,9 @@ impl<'a, F: FnMut(&Document, &Rendered) -> bool> Page<'a, F> {
         };
         let (loading, now) = (!self.answers.is_empty(), self.arrived_at.elapsed());
         if self.data_goes_on.swap(false, Ordering::Relaxed) {
-            self.reading.receives(now);
+            self.progress.receives(now);
         }
-        match self.reading.next(&look, loading, now, self.visit.until - self.arrived_at) {
+        match self.progress.next(&look, loading, now, self.visit.until - self.arrived_at) {
             Next::Read => self.evaluate("read()", Question::Read(look)),
             Next::End => match accept_button(&self.document.final_url).filter(|_| !self.accepted) {
                 Some(button) => {
@@ -329,7 +329,7 @@ impl<'a, F: FnMut(&Document, &Rendered) -> bool> Page<'a, F> {
                     self.evaluate(&format!("middle({})", json!(button)), Question::Button);
                 }
                 None => {
-                    self.rendered.is_late = loading && !self.reading.has_enough();
+                    self.rendered.is_late = loading && !self.progress.has_enough();
                     self.asked = Some((self.commands.send("Network.getAllCookies", json!({})), Question::Cookies));
                 }
             },

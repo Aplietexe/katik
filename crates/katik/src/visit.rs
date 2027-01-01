@@ -3,7 +3,7 @@ use crate::{
     github, lock,
     notes::Notes,
     paths::CallerPaths,
-    reading::{self, Reading, look, read},
+    reading::{self, Reading, judge_response, read},
     saved::{Files, Original, Saved, name_ranges},
     session::mistake,
 };
@@ -141,7 +141,7 @@ impl Visitor {
         let judge = |document: &Document, rendered: Option<&Rendered>| {
             block_in_place(|| {
                 let kind = reading::kind(document);
-                (look(requested, document, &kind, rendered, was_blocked), kind)
+                (judge_response(requested, document, &kind, rendered, was_blocked), kind)
             })
         };
         let (document, rendered) = match fetched.filter(|_| method.browser) {

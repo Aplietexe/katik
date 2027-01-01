@@ -27,7 +27,7 @@ pub struct Reading {
 pub const NOTHING: &str = "This file has no text to search.";
 
 /// `was_blocked` says whether the site already turned Katik away during this visit.
-pub fn look(
+pub fn judge_response(
     requested: &Url,
     document: &Document,
     kind: &Type,

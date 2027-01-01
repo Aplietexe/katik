@@ -42,7 +42,7 @@ pub struct Rendered {
     /// The page after its scripts ran, with the text of its shadow trees. Means nothing if the document isn't HTML.
     pub html: String,
     pub scripts: Scripts,
-    /// The page was still loading when Katik stopped waiting.
+    /// Katik stopped waiting while the page was still loading and had hardly any text.
     pub is_late: bool,
 }
 
