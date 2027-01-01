@@ -1,7 +1,6 @@
 use crate::{
     args::{Address, Sites},
     listing::Remote,
-    matching,
 };
 use jiff::ToSpan;
 pub use jiff::civil::Date;
@@ -99,15 +98,13 @@ fn allows(sites: &Sites, address: &Address) -> bool {
 }
 
 fn distinct(excerpts: Vec<Remote>) -> Vec<Remote> {
-    let texts: Vec<_> = excerpts.iter().map(|excerpt| matching::essence(excerpt.unmarked())).collect();
-    let repeated = |at: usize| {
-        let same = |(other, text): (usize, &String)| {
-            other != at && text.contains(&texts[at]) && (text.len() > texts[at].len() || other < at)
-        };
-        texts.iter().enumerate().any(same)
-    };
-    let kept: Vec<_> = (0..texts.len()).map(|at| !repeated(at) && !texts[at].is_empty()).collect();
-    excerpts.into_iter().zip(kept).filter_map(|(excerpt, kept)| kept.then_some(excerpt)).collect()
+    let mut distinct = Vec::new();
+    for excerpt in excerpts {
+        if !excerpt.unmarked().trim().is_empty() && !distinct.contains(&excerpt) {
+            distinct.push(excerpt);
+        }
+    }
+    distinct
 }
 
 fn first_and_last(mut dates: Vec<When>) -> Vec<When> {
@@ -192,12 +189,12 @@ mod tests {
     fn a_url_both_found_keeps_what_each_knows() {
         let about = When { day: day("2023-12-26"), margin: 22 };
         let first = vec![
-            hit("https://blog.example/a/", "Announcing async", &[about], &["`async fn` is stable.", "Only here."]),
+            hit("https://blog.example/a/", "Announcing async", &[about], &["Use `asyncfn`.", "Only here."]),
             hit("https://store.example/rust", "Rust", &[When { day: day("2018-02-06"), margin: 22 }], &["A game"]),
         ];
         let second = vec![
-            hit("https://blog.example/a/", "Redirect", &[exact("2023-12-21")], &["Now async FN is stable. Really."]),
-            hit("https://store.example/rust", "Rust", &[exact("2026-12-25")], &["-50%", "50%"]),
+            hit("https://blog.example/a/", "Redirect", &[exact("2023-12-21")], &["Use `async_fn`.", "Only here."]),
+            hit("https://store.example/rust", "Rust", &[exact("2026-12-25")], &["-50%", "50%", "A game", " "]),
         ];
         let hits = merge(first, second, &Sites::All, None);
         let told: Vec<_> = hits
@@ -219,9 +216,14 @@ mod tests {
                     "https://blog.example/a/",
                     "Announcing async",
                     "2023-12-21".into(),
-                    vec!["Now async FN is stable. Really.", "Only here."]
+                    vec!["Use `asyncfn`.", "Use `async_fn`.", "Only here."]
                 ),
-                ("https://store.example/rust", "Rust", "about 2018-02-06, 2026-12-25".into(), vec!["A game", "-50%"]),
+                (
+                    "https://store.example/rust",
+                    "Rust",
+                    "about 2018-02-06, 2026-12-25".into(),
+                    vec!["A game", "-50%", "50%"]
+                ),
             ]
         );
     }
