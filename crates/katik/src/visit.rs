@@ -147,10 +147,9 @@ impl Visitor {
         let (document, rendered) = match fetched.filter(|_| method.browser) {
             None => (document::fetch(&self.http, method.identity, requested, cookies, until).await?, None),
             Some(document) => {
-                let has_enough =
-                    |document: &Document, rendered: &Rendered| !judge(document, Some(rendered)).0.needs_scripts;
+                let judge = |document: &Document, rendered: &Rendered| judge(document, Some(rendered)).0;
                 let (who, document) = (method.identity, document.clone());
-                let page = self.browser.render(&self.http, who, document, cookies, until, has_enough).await?;
+                let page = self.browser.render(&self.http, who, document, cookies, until, judge).await?;
                 (page.0, Some(page.1))
             }
         };

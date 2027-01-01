@@ -12,7 +12,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{Stream, StreamExt, stream::FuturesUnordered};
 use katik_core::{
-    judge::{accept_button, announces_block},
+    judge::{Judgment, accept_button, announces_block},
     route::Identity,
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -42,7 +42,7 @@ pub struct Visit<'a, F> {
     pub who: Identity,
     pub cookies: &'a mut Cookies,
     pub until: Instant,
-    pub has_enough: F,
+    pub judge: F,
 }
 
 type Answer<'a> = Pin<Box<dyn Future<Output = (Paused, Url, Result<Response, NoResponse>)> + Send + 'a>>;
@@ -91,7 +91,7 @@ struct Page<'a, F> {
     look_at: Option<Instant>,
 }
 
-pub async fn run<F: FnMut(&Document, &Rendered) -> bool>(
+pub async fn run<F: FnMut(&Document, &Rendered) -> Judgment>(
     mut commands: Commands,
     mut said: impl Stream<Item = tungstenite::Result<Message>> + Unpin,
     document: Document,
@@ -182,7 +182,7 @@ async fn open<F>(
     }
 }
 
-impl<'a, F: FnMut(&Document, &Rendered) -> bool> Page<'a, F> {
+impl<'a, F: FnMut(&Document, &Rendered) -> Judgment> Page<'a, F> {
     fn wants(&mut self, paused: Paused) {
         let mut starts_worker = || paused.frame_id != self.frame && self.workers.insert(paused.frame_id.clone());
         let purpose = match paused.resource {
@@ -289,8 +289,8 @@ impl<'a, F: FnMut(&Document, &Rendered) -> bool> Page<'a, F> {
                 if shown.address.origin() == self.document.final_url.origin() {
                     self.document.final_url = shown.address;
                 }
-                let has_enough = (self.visit.has_enough)(&self.document, &self.rendered);
-                self.progress.read(&look, self.rendered.html.len(), has_enough, self.arrived_at.elapsed());
+                let judged = (self.visit.judge)(&self.document, &self.rendered);
+                self.progress.read(&look, self.rendered.html.len(), judged, self.arrived_at.elapsed());
                 look
             }),
             Question::Button => {
