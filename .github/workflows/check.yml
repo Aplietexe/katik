@@ -1,0 +1,48 @@
+name: Check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  check:
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ["./check", "./check journey", "./check chrome"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.check }}
+          save-if: ${{ github.event_name == 'push' }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - name: Install Lightpanda, Poppler and Bubblewrap
+        run: |
+          release=$(sed -n 's/^const BROWSER_RELEASE.*"\(.*\)";/\1/p' crates/katik/src/setup.rs)
+          sudo curl -fsSL --retry 3 -o /usr/local/bin/lightpanda "${release}lightpanda-x86_64-linux"
+          sudo chmod +x /usr/local/bin/lightpanda
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap poppler-utils
+          # Ubuntu doesn't let Bubblewrap make a network of its own otherwise.
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install the version of Chrome that Katik imitates
+        if: matrix.check == './check chrome'
+        run: |
+          version=$(sed -n 's/.*FULL_VERSION.*"\(.*\)";/\1/p' crates/net/src/http/chrome.rs)
+          pool=https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable
+          curl -fsSL --retry 3 -o /tmp/chrome.deb "$pool/google-chrome-stable_$version-1_amd64.deb"
+          sudo apt-get install -y -qq --allow-downgrades /tmp/chrome.deb
+      - run: ${{ matrix.check }}

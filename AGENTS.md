@@ -47,6 +47,8 @@ Run Linux builds, lint and the checks below on Heaven with `hvn`. Follow the glo
 
 Checks judge the current build by itself. None of them compares it with an older one.
 
+GitHub runs `./check`, `./check journey` and `./check chrome` on every PR and on `main`.
+
 Give each worker a fork of the stopped Medium sandbox `katik-linux` and reuse it across edits. Workers check the paths they change. One agent runs the slow suites on the combined changes.
 
 Keep saved pages and research URL lists outside Git. They live in `/work/katik-checks` on Heaven and in `~/.local/share/katik-checks` on WSL.
