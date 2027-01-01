@@ -3,13 +3,14 @@ from pathlib import Path
 
 from providers import Providers
 from samples import article
-from test_visits import eventually_starts_with
+from test_visits import only_for
 
 from client import Katik
 from web import Web, answer
 
 GAUGE = "https://river.example.org/gauge"
 REFUSED = "https://closed.example.org/refused"
+SHOP = "https://shop.example.org/bread"
 
 
 def readable_by_others(file: Path, start: Path) -> bool:
@@ -21,7 +22,8 @@ def test_files_are_private(web: Web, katik: Katik) -> None:
     web[GAUGE] = answer(article("Gauge", "Reading number 1."))
     katik.open(GAUGE)
     assert len(katik.files()) > 1
-    assert eventually_starts_with(web, katik, "https://shop.example.org", "Katik"), "This leaves something to remember."
+    web[SHOP] = only_for("Katik")
+    katik.open(SHOP)
     notes = list((katik.home / ".local/share/katik/hosts").iterdir())
     assert notes
     for file, start in [(file, Path("/tmp")) for file in katik.files()] + [(file, katik.home) for file in notes]:
@@ -37,7 +39,8 @@ def test_what_stays_after_a_session(
     katik.open_all(GAUGE, REFUSED)
     katik.search("lock keeper")
     assert providers.asked
-    assert eventually_starts_with(web, katik, "https://shop.example.org", "Katik"), "This leaves something to remember."
+    web[SHOP] = only_for("Katik")
+    katik.open(SHOP)
     katik.leave()
     files = [file for file in tmp_path.rglob("*") if file.is_file() and not file.is_symlink()]
     everything = b"".join(str(file).encode() + file.read_bytes() for file in files)

@@ -5,7 +5,7 @@ from itertools import count
 from pathlib import Path
 
 from samples import PROSE, article
-from test_visits import agents, eventually_starts_with, only_for
+from test_visits import agents, only_for
 
 from client import Katik
 from web import CUT, Answer, Web, answer
@@ -137,13 +137,13 @@ def test_time_passes(web: Web, start: Callable[..., Katik], tmp_path: Path) -> N
 def test_a_preference_lasts_30_days(web: Web, start: Callable[..., Katik], tmp_path: Path) -> None:
     clock = Clock(tmp_path)
     katik = start(**clock.environment)
-    shop = "https://shop.example.org"
-    assert eventually_starts_with(web, katik, shop, "Katik")
+    first, second = "https://shop.example.org/1", "https://shop.example.org/2"
+    web[first] = web[second] = only_for("Katik")
+    katik.open(first)
     katik.leave()
     clock.pass_minutes(31 * 24 * 60)
-    web[f"{shop}/1"] = only_for("Katik")
-    start(**clock.environment).open(f"{shop}/1")
-    assert agents(web, f"{shop}/1") == ["Chrome", "Katik"]
+    start(**clock.environment).open(second)
+    assert agents(web, second) == ["Chrome", "Katik"]
 
 
 def test_the_oldest_copies_make_room(web: Web, katik: Katik) -> None:
