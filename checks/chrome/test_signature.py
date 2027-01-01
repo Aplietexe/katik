@@ -33,6 +33,8 @@ LAST = "elsewhere"
 NAMES = [ASKED_FOR_BY_THE_CALLER, REDIRECTED_TO, *ASKED_FOR_BY_THE_PAGE, LAST]
 END = "The end"
 
+# Chrome picks one of these at random when a site doesn't say how to encrypt the hello.
+USUAL_ENCRYPTED_HELLO_BYTES = (144, 176, 208, 240)
 HEADERS_FRAME, SETTINGS_FRAME = 1, 4
 END_STREAM_FLAG, ACK_FLAG = 1, 1
 
@@ -104,21 +106,27 @@ def chrome(site: Site, tmp_path_factory: pytest.TempPathFactory) -> Visits:
         f"--ignore-certificate-errors-spki-list={fingerprint(site.certificate)}",
     ]
     running = [screen]
+    starts = {visit: publish(site, visit) for visit in visits}
     try:
-        running += [
-            subprocess.Popen(
-                ["google-chrome-stable", *options, f"--user-data-dir={profiles / visit}", *publish(site, visit)],
-                env=os.environ | {"DISPLAY": display},
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            for visit in visits
-        ]
-        last = {f"/{visit}/{base}/{LAST}" for visit in visits for base in BASES}
-        until = time.monotonic() + 30
-        while last - {request.path for connection in site.connections[known:] for request in connection.requests}:
-            assert time.monotonic() < until, "Chrome didn't get to the end of its visits."
-            time.sleep(0.05)
+        # Soon after it starts, Chrome replaces its certificate checker. HTTPS pages that are loading then fail.
+        for bases in (["plain"], ["h2", "h1"]):
+            running += [
+                subprocess.Popen(
+                    [
+                        *("google-chrome-stable", *options, f"--user-data-dir={profiles / visit}"),
+                        *(starts[visit][base] for base in bases),
+                    ],
+                    env=os.environ | {"DISPLAY": display},
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                for visit in visits
+            ]
+            last = {f"/{visit}/{base}/{LAST}" for visit in visits for base in bases}
+            until = time.monotonic() + 30
+            while last - {request.path for connection in site.connections[known:] for request in connection.requests}:
+                assert time.monotonic() < until, "Chrome didn't get to the end of its visits."
+                time.sleep(0.05)
     finally:
         for process in reversed(running):
             process.kill()
@@ -129,12 +137,12 @@ def chrome(site: Site, tmp_path_factory: pytest.TempPathFactory) -> Visits:
 @pytest.fixture(scope="module")
 def katik(site: Site, render: Render) -> Visits:
     known = len(site.connections)
-    results = render(*({"url": start, "need": END} for start in publish(site, "katik")))
+    results = render(*({"url": start, "need": END} for start in publish(site, "katik").values()))
     assert all(END in result["html"] for result in results), results
     return Visits(site.connections[known:])
 
 
-def publish(site: Site, visit: str) -> list[str]:
+def publish(site: Site, visit: str) -> dict[str, str]:
     for base, address in BASES.items():
         folder = f"/{visit}/{base}"
         shared = [("Access-Control-Allow-Origin", address)]
@@ -146,14 +154,14 @@ def publish(site: Site, visit: str) -> list[str]:
         for name in NAMES:
             kind = "text/javascript" if name.endswith(".js") else "text/html"
             site.answers[f"{folder}/{name}"] = Answer(pages.get(name, "").encode(), [("Content-Type", kind), *shared])
-        cookies = [("Set-Cookie", f"{cookie}; Path=/") for cookie in COOKIES]
+        cookies = [("Set-Cookie", f"{cookie}; Path={folder}") for cookie in COOKIES]
         to_page = [("Location", f"{folder}/{REDIRECTED_TO}"), *cookies]
         site.answers[f"{folder}/{ASKED_FOR_BY_THE_CALLER}"] = Answer(b"", to_page, 302)
         site.answers[f"{folder}/worker.js"] = Answer(b"postMessage(1)", [("Content-Type", "text/javascript")])
         if base != "h2":
             # Without HTTP/2, two at once need another connection.
             site.answers |= dict.fromkeys((f"{folder}/xhr", f"{folder}/fetch"), together(threading.Barrier(2)))
-    return [f"{address}/{visit}/{base}/{ASKED_FOR_BY_THE_CALLER}" for base, address in BASES.items()]
+    return {base: f"{address}/{visit}/{base}/{ASKED_FOR_BY_THE_CALLER}" for base, address in BASES.items()}
 
 
 def together(both: threading.Barrier) -> Callable[[Exchange], None]:
@@ -287,7 +295,7 @@ def extension(kind: str, content: Reader) -> View:
         case Extension.ENCRYPTED_CLIENT_HELLO:
             seen[""] = (content.take(5).hex(), content.data[1:3].hex())
             seen |= {" number": content.number(1), " key": content.length_prefixed(2).data}
-            seen[" length"] = len(content.length_prefixed(2).data)
+            seen[" length is usual"] = len(content.length_prefixed(2).data) in USUAL_ENCRYPTED_HELLO_BYTES
         case _:
             seen[""] = content.data.hex()
     return seen
